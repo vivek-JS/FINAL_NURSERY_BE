@@ -32,6 +32,10 @@ import {
 } from "./dispatchPostLoadFinalize.service.js";
 import { packQtyFromOrderDispatchRow } from "../utility/packCratesFromOrder.js";
 import { alignOrderBookingSlotWithHistory } from "../utility/readySlotOrderCover.js";
+import {
+  computeTotalVehiclePlantNeed,
+  plantRowVehicleNeed,
+} from "../utility/vehicleLoadTarget.js";
 
 const BATCH_SELECT_FIELDS =
   "batchNumber dateAdded primaryPlantReadyDays secondaryPlantReadyDays isActive plantCmsId plantSubtypeId";
@@ -1005,19 +1009,7 @@ export function computeSecondaryDispatchEligibility(
   return { dispatchEligible, expectedReadyByCalendar, calendarEligible };
 }
 
-/** Total plants required on vehicle (all plant rows, else order dispatch lines). */
-export function computeTotalVehiclePlantNeed(dispatchDoc) {
-  const plain = dispatchDoc?.toObject?.() ?? dispatchDoc;
-  let fromRows = 0;
-  for (const p of plain.plantsDetails || []) {
-    fromRows += Math.max(0, Number(p.quantity ?? p.totalPlants ?? 0) || 0);
-  }
-  if (fromRows > 0) return fromRows;
-  return (plain.orderDispatchDetails || []).reduce(
-    (s, r) => s + Math.max(0, Number(r.dispatchQuantity ?? 0) || 0),
-    0
-  );
-}
+export { computeTotalVehiclePlantNeed, plantRowVehicleNeed };
 
 export async function resolvePlantRowFromDispatch(dispatchDoc, plantRowIndex) {
   let row = dispatchDoc.plantsDetails?.[plantRowIndex];
@@ -1523,7 +1515,7 @@ export function isVehicleLoadComplete(loaded, need) {
 export function isVehicleLoadCompleteByRows(dispatchDoc, { total, byRow }) {
   const plain = dispatchDoc?.toObject?.() ?? dispatchDoc;
   const rows = (plain?.plantsDetails || [])
-    .map((p, i) => ({ need: Math.max(0, Number(p.quantity ?? p.totalPlants ?? 0) || 0), i }))
+    .map((p, i) => ({ need: plantRowVehicleNeed(p), i }))
     .filter((r) => r.need > 0);
   if (!rows.length) return isVehicleLoadComplete(total, computeTotalVehiclePlantNeed(dispatchDoc));
   return rows.every((r) => isVehicleLoadComplete(byRow?.get(r.i) || 0, r.need));
@@ -1592,8 +1584,8 @@ export async function previewSecondaryVehicleLoad({
   }
 
   const { suggestions } = await collectSuggestionsFn(plantCmsId, plantSubtypeId);
-  const { byRow } = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
-  const vehicleNeed = Number(row.quantity ?? row.totalPlants ?? 0) || 0;
+  const { total: alreadyLoaded, byRow } = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
+  const vehicleNeed = plantRowVehicleNeed(row);
   const capPlants = Math.max(
     0,
     vehicleNeed - (byRow.get(Math.max(0, Number(plantRowIndex) || 0)) || 0)

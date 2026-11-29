@@ -10,9 +10,9 @@ import { syncOrderVehicleLoadedFlag } from "./dispatchPostLoadFinalize.service.j
 import { orderStatusFromRemaining } from "../utility/dispatchOrderStatus.util.js";
 
 /**
- * After office +qty on an order that is already on a shed vehicle, bump that
- * dispatch line (and crates) so Flutter "Load remaining" unlocks — same outcome
- * as DispatchedForm "Edit — load more" + save.
+ * After an office qty edit on an order that is already on a shed vehicle, keep
+ * the dispatch line (and crates) aligned — same outcome as DispatchedForm
+ * "Edit — load more" + save.
  *
  * Consumes the order.remainingPlants delta into this dispatch (mirrors updateDispatch).
  */
@@ -31,8 +31,8 @@ export async function syncDispatchAfterOrderQtyIncrease({
   const prev = Math.floor(Number(previousNumberOfPlants) || 0);
   const next = Math.floor(Number(nextNumberOfPlants) || 0);
   const delta = next - prev;
-  if (delta < 1 || !order?._id) {
-    return skip("no_qty_increase", { prev, next, orderId: order?._id });
+  if (!delta || !order?._id) {
+    return skip("no_qty_change", { prev, next, orderId: order?._id });
   }
 
   const dispatchId = order.currentDispatchId;
@@ -162,8 +162,8 @@ export async function syncDispatchAfterOrderQtyIncrease({
     dispatchDoc: dispatch,
   });
 
-  // Loaded vehicles leave the pending list. An increase that is not covered yet
-  // puts the vehicle back on pending so the extra plants can be loaded.
+  // Loaded vehicles leave the pending list. A changed target can also move the
+  // vehicle back to pending when the loaded plants no longer satisfy it.
   await syncDispatchTransportStatusAfterShedChange({
     session,
     dispatchDoc: dispatch,
