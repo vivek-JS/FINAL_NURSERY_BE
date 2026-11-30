@@ -174,7 +174,7 @@ async function excessByVariety(plantIds, subtypeId, tillYmd) {
 }
 
 const REMAINING_SELECT =
-  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName plantsSowed destroyedPlants dispatchedPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve isIrrelevant";
+  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName plantsSowed destroyedPlants dispatchedPlants dispatchedOrders bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve isIrrelevant";
 
 function todayYmd() {
   return moment().utcOffset(IST_OFFSET).format("YYYY-MM-DD");
@@ -271,7 +271,9 @@ async function remainingSowingRows(plantIds, subtypeId) {
   const grouped = new Map();
   for (const doc of docs) {
     const remaining = sowingEntryRemaining(doc);
-    if (remaining < 1) continue;
+    const dispatchedOrders = Array.isArray(doc.dispatchedOrders) ? doc.dispatchedOrders : [];
+    const hasDispatchedOrderLinks = dispatchedOrders.some((row) => Math.floor(Number(row?.plants) || 0) > 0);
+    if (remaining < 1 && !hasDispatchedOrderLinks) continue;
     const expectedReady = sowingDayFigures(doc).expectedReady;
     const dispatchedPlants = Math.max(0, Math.floor(Number(doc.dispatchedPlants) || 0));
     const key = `${doc.plantId}|${doc.subtypeId}`;
@@ -285,6 +287,7 @@ async function remainingSowingRows(plantIds, subtypeId) {
       sowingName: String(doc.sowingName || "").trim(),
       expectedReady,
       dispatchedPlants,
+      dispatchedOrders,
       remaining,
     });
     grouped.set(key, rows);
