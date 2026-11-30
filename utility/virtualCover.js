@@ -66,6 +66,32 @@ function pushTake(takes, sowing, take) {
   }
 }
 
+function physicalOutByOrder(sowings) {
+  const out = new Map();
+  for (const sowing of sowings || []) {
+    for (const row of sowing.physicalOutOrders || []) {
+      const orderId = String(row?.orderId || "");
+      const plants = intQty(row?.plants);
+      if (!orderId || plants < 1) continue;
+      out.set(orderId, (out.get(orderId) || 0) + plants);
+    }
+  }
+  return out;
+}
+
+function subtractPhysicalOut(orders, sowings) {
+  const physicalByOrder = physicalOutByOrder(sowings);
+  if (!physicalByOrder.size) return orders;
+  return (orders || [])
+    .map((order) => {
+      const alreadyOut = physicalByOrder.get(String(order.orderId || "")) || 0;
+      return alreadyOut > 0
+        ? { ...order, plants: Math.max(0, order.plants - alreadyOut) }
+        : order;
+    })
+    .filter((order) => order.plants > 0);
+}
+
 /**
  * Shared 4-step deduction across a sorted order queue from a sowing pool:
  * Pass 1 (per order, oldest first):
@@ -154,6 +180,7 @@ function normalizeSowing(row) {
     sowingName: String(row.sowingName || "").trim(),
     expectedReady: intQty(row.expectedReady),
     dispatchedPlants: intQty(row.dispatchedPlants),
+    physicalOutOrders: Array.isArray(row.dispatchedOrders) ? row.dispatchedOrders : [],
     startRemaining: remaining,
     remaining,
     virtualOut: intQty(row.virtualOut),
@@ -181,7 +208,12 @@ function normalizeOrder(row) {
  */
 export function applyVirtualOut(dispatchedOrders, sowings) {
   const pool = sortPool((sowings || []).map(normalizeSowing));
-  const queue = sortOrders((dispatchedOrders || []).map(normalizeOrder).filter((o) => o.plants > 0));
+  const queue = sortOrders(
+    subtractPhysicalOut(
+      (dispatchedOrders || []).map(normalizeOrder).filter((o) => o.plants > 0),
+      pool
+    )
+  );
 
   const states = deductQueueFromPool(pool, queue, (sowing, order, take) => {
     sowing.virtualOut += take;

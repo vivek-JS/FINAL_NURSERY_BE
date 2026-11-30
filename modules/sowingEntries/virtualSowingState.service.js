@@ -10,7 +10,7 @@ import { allocateVirtualCover, applyVirtualOut, coverYmd } from "../../utility/v
 const DEFAULT_VIRTUAL_OUT_SINCE = "2026-11-25T00:00:00+05:30";
 
 const SOWING_SELECT =
-  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName plantsSowed destroyedPlants dispatchedPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve isIrrelevant";
+  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName plantsSowed destroyedPlants dispatchedPlants dispatchedOrders bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve isIrrelevant";
 
 const ORDER_SELECT =
   "orderId numberOfPlants additionalPlants orderBookingDate createdAt deliveryDate updatedAt orderStatus quotaSource sowingCoverSources sowingCoverReversedAt sowingPartialCover plantName plantSubtype farmer";
@@ -64,6 +64,8 @@ function toSowingInput(doc) {
     shedName: doc.shedName || "",
     sowingName: String(doc.sowingName || "").trim(),
     remaining,
+    dispatchedPlants: intQty(doc.dispatchedPlants),
+    dispatchedOrders: Array.isArray(doc.dispatchedOrders) ? doc.dispatchedOrders : [],
   };
 }
 
