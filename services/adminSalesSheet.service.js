@@ -25,9 +25,11 @@ import {
   buildMisOrdersMatch,
   resolveDispatchedExcludeOrderIds,
 } from "./adminMisOrders.service.js";
+import { allocateOfficialDcNumber } from "./officialDeliveryChallan.service.js";
 import {
   buildSalesSheetRows,
   buildSalesSheetTotalsRow,
+  formatSalesSheetGeneratedDc,
   SALES_SHEET_COLUMNS,
 } from "../utility/adminSalesSheetRow.js";
 
@@ -181,6 +183,42 @@ async function buildSalesSheetLookups(orders) {
   };
 }
 
+const MISSING_DC_FILTER = {
+  $nor: [
+    { officialDeliveryChallanNumber: { $nin: [null, ""] } },
+    { officialNonBillableDeliveryChallanNumber: { $nin: [null, ""] } },
+    { deliveryChallanInvoiceNumber: { $nin: [null, ""] } },
+    { "dispatchHistory.invoiceNumber": { $nin: [null, ""] } },
+  ],
+};
+
+/** One generated DC per order. Orders marked dispatched without a challan get a number here. */
+async function assignMissingOrderDcs(orders) {
+  for (const order of orders || []) {
+    if (!order?._id || formatSalesSheetGeneratedDc(order)) continue;
+    const issued = await allocateOfficialDcNumber();
+    const updated = await Order.updateOne(
+      { _id: order._id, ...MISSING_DC_FILTER },
+      { $set: { officialDeliveryChallanNumber: issued } }
+    );
+    if (updated.modifiedCount === 1) {
+      order.officialDeliveryChallanNumber = issued;
+      continue;
+    }
+    const fresh = await Order.findById(order._id)
+      .select(
+        "officialDeliveryChallanNumber officialNonBillableDeliveryChallanNumber deliveryChallanInvoiceNumber dispatchHistory.invoiceNumber"
+      )
+      .lean();
+    if (!fresh) continue;
+    order.officialDeliveryChallanNumber = fresh.officialDeliveryChallanNumber;
+    order.officialNonBillableDeliveryChallanNumber =
+      fresh.officialNonBillableDeliveryChallanNumber;
+    order.deliveryChallanInvoiceNumber = fresh.deliveryChallanInvoiceNumber;
+    order.dispatchHistory = fresh.dispatchHistory;
+  }
+}
+
 /**
  * @param {object} query Express query (startDate, endDate)
  * @returns {Promise<{ data?: object, error?: string, statusCode?: number }>}
@@ -205,6 +243,7 @@ export async function fetchAdminSalesSheet(query = {}) {
   const enriched = await hydrateMisOrderDrawerList(
     enrichMisOrderList(rawOrders, "dispatched")
   );
+  await assignMissingOrderDcs(enriched);
   const lookups = await buildSalesSheetLookups(enriched);
   const rows = buildSalesSheetRows(enriched, lookups);
   const totalsRow = buildSalesSheetTotalsRow(rows);
