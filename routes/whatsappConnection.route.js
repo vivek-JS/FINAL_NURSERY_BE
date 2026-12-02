@@ -2,6 +2,7 @@
  * WhatsApp linked-device connection (QR scan) — SUPER_ADMIN only: the QR grants full account access.
  *
  * GET  /api/v1/whatsapp-connection/status        state + live QR (keeps QR refreshing while polled)
+ * GET  /api/v1/whatsapp-connection/groups        groups this number is in → id (…@g.us), name, size
  * POST /api/v1/whatsapp-connection/connect       start / reconnect
  * POST /api/v1/whatsapp-connection/pairing-code  { phone } → 8-char code (link without camera)
  * POST /api/v1/whatsapp-connection/test          { to?, message? } → admins when `to` omitted
@@ -13,6 +14,7 @@ import {
   getWhatsAppConnectionStatus,
   isWhatsAppReady,
   keepWhatsAppQrAlive,
+  listWhatsAppGroups,
   requestWhatsAppPairingCode,
   resetWhatsAppSessionForRelink,
   sendWhatsAppText,
@@ -46,6 +48,16 @@ router.post("/connect", async (_req, res) => {
     timeoutMs: 8000,
   });
   return res.status(200).json({ status: "Success", data: { ...buildStatus(), result } });
+});
+
+/** GET /groups — groups this linked number is in (find WHATSAPP_SOWING_GROUP_JID). */
+router.get("/groups", async (_req, res) => {
+  try {
+    const groups = await listWhatsAppGroups();
+    return res.status(200).json({ status: "Success", data: { count: groups.length, groups } });
+  } catch (err) {
+    return fail(res, 409, err?.message || "Could not list groups");
+  }
 });
 
 router.post("/pairing-code", async (req, res) => {

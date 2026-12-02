@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  crateTotalsMatchBilledQuantity,
+  loadTargetQty,
   packFromOrder,
   packQtyFromOrderDispatchRow,
 } from "./packCratesFromOrder.js";
@@ -69,4 +71,53 @@ test("DC stays on orderQty — packQtyFromOrderDispatchRow prefers crate plantCo
   };
   assert.equal(packQtyFromOrderDispatchRow(row), 1511);
   assert.equal(row.dispatchQuantity, 1500);
+});
+
+test("18000 stored without gift still loads muskmelon free plants", () => {
+  const target = loadTargetQty({
+    dispatchQuantity: 18000,
+    storedPack: 18000,
+    cavitySize: 126,
+    numberPerCrate: 1,
+    freePlantsPerCrate: 1,
+    plantName: "Muskmelon",
+  });
+  assert.equal(target, 18142);
+});
+
+test("watermelon 19000 billed matches 19150 packed crates (1 free per 126)", () => {
+  const crates = [
+    {
+      cavityName: "126 Cavity",
+      crateCount: 152,
+      plantCount: 19150,
+      crateDetails: [
+        { crateCount: 151, plantCount: 19026 },
+        { crateCount: 1, plantCount: 124 },
+      ],
+    },
+  ];
+  assert.equal(crateTotalsMatchBilledQuantity(19000, crates), true);
+});
+
+test("crate total that is not the free-plant pack still fails", () => {
+  const crates = [
+    {
+      plantCount: 19200,
+      crateDetails: [
+        { crateCount: 151, plantCount: 19026 },
+        { crateCount: 1, plantCount: 174 },
+      ],
+    },
+  ];
+  assert.equal(crateTotalsMatchBilledQuantity(19000, crates), false);
+});
+
+test("orderPlantCount is the billed qty even when plantCount includes free plants", () => {
+  const crates = [
+    { plantCount: 10079, orderPlantCount: 10000, freePlantBonus: 79 },
+    { plantCount: 9071, orderPlantCount: 9000, freePlantBonus: 71 },
+  ];
+  assert.equal(crateTotalsMatchBilledQuantity(19000, crates), true);
+  assert.equal(crateTotalsMatchBilledQuantity(19100, crates), false);
 });

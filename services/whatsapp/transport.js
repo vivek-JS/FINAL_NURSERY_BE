@@ -61,9 +61,30 @@ function buildMediaContent({ buffer, mimetype, fileName, caption }) {
   return { document: buffer, mimetype: mime, fileName: fileName || "file", caption };
 }
 
+/** Group JIDs the ERP may post into (WHATSAPP_ALLOWED_GROUP_JIDS + WHATSAPP_SOWING_GROUP_JID). Everything else is blocked. */
+export function allowedGroupJids() {
+  const combined = [
+    process.env.WHATSAPP_ALLOWED_GROUP_JIDS || "",
+    process.env.WHATSAPP_SOWING_GROUP_JID || "",
+  ].join(",");
+  return combined
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 async function send(target, content, options) {
   const socket = requireSocket();
   if (!socket) return { ok: false, reason: "not_ready", jid: toUserJid(target) };
+
+  const targetJid = toUserJid(target);
+  if (targetJid.endsWith("@g.us") && !allowedGroupJids().includes(targetJid)) {
+    console.warn(
+      `[WhatsApp] BLOCKED send to group ${targetJid} (not in WHATSAPP_ALLOWED_GROUP_JIDS)\n` +
+        new Error().stack.split("\n").slice(2, 6).join("\n")
+    );
+    return { ok: false, reason: "group_send_blocked", jid: targetJid };
+  }
 
   const { jid, exists } = await resolveWhatsAppJid(target);
   if (!jid) return { ok: false, reason: "invalid_number", jid };

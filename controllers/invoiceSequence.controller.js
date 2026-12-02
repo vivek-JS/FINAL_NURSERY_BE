@@ -6,6 +6,67 @@ import {
   setGlobalDocumentSequence,
   migrateGlobalSequencesFromPlantKeys,
 } from "../services/invoiceSequence.service.js";
+import { getSequenceLedger } from "../services/sequenceLedger.service.js";
+import { regenerateOrCreateDeliveryChallanPdf } from "../services/orderDeliveryChallanPdf.service.js";
+import { cancelLedgerDeliveryChallan } from "../services/cancelDispatch.service.js";
+
+const LEDGER_ROLES = new Set([
+  "SUPER_ADMIN",
+  "SUPERADMIN",
+  "OFFICE_ADMIN",
+  "OFFICEADMIN",
+  "ACCOUNTANT",
+]);
+
+export const getSequenceLedgerHandler = catchAsync(async (req, res, next) => {
+  const roles = [req.user?.role, req.user?.jobTitle].filter(Boolean);
+  if (!roles.some((role) => LEDGER_ROLES.has(role))) {
+    return next(new AppError("You are not allowed to view the sequence ledger", 403));
+  }
+  const data = await getSequenceLedger({
+    kind: req.query?.kind,
+    series: req.query?.series,
+    filter: req.query?.filter,
+    q: req.query?.q,
+    page: req.query?.page,
+    limit: req.query?.limit,
+    from: req.query?.from,
+    to: req.query?.to,
+  });
+  res.status(200).json(generateResponse("Success", "Sequence ledger", data));
+});
+
+export const regenerateLedgerDcHandler = catchAsync(async (req, res, next) => {
+  const roles = [req.user?.role, req.user?.jobTitle].filter(Boolean);
+  if (!roles.some((role) => LEDGER_ROLES.has(role))) {
+    return next(new AppError("You are not allowed to regenerate delivery challans", 403));
+  }
+  const orderId = String(req.body?.orderId || "").trim();
+  if (!orderId) return next(new AppError("orderId is required", 400));
+
+  try {
+    const data = await regenerateOrCreateDeliveryChallanPdf(orderId, {
+      generatedBy: req.user?._id || null,
+    });
+    res.status(200).json(generateResponse("Success", data.message, data));
+  } catch (error) {
+    return next(new AppError(error.message || "Failed to generate PDF", error.statusCode || 500));
+  }
+});
+
+export const cancelLedgerDcHandler = catchAsync(async (req, res, next) => {
+  const roles = [req.user?.role, req.user?.jobTitle].filter(Boolean);
+  if (!roles.some((role) => LEDGER_ROLES.has(role))) {
+    return next(new AppError("You are not allowed to cancel delivery challans", 403));
+  }
+  const orderId = String(req.body?.orderId || "").trim();
+  if (!orderId) return next(new AppError("orderId is required", 400));
+  const data = await cancelLedgerDeliveryChallan(orderId, req.user?._id || null);
+  const message = data.alreadyCancelled
+    ? `Delivery challan ${data.number} is already cancelled.`
+    : `Delivery challan ${data.number} cancelled. The number is unchanged.`;
+  res.status(200).json(generateResponse("Success", message, data));
+});
 
 export const getDeliveryChallanInvoiceSequence = catchAsync(async (req, res) => {
   const data = await listGlobalDocumentSequences();
@@ -42,14 +103,11 @@ export const putDeliveryChallanInvoiceSequence = catchAsync(async (req, res, nex
     nextNumber,
   });
 
-  const kindLabel = data?.kind === "invoice" ? "invoice" : "DC";
-  res.status(200).json(
-    generateResponse(
-      "Success",
-      `Global ${kindLabel} sequence (${billable ? "billable" : "non-billable"}) updated. Existing issued numbers on orders are unchanged.`,
-      data
-    )
-  );
+  const message =
+    data?.kind === "invoice"
+      ? `Global invoice sequence (${billable ? "billable" : "non-billable"}) updated. Existing issued numbers on orders are unchanged.`
+      : "Global DC sequence updated. Billable and non-billable challans share this counter. Existing issued numbers on orders are unchanged.";
+  res.status(200).json(generateResponse("Success", message, data));
 });
 
 /** @deprecated Plant-scoped sequences removed — returns empty list */

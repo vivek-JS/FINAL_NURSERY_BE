@@ -5,7 +5,9 @@ import FreightSlip, { FREIGHT_COMPARE_FIELDS } from "../models/freightSlip.model
 import FreightRateCard from "../models/freightRateCard.model.js";
 import Trip from "../models/trip.model.js";
 import { allocateTripNumber } from "../utility/tripNumber.js";
-import { quoteFreight, dominantCrop, round2 } from "../utility/freightQuote.js";
+import { quoteFreight, dominantCrop, round2, extraKmForOrders, EXTRA_KM_PER_ORDER } from "../utility/freightQuote.js";
+import { ensureDriverPayment } from "./driverPayment.service.js";
+import Village from "../models/village.model.js";
 
 /**
  * Roles allowed to finalize a freight slip (travel manager).
@@ -19,6 +21,11 @@ export const FREIGHT_FINALIZE_ROLES = [
   "OFFICE_ADMIN",
 ];
 
+export function userCanManageTrips(user) {
+  if (user?.canManageTrips === true) return true;
+  return [user?.role, user?.jobTitle].filter(Boolean).some((r) => FREIGHT_FINALIZE_ROLES.includes(r));
+}
+
 export const TRIP_STATUS = {
   SLIP_PENDING: "SLIP_PENDING",
   VEHICLE_OUT: "VEHICLE_OUT",
@@ -27,6 +34,42 @@ export const TRIP_STATUS = {
 
 const withSession = (q, session) => (session ? q.session(session) : q);
 
+/** IST day+month+yy unpadded: 1 Jan 2026 → 1126. */
+export function dateSlipBase(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "numeric",
+    year: "2-digit",
+  }).formatToParts(date);
+  const get = (type) => parts.find((p) => p.type === type)?.value || "";
+  return `${get("day")}${get("month")}${get("year")}`;
+}
+
+export function istDayStart(date = new Date()) {
+  const ymd = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+  return new Date(`${ymd}T00:00:00+05:30`);
+}
+
+async function allocateSlipNumber(when, session) {
+  const base = dateSlipBase(when);
+  const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const rows = await withSession(
+    FreightSlip.find({ slipNumber: new RegExp(`^${escaped}(-\\d+)?$`) }).select("slipNumber"),
+    session
+  ).lean();
+  const used = new Set(rows.map((r) => r.slipNumber));
+  if (!used.has(base)) return base;
+  let n = 2;
+  while (used.has(`${base}-${n}`)) n += 1;
+  return `${base}-${n}`;
+}
+
 const toMoney = (v, field) => {
   if (v === null || v === undefined || String(v).trim() === "") return 0;
   const n = Number(v);
@@ -34,18 +77,17 @@ const toMoney = (v, field) => {
   return round2(n);
 };
 
-/** Named bhatta lines. A lone `bhatta` number (older clients) becomes one unnamed line. */
-function normalizeBhattas(input) {
-  if (Array.isArray(input?.bhattas)) {
-    return input.bhattas
-      .map((b) => ({
-        name: String(b?.name || "").trim(),
-        amount: toMoney(b?.amount ?? b?.cost, "Bhatta cost"),
-      }))
-      .filter((b) => b.name || b.amount > 0);
-  }
-  const amount = toMoney(input?.bhatta, "Driver bhatta");
-  return amount > 0 ? [{ name: "", amount }] : [];
+function isLocalMarket(input) {
+  const v = input?.localMarket;
+  return v === true || v === 1 || v === "1" || String(v || "").toLowerCase() === "true";
+}
+
+function plantsFromLoad(loadSummary = []) {
+  return (loadSummary || []).reduce((s, l) => s + (Number(l.plants) || 0), 0);
+}
+
+function orderCountOf(dispatch) {
+  return Array.isArray(dispatch?.orderIds) ? dispatch.orderIds.length : 0;
 }
 
 const userName = (u) => u?.name || [u?.firstName, u?.lastName].filter(Boolean).join(" ") || u?.phoneNumber || "";
@@ -53,8 +95,16 @@ const userName = (u) => u?.name || [u?.firstName, u?.lastName].filter(Boolean).j
 const DISPATCH_POPULATE = {
   path: "orderIds",
   select: "orderId numberOfPlants farmer",
-  populate: { path: "farmer", select: "name village" },
+  populate: { path: "farmer", select: "name village taluka talukaName district districtName" },
 };
+
+function placeText(value) {
+  return String(value || "").trim();
+}
+
+function placeKey(name, taluka, district) {
+  return [name, taluka, district].map((s) => placeText(s).toLowerCase()).join("|");
+}
 
 /** Villages (from each order's farmer) and crop/crate summary (from plantsDetails). */
 export function buildPrefill(dispatch) {
@@ -63,13 +113,16 @@ export function buildPrefill(dispatch) {
   );
   const villageMap = new Map();
   for (const o of dispatch?.orderIds || []) {
-    const name = String(o?.farmer?.village || "").trim();
+    const farmer = o?.farmer || {};
+    const name = placeText(farmer.village);
     if (!name) continue;
+    const taluka = placeText(farmer.talukaName || farmer.taluka);
+    const district = placeText(farmer.districtName || farmer.district);
     const plants = qtyByOrder.get(String(o._id)) ?? (Number(o.numberOfPlants) || 0);
-    const key = name.toLowerCase();
+    const key = placeKey(name, taluka, district);
     const prev = villageMap.get(key);
     if (prev) prev.plants += plants;
-    else villageMap.set(key, { name, plants });
+    else villageMap.set(key, { name, taluka, district, plants });
   }
   const villages = [...villageMap.values()].map((v, i) => ({ ...v, seq: i + 1 }));
 
@@ -89,21 +142,86 @@ export function buildPrefill(dispatch) {
   return { villages, loadSummary };
 }
 
+function finiteCoord(value) {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
 function normalizeVillages(raw) {
   if (!Array.isArray(raw)) return null;
   return raw
-    .map((v, i) => ({
-      name: String(v?.name || "").trim(),
-      plants: Math.max(0, Number(v?.plants) || 0),
-      seq: i + 1,
-    }))
+    .map((v, i) => {
+      const row = {
+        name: placeText(v?.name),
+        taluka: placeText(v?.taluka),
+        district: placeText(v?.district),
+        plants: Math.max(0, Number(v?.plants) || 0),
+        seq: i + 1,
+      };
+      const latitude = finiteCoord(v?.latitude);
+      const longitude = finiteCoord(v?.longitude);
+      if (latitude != null && longitude != null) {
+        row.latitude = latitude;
+        row.longitude = longitude;
+      }
+      return row;
+    })
     .filter((v) => v.name);
 }
 
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function samePlace(a, b) {
+  return placeText(a).toLowerCase() === placeText(b).toLowerCase();
+}
+
+/**
+ * Fills latitude and longitude from the villages collection when this slip
+ * does not already have its own pin. Same village name in another taluka is not used.
+ */
+export async function attachVillagePoints(villages = []) {
+  const names = [...new Set(villages.map((v) => placeText(v?.name)).filter(Boolean))];
+  if (!names.length) return villages;
+  const rows = await Village.find({
+    village: { $in: names.map((n) => new RegExp(`^${escapeRegex(n)}$`, "i")) },
+  })
+    .select("village taluka district latitude longitude geoStatus")
+    .lean();
+  for (const stop of villages) {
+    const named = rows.filter((row) => samePlace(row.village, stop.name));
+    const taluka = placeText(stop.taluka);
+    const district = placeText(stop.district);
+    let row = null;
+    if (taluka && district) {
+      row = named.find((item) => samePlace(item.taluka, taluka) && samePlace(item.district, district)) || null;
+    } else if (named.length === 1) {
+      row = named[0];
+      if (!taluka && row.taluka) stop.taluka = row.taluka;
+      if (!district && row.district) stop.district = row.district;
+    }
+    const ownLat = finiteCoord(stop.latitude);
+    const ownLng = finiteCoord(stop.longitude);
+    if (ownLat != null && ownLng != null) continue;
+    if (!row || row.geoStatus !== "ok") continue;
+    const lat = finiteCoord(row.latitude);
+    const lng = finiteCoord(row.longitude);
+    if (lat == null || lng == null) continue;
+    stop.latitude = lat;
+    stop.longitude = lng;
+  }
+  return villages;
+}
+
 /** Recomputes the rate from the CMS rate card; the client can't set ratePerKm or amounts. */
-export async function computeEntry(input, { loadSummary, user, source, session }) {
+export async function computeEntry(input, { loadSummary, orderCount = 0, user, source, session }) {
+  const localMarket = isLocalMarket(input);
   const km = Number(input?.km);
-  if (!Number.isFinite(km) || km <= 0) throw new AppError("Tentative distance (KM) is required", 400);
+  if (!localMarket && (!Number.isFinite(km) || km <= 0)) {
+    throw new AppError("Tentative distance (KM) is required", 400);
+  }
   const rateCardId = input?.rateCardId;
   if (!rateCardId || !mongoose.isValidObjectId(String(rateCardId))) {
     throw new AppError("Select a vehicle rate card", 400);
@@ -115,30 +233,46 @@ export async function computeEntry(input, { loadSummary, user, source, session }
   const crop = String(input?.crop || "").trim() || dom.crop;
   const crates =
     input?.crates != null && String(input.crates).trim() !== "" ? Number(input.crates) : dom.totalCrates;
+  const plants = plantsFromLoad(loadSummary);
+  const extraKm = extraKmForOrders(orderCount, { localMarket });
+  const runKm = Number.isFinite(km) && km > 0 ? round2(km) : 0;
+  const billedKm = localMarket ? runKm : round2(runKm + extraKm);
 
-  const quote = quoteFreight(card, { loadTypeName: input?.loadType, crop, crates, km });
+  const quote = quoteFreight(card, {
+    loadTypeName: input?.loadType,
+    crop,
+    crates,
+    km: billedKm,
+    localMarket,
+    plants,
+  });
   if (!quote.ok) throw new AppError(quote.message, 400);
 
-  const freightAmount = round2(quote.amount ?? km * quote.ratePerKm);
-  const bhattas = normalizeBhattas(input);
-  const bhatta = round2(bhattas.reduce((s, b) => s + b.amount, 0));
+  const freightAmount = round2(quote.amount ?? (localMarket ? 0 : billedKm * (quote.ratePerKm || 0)));
   const otherAmount = toMoney(input?.otherAmount, "Other amount");
 
   return {
-    km: round2(km),
+    km: runKm,
+    extraKm,
+    extraKmPerOrder: EXTRA_KM_PER_ORDER,
+    orderCount: Math.max(0, Math.round(Number(orderCount) || 0)),
+    billedKm,
+    localMarket,
+    plants,
+    ratePerPlant: Number(quote.ratePerPlant) || 0,
     rateCardId: card._id,
     rateCardName: card.name,
-    loadType: quote.loadTypeName || "",
+    loadType: localMarket ? "Local" : quote.loadTypeName || "",
     crop,
     crates: Number.isFinite(crates) ? crates : 0,
-    ratePerKm: quote.ratePerKm,
+    ratePerKm: quote.ratePerKm || 0,
     rateMode: quote.mode,
     rateNote: quote.message || "",
     freightAmount,
-    bhatta,
-    bhattas,
+    bhatta: 0,
+    bhattas: [],
     otherAmount,
-    totalAmount: round2(freightAmount + bhatta + otherAmount),
+    totalAmount: round2(freightAmount + otherAmount),
     remarks: String(input?.remarks || "").trim(),
     source,
     by: user?._id || null,
@@ -149,6 +283,7 @@ export async function computeEntry(input, { loadSummary, user, source, session }
 
 const cmpValue = (field, v) => {
   if (field === "rateCardId") return v ? String(v) : "";
+  if (field === "localMarket") return v === true || v === "true" || v === 1 || v === "1" ? "1" : "0";
   if (field === "remarks" || field === "loadType" || field === "crop") return String(v || "").trim().toLowerCase();
   if (field === "bhattas") {
     const rows = Array.isArray(v) ? v : [];
@@ -183,7 +318,13 @@ export async function saveTentative({ dispatchId, input, user, source = "WEB", s
   const prefill = buildPrefill(dispatch);
   const loadSummary = existing?.loadSummary?.length ? existing.loadSummary : prefill.loadSummary;
   const villages = normalizeVillages(input?.villages) ?? (existing?.villages?.length ? existing.villages : prefill.villages);
-  const entry = await computeEntry(input, { loadSummary, user, source, session });
+  const entry = await computeEntry(input, {
+    loadSummary,
+    orderCount: orderCountOf(dispatch),
+    user,
+    source,
+    session,
+  });
 
   const snapshot = {
     transportId: dispatch.transportId,
@@ -210,8 +351,19 @@ export async function saveTentative({ dispatchId, input, user, source = "WEB", s
     existing.history.push(historyRow);
     slip = await existing.save({ session });
   } else {
+    const when = dispatch.createdAt ? new Date(dispatch.createdAt) : new Date();
+    const slipNumber = await allocateSlipNumber(when, session);
     [slip] = await FreightSlip.create(
-      [{ ...snapshot, dispatchId: dispatch._id, slipNumber: `FS-${dispatch.transportId}`, status: "TENTATIVE", history: [historyRow] }],
+      [
+        {
+          ...snapshot,
+          dispatchId: dispatch._id,
+          slipNumber,
+          slipDate: istDayStart(when),
+          status: "TENTATIVE",
+          history: [historyRow],
+        },
+      ],
       { session }
     );
     await Dispatch.updateOne({ _id: dispatch._id }, { $set: { freightSlipId: slip._id } }, { session });
@@ -269,15 +421,22 @@ export async function finalizeSlip({ dispatchId, input = {}, user, source = "APP
     loadType: pick("loadType"),
     crop: pick("crop"),
     crates: pick("crates"),
-    bhatta: pick("bhatta"),
-    bhattas: Array.isArray(input.bhattas) ? input.bhattas : t.bhattas,
+    localMarket: input.localMarket !== undefined && input.localMarket !== null ? input.localMarket : t.localMarket,
     otherAmount: input.otherAmount !== undefined && input.otherAmount !== null ? input.otherAmount : t.otherAmount,
     remarks: input.remarks !== undefined && input.remarks !== null ? input.remarks : t.remarks,
   };
   // Confirming with no edits keeps the tentative amounts as-is, even if the rate card changed since.
-  const hasEdits = [...FREIGHT_COMPARE_FIELDS, "villages"].some((k) => input[k] !== undefined && input[k] !== null);
+  const hasEdits = [...FREIGHT_COMPARE_FIELDS, "villages", "localMarket"].some(
+    (k) => input[k] !== undefined && input[k] !== null
+  );
   const final = hasEdits
-    ? await computeEntry(merged, { loadSummary: slip.loadSummary, user, source, session })
+    ? await computeEntry(merged, {
+        loadSummary: slip.loadSummary,
+        orderCount: orderCountOf(dispatch),
+        user,
+        source,
+        session,
+      })
     : {
         ...t,
         _id: undefined,
@@ -290,7 +449,7 @@ export async function finalizeSlip({ dispatchId, input = {}, user, source = "APP
 
   const villages = normalizeVillages(input.villages);
   if (villages) {
-    const names = (list) => list.map((v) => String(v.name).trim().toLowerCase()).join("|");
+    const names = (list) => list.map((v) => placeKey(v.name, v.taluka, v.district)).join("|");
     if (names(villages) !== names(slip.villages || [])) changedFields.push("villages");
     slip.villages = villages;
   }
@@ -309,7 +468,9 @@ export async function finalizeSlip({ dispatchId, input = {}, user, source = "APP
   });
   await slip.save({ session });
   await syncTripFromFinal(dispatch, final, user, session);
-  return slip.toObject();
+  const saved = slip.toObject();
+  await ensureDriverPayment({ dispatchId: dispatch._id, dispatch, slip: saved, user, session });
+  return saved;
 }
 
 export function tripStatusOf(slip) {
@@ -322,7 +483,7 @@ export function slipSummary(slip) {
   if (!slip) return null;
   return {
     _id: slip._id,
-    slipNumber: slip.slipNumber,
+    slipNumber: String(slip.slipNumber || "").replace(/^FS-/i, "") || slip.slipNumber,
     status: slip.status,
     tentativeTotal: slip.tentative?.totalAmount ?? null,
     tentativeKm: slip.tentative?.km ?? null,

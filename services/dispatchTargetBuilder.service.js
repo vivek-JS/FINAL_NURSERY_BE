@@ -32,6 +32,8 @@ export function calculateDispatchCrates({
     {
       cavity: cavityId ? String(cavityId) : "",
       cavityName: cavityName || "",
+      cavitySize: Number(cavitySize) || 0,
+      numberPerCrate: Number(numberPerCrate) || 1,
       crateCount: pack.crateCount,
       plantCount: pack.plantCount,
       orderPlantCount: pack.orderQty,
@@ -82,7 +84,12 @@ const mergeCrateRow = (existingCrates, incoming) => {
  * Rebuild plantsDetails + orderDispatchDetails with BE-calculated crates.
  * Keeps office shade assignments from client pickupDetails.
  */
-export async function rebuildDispatchTargets({ dispatchRequest, session }) {
+export async function rebuildDispatchTargets({
+  dispatchRequest,
+  session,
+  /** Lean orders, plantName populated. Skips a second Order.find when the caller already loaded them. */
+  orders: preloadedOrders = null,
+}) {
   const splitDetails = Array.isArray(dispatchRequest.orderDispatchDetails)
     ? dispatchRequest.orderDispatchDetails
     : [];
@@ -102,10 +109,15 @@ export async function rebuildDispatchTargets({ dispatchRequest, session }) {
     throw new AppError("At least one order is required", 400);
   }
 
-  const orders = await Order.find({ _id: { $in: orderIds } })
-    .populate({ path: "plantName", select: "name subtypes freePlantsPerCrate" })
-    .session(session)
-    .lean();
+  const orders = Array.isArray(preloadedOrders)
+    ? preloadedOrders
+    : await Order.find({ _id: { $in: orderIds } })
+        .populate({
+          path: "plantName",
+          select: "name subtypes.name freePlantsPerCrate",
+        })
+        .session(session)
+        .lean();
 
   const freePerCrateOf = (order) =>
     Math.max(0, Number(order?.plantName?.freePlantsPerCrate) || 0);

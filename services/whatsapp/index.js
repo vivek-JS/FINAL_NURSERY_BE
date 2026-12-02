@@ -5,6 +5,7 @@
 import {
   getWhatsAppConnectionStatus,
   isWhatsAppReady,
+  listWhatsAppGroups,
   requestWhatsAppQr,
   startWhatsAppClient as startConnection,
 } from "./connection.js";
@@ -20,6 +21,7 @@ export {
   getWhatsAppConnectionStatus,
   hasSavedWhatsAppSession,
   requestWhatsAppQr,
+  listWhatsAppGroups,
   requestWhatsAppPairingCode,
   resetWhatsAppSessionForRelink,
   reportWhatsAppTransportFailure,

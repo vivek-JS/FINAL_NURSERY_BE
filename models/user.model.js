@@ -34,8 +34,10 @@ const userSchema = new Schema({
       "DEALER",
       "OFFICE_ADMIN",
       "ACCOUNTANT",
+      "ACCOUNTANT_ASSISTANT",
       "CASHIER",
       "DISPATCH_MANAGER",
+      "DISPATCH",
       "RAM_AGRI_SALES",
       "RAM_AGRI_SALES_MANAGER",
       "RAM_AGRI_SALES_OFFICE_MANAGER",
@@ -54,6 +56,7 @@ const userSchema = new Schema({
       "DEALER",
       "FARMER",
       "ACCOUNTANT",
+      "ACCOUNTANT_ASSISTANT",
       "CASHIER",
       "OFFICE_ADMIN",
       "DISPATCH_MANAGER",
@@ -74,6 +77,21 @@ const userSchema = new Schema({
     default: "FARMER"
   },
   isDisabled: {
+    type: Boolean,
+    default: false,
+  },
+  /** Sales (or any role) who may open Trips, create/finalize freight slips, and get dispatch alerts. */
+  /**
+   * Dispatch employee → their dispatch manager.
+   * Used so a manager can assign vehicles only to people who report to them.
+   */
+  reportsTo: {
+    type: Schema.Types.ObjectId,
+    ref: "User",
+    default: null,
+    index: true,
+  },
+  canManageTrips: {
     type: Boolean,
     default: false,
   },
@@ -184,6 +202,27 @@ const userSchema = new Schema({
 }, { timestamps: true });
 
 // Middleware to handle DealerBooking creation for new dealers
+userSchema.pre("validate", async function validateDispatchReportsTo(next) {
+  try {
+    if (this.jobTitle !== "DISPATCH") return next();
+    if (!this.reportsTo) {
+      this.invalidate("reportsTo", "Dispatch employee must report to a secondary employee");
+      return next();
+    }
+    const mgr = await this.constructor
+      .findById(this.reportsTo)
+      .select("jobTitle role isDisabled")
+      .lean();
+    const title = String(mgr?.jobTitle || mgr?.role || "");
+    if (!mgr || mgr.isDisabled || title !== "SECONDARY") {
+      this.invalidate("reportsTo", "Reports to must be an active secondary employee");
+    }
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+});
+
 
 const User = model("User", userSchema);
 

@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import Order from "../models/order.model.js";
 import Dispatch from "../models/dispatch.model.js";
 import { updateOrderWithLedgerSync } from "../controllers/dispatch.controller.js";
-import { ensureOfficialDcSetFields } from "./officialDeliveryChallan.service.js";
+import { assignDispatchChallanFields } from "./ensureOrderDcForChallan.service.js";
 import { scheduleDispatchPdfGeneration } from "./dispatchPdfAutoGenerate.service.js";
 import { hasPendingLinkedAgriLoadForOrder } from "./linkedAgriLoadGuard.service.js";
 
@@ -79,10 +79,9 @@ export async function syncAllOrdersVehicleLoadedFlag({ session, dispatchDoc }) {
 }
 
 /**
- * When shed load completes an order line on a dispatch, set DISPATCHED + official DC(s).
- * Billable subtypes → officialDeliveryChallanNumber (global dc_billable).
- * Non-billable subtypes → officialNonBillableDeliveryChallanNumber (global dc_non_billable).
- * Mixed orders get both numbers; PDF emits two pages.
+ * When shed load completes an order line on a dispatch, set DISPATCHED + one DC.
+ * Orders for the same farmer already on this vehicle reuse that challan label
+ * and do not take another sequence number.
  * Returns { orderId, dispatchId } for post-commit PDF/WhatsApp hooks.
  */
 export async function finalizeOrderOnShedLineLoaded({
@@ -119,7 +118,7 @@ export async function finalizeOrderOnShedLineLoaded({
   let invoiceLabel = preAssigned;
 
   if (remaining <= 0) {
-    const ensured = await ensureOfficialDcSetFields(order, session);
+    const ensured = await assignDispatchChallanFields(order, dispatchDoc, session);
     officialSet = ensured.setFields;
     officialPrimary = ensured.primaryLabel;
     if (officialPrimary) {
@@ -334,8 +333,8 @@ export function schedulePendingDispatchWhatsAppForVehicle(dispatchId, { changedB
 }
 
 /**
- * Trip-manager push/inbox when shed adds crates to a vehicle that already had load.
- * First load is skipped (create + DISPATCHED alerts cover it).
+ * Kept for callers that still want a "more crates loaded" inbox row.
+ * Shed load saves do not call this. An order edit after load uses notifyDispatchLoadEdited.
  */
 export function scheduleVehicleLoadMoreNotify(
   dispatchId,

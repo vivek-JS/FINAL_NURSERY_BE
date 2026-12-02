@@ -2,16 +2,30 @@ import mongoose from "mongoose";
 import Dispatch from "../models/dispatch.model.js";
 import Order from "../models/order.model.js";
 import { rebuildDispatchTargets } from "./dispatchTargetBuilder.service.js";
-import { DISPATCH_SHED_ALLOWED_STATUSES } from "./secondaryVehicleLoad.service.js";
+import {
+  DISPATCH_SHED_ALLOWED_STATUSES,
+  isVehicleLoadComplete,
+  syncDispatchTransportStatusAfterShedChange,
+} from "./secondaryVehicleLoad.service.js";
 import { syncOrderVehicleLoadedFlag } from "./dispatchPostLoadFinalize.service.js";
 import { orderStatusFromRemaining } from "../utility/dispatchOrderStatus.util.js";
 
 /**
- * After office +qty on an order that is already on a shed vehicle, bump that
- * dispatch line (and crates) so Flutter "Load remaining" unlocks — same outcome
- * as DispatchedForm "Edit — load more" + save.
- *
- * Consumes the order.remainingPlants delta into this dispatch (mirrors updateDispatch).
+ * Plants already on the vehicle no longer match this order's new count.
+ * Short (beyond the load tolerance) means add. Over the new count means remove.
+ */
+export function lineNeedsShedWork(loaded, need) {
+  const n = Math.max(0, Math.floor(Number(need) || 0));
+  const l = Math.max(0, Math.floor(Number(loaded) || 0));
+  if (l <= 0) return false;
+  if (l > n) return true;
+  return !isVehicleLoadComplete(l, n);
+}
+
+/**
+ * After the office changes the plant count on an order that is already on a
+ * shed vehicle, move that many plants onto or off the dispatch line.
+ * A loaded line that no longer matches goes back to pending.
  */
 function skip(reason, meta = {}) {
   console.warn("[syncDispatchAfterOrderQty] skip:", reason, meta);
@@ -28,8 +42,8 @@ export async function syncDispatchAfterOrderQtyIncrease({
   const prev = Math.floor(Number(previousNumberOfPlants) || 0);
   const next = Math.floor(Number(nextNumberOfPlants) || 0);
   const delta = next - prev;
-  if (delta < 1 || !order?._id) {
-    return skip("no_qty_increase", { prev, next, orderId: order?._id });
+  if (!delta || !order?._id) {
+    return skip("no_qty_change", { prev, next, orderId: order?._id });
   }
 
   const dispatchId = order.currentDispatchId;
@@ -62,9 +76,10 @@ export async function syncDispatchAfterOrderQtyIncrease({
   const row = dispatch.orderDispatchDetails[rowIdx];
   const oldQty = Math.max(0, Math.floor(Number(row.dispatchQuantity) || 0));
   const shedLoaded = Math.max(0, Math.floor(Number(row.shedLoadedQuantity) || 0));
-  const newQty = oldQty + delta;
-  if (newQty < shedLoaded) {
-    return skip("new_qty_below_shed_loaded", { oldQty, newQty, shedLoaded });
+  const newQty = Math.max(0, oldQty + delta);
+  const appliedDelta = newQty - oldQty;
+  if (!appliedDelta) {
+    return skip("qty_unchanged", { oldQty, delta, shedLoaded });
   }
 
   const officeEditNow = new Date();
@@ -130,7 +145,7 @@ export async function syncDispatchAfterOrderQtyIncrease({
       orderId: plain.orderId,
       dispatchQuantity: newQty,
       originalDispatchQuantity: originalQty,
-      lastOfficeQtyDelta: delta,
+      lastOfficeQtyDelta: appliedDelta,
       lastOfficeEditedAt: officeEditNow,
       shedLoadedQuantity: shedLoaded,
       remainingAfterDispatch: newRemaining,
@@ -158,6 +173,17 @@ export async function syncDispatchAfterOrderQtyIncrease({
     dispatchDoc: dispatch,
   });
 
+  // A short vehicle goes back to pending. Extra plants still count as loaded,
+  // so an over-full line is sent back here for the shed to remove them.
+  await syncDispatchTransportStatusAfterShedChange({
+    session,
+    dispatchDoc: dispatch,
+  });
+  if (lineNeedsShedWork(shedLoaded, newQty) && String(dispatch.transportStatus) === "LOADED") {
+    dispatch.transportStatus = "PENDING";
+    await dispatch.save({ session, validateBeforeSave: true });
+  }
+
   const orderCode =
     fresh.orderId != null
       ? String(fresh.orderId)
@@ -167,7 +193,7 @@ export async function syncDispatchAfterOrderQtyIncrease({
     orderId: oid,
     orderCode,
     dispatchId: String(dispatch._id),
-    delta,
+    delta: appliedDelta,
     oldQty,
     newQty,
     shedLoaded,
@@ -180,7 +206,7 @@ export async function syncDispatchAfterOrderQtyIncrease({
       {
         orderId: oid,
         orderCode,
-        delta,
+        delta: appliedDelta,
         oldQty,
         newQty,
       },

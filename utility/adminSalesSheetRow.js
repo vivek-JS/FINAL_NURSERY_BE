@@ -6,8 +6,8 @@
  * "Sales Sheet" download button.
  *
  * DC columns:
+ *   - systemDc  = official DC issued at dispatch (billable, else non-billable)
  *   - manualDc  = deliveryChallanInvoiceNumber (reserved / reused label)
- *   - systemDc  = officialDeliveryChallanNumber (immutable auto sequence)
  */
 
 import moment from "moment";
@@ -17,6 +17,7 @@ const IST_OFFSET_MINUTES = 330;
 
 /** Numeric columns summed in the footer Total row. */
 export const SALES_SHEET_SUM_KEYS = [
+  "dispatchedQty",
   "issuePlantQty",
   "returnQty",
   "damagedQty",
@@ -31,7 +32,9 @@ export const SALES_SHEET_SUM_KEYS = [
 /** Stable column keys + display labels (single source of truth, also used by FE). */
 export const SALES_SHEET_COLUMNS = [
   { key: "srNo", label: "Sr. No." },
-  { key: "bookingNo", label: "Booking No." },
+  { key: "orderId", label: "Order ID" },
+  { key: "systemDc", label: "DC" },
+  { key: "transportId", label: "Transport ID" },
   { key: "customerName", label: "Customer Name" },
   { key: "mobileNo", label: "Mo. No." },
   { key: "village", label: "Village" },
@@ -39,9 +42,9 @@ export const SALES_SHEET_COLUMNS = [
   { key: "district", label: "District" },
   { key: "plant", label: "Plant" },
   { key: "variety", label: "Variety" },
-  { key: "delDate", label: "Delivery date" },
-  { key: "originalDelDate", label: "Original delivery date" },
+  { key: "bookingDate", label: "Booking date" },
   { key: "dispatchDate", label: "Dispatch date" },
+  { key: "dispatchedQty", label: "Dispatched Qty" },
   { key: "media", label: "Media" },
   { key: "retail", label: "Retail" },
   { key: "shadeNo", label: "Shade No." },
@@ -63,7 +66,6 @@ export const SALES_SHEET_COLUMNS = [
   { key: "driverName", label: "Driver Name" },
   { key: "totalInvoiceAmount", label: "Total Invoice Amount" },
   { key: "manualDc", label: "Manual DC" },
-  { key: "systemDc", label: "System Generated DC" },
   { key: "total", label: "Total" },
 ];
 
@@ -129,8 +131,38 @@ export function formatSalesSheetDeliveryShed(order) {
 function resolveDispatchDate(order) {
   if (order?.dispatchedDate) return order.dispatchedDate;
   if (order?.bucketEventAt) return order.bucketEventAt;
+  if (order?.dispatch?.date) return order.dispatch.date;
   const leg = pickDispatchLegForBucket(order, order?.bucketEventAt);
   return leg?.date || leg?.createdAt || null;
+}
+
+/** Official DC issued when the order is dispatched. */
+export function formatSalesSheetGeneratedDc(order) {
+  return (
+    String(order?.officialDeliveryChallanNumber || "").trim() ||
+    String(order?.officialNonBillableDeliveryChallanNumber || "").trim()
+  );
+}
+
+function resolveTransportId(order, lookups = {}) {
+  const { transportByDispatchId, transportByOrderId } = lookups;
+  const dispatchId = order?.dispatch?.dispatchId;
+  if (dispatchId && transportByDispatchId) {
+    const fromLeg = transportByDispatchId.get(String(dispatchId));
+    if (fromLeg) return String(fromLeg);
+  }
+  if (order?._id && transportByOrderId) {
+    return String(transportByOrderId.get(String(order._id)) || "");
+  }
+  return "";
+}
+
+function resolveDispatchedQty(order, issuePlantQty) {
+  const fromLeg = order?.dispatch?.quantity;
+  if (fromLeg != null && fromLeg !== "" && Number.isFinite(Number(fromLeg))) {
+    return num(fromLeg);
+  }
+  return issuePlantQty;
 }
 
 /**
@@ -163,7 +195,9 @@ export function buildSalesSheetRow(order, lookups = {}) {
     order.cavity && trayById ? trayById.get(String(order.cavity)) : null;
 
   return {
-    bookingNo: order.orderId ?? "",
+    orderId: order.orderId ?? "",
+    systemDc: formatSalesSheetGeneratedDc(order),
+    transportId: resolveTransportId(order, lookups),
     customerName: order.farmerName || "",
     mobileNo: order.farmerMobile || "",
     village: order.farmerVillage || "",
@@ -171,9 +205,9 @@ export function buildSalesSheetRow(order, lookups = {}) {
     district: order.farmerDistrict || "",
     plant: order.plantTypeName || "",
     variety: order.plantSubtypeName || "",
-    delDate: toIstYmd(order.deliveryDate),
-    originalDelDate: toIstYmd(order.oldDeliveryDate),
+    bookingDate: toIstYmd(order.orderBookingDate || order.createdAt),
     dispatchDate: toIstYmd(resolveDispatchDate(order)),
+    dispatchedQty: resolveDispatchedQty(order, issuePlantQty),
     media: trayDoc?.name || "",
     retail: "",
     shadeNo: "",
@@ -198,7 +232,6 @@ export function buildSalesSheetRow(order, lookups = {}) {
     driverName: dispatch.driverName || "",
     totalInvoiceAmount,
     manualDc: order.deliveryChallanInvoiceNumber || "",
-    systemDc: order.officialDeliveryChallanNumber || "",
     total: totalInvoiceAmount,
   };
 }

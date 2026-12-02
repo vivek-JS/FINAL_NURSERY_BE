@@ -29,6 +29,9 @@ const farmerSchema = new Schema({
     type: String,
     required: [true, "District name requried"],
   },
+  /** Village point copied from the villages collection. Null when the village match was ambiguous. */
+  latitude: { type: Number, default: null },
+  longitude: { type: Number, default: null },
   state: {
     type: String,
     required: [true, "State name requried"],

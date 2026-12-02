@@ -10,20 +10,46 @@ import {
 } from "./secondaryVehicleLoad.service.js";
 import { SHED_ACTIVITY_ACTIONS } from "./shedActivity.service.js";
 import { sweepCancelledInstantPickups } from "./instantPickupDispatch.service.js";
+import { packQtyFromOrderDispatchRow } from "../utility/packCratesFromOrder.js";
+import { dispatchNeedsMoreLoad } from "./shedNeedsMoreLoad.js";
+import { COMPLETED_ORDER_STATUSES } from "../utility/completedTrip.js";
+import { DISPATCH_LEDGER_CUTOVER } from "../utility/dispatchListQuery.js";
+import Trip from "../models/trip.model.js";
+import Tray from "../models/tray.model.js";
+import { splitTrayCrates } from "./instantPickupDispatch.service.js";
 
 /** Office qty edit within this window shows "recent" on shed app cards. */
 const OFFICE_EDIT_RECENT_MS = 24 * 60 * 60 * 1000;
 
 function inferCavitySize(crateRow) {
-  const name = String(crateRow?.cavityName || crateRow?.cavity || "").trim();
-  const parsed = parseInt(name, 10);
-  if (parsed > 0) return parsed;
+  // Prefer plants÷crates (true plants/crate). Do NOT parse "8 Cavity" tray
+  // names first — that is cells/tray, not plants/crate (× numberPerCrate).
   const crateCount = Number(crateRow?.crateCount) || 0;
   const plantCount = Number(crateRow?.plantCount) || 0;
   if (crateCount > 0 && plantCount > 0) {
     return Math.max(1, Math.round(plantCount / crateCount));
   }
+  const name = String(crateRow?.cavityName || crateRow?.cavity || "").trim();
+  const parsed = parseInt(name, 10);
+  if (parsed > 0) return parsed;
   return 0;
+}
+
+/** Instant pickup stored trays-per-crate as plants-per-crate (1000 plants → 1000 crates). */
+function crateRowFromTray(crateRow, tray) {
+  if (!tray) return crateRow;
+  const plants = Number(crateRow?.plantCount) || 0;
+  const split = splitTrayCrates(plants, tray.cavity, tray.numberPerCrate);
+  if (split.crateCount < 1) return crateRow;
+  return {
+    ...crateRow,
+    cavityName: crateRow?.cavityName || tray.name || `${tray.cavity} Cavity`,
+    cavitySize: split.cavitySize,
+    numberPerCrate: split.numberPerCrate,
+    crateCount: split.crateCount,
+    plantCount: plants,
+    crateDetails: split.crateDetails,
+  };
 }
 
 function mapCrateForShedList(crateRow) {
@@ -93,13 +119,86 @@ function istRange({ date, from, to }) {
   return Object.keys(range).length ? range : null;
 }
 
-function buildListFilter({ search, statusFilter, date, from, to }) {
+/**
+ * Shed vehicles still to show, newest first.
+ * Finished trips (delivered, invoiced, or every order completed) stay off the list.
+ * Reads only ids and order status — not plant rows — then the page loads full docs.
+ */
+export async function openShedDispatches(baseFilter) {
+  const candidates = await Dispatch.find(baseFilter)
+    .select(
+      "_id orderIds completeInvoicePdfUrl transportStatus createdAt isInstantPickup orderDispatchDetails.lastOfficeQtyDelta orderDispatchDetails.shedLoadedQuantity orderDispatchDetails.dispatchQuantity orderDispatchDetails.crates"
+    )
+    .sort({ createdAt: -1 })
+    .lean();
+  if (!candidates.length) return [];
+
+  const candidateIds = candidates.map((d) => d._id);
+  const orderIdSet = new Set();
+  for (const d of candidates) {
+    if (String(d.completeInvoicePdfUrl || "").trim()) continue;
+    for (const raw of d.orderIds || []) {
+      const id = String(raw);
+      if (mongoose.isValidObjectId(id)) orderIdSet.add(id);
+    }
+  }
+  const orderOids = [...orderIdSet].map((id) => new mongoose.Types.ObjectId(id));
+  const [deliveredIds, statusRows] = await Promise.all([
+    Trip.distinct("dispatchId", {
+      status: "delivered",
+      dispatchId: { $in: candidateIds },
+    }),
+    orderOids.length
+      ? Order.find({ _id: { $in: orderOids } }).select("_id orderStatus").lean()
+      : [],
+  ]);
+  const delivered = new Set(deliveredIds.filter(Boolean).map((id) => String(id)));
+  const statusById = new Map(
+    statusRows.map((o) => [String(o._id), String(o.orderStatus || "").toUpperCase()])
+  );
+
+  const open = [];
+  for (const d of candidates) {
+    const id = String(d._id);
+    if (delivered.has(id)) continue;
+    if (String(d.completeInvoicePdfUrl || "").trim()) continue;
+    const oids = [];
+    for (const raw of d.orderIds || []) {
+      const s = String(raw);
+      if (mongoose.isValidObjectId(s)) oids.push(s);
+    }
+    if (oids.length) {
+      const found = [];
+      for (const oid of oids) {
+        const status = statusById.get(oid);
+        if (status) found.push(status);
+      }
+      if (
+        found.length > 0 &&
+        found.every((status) => COMPLETED_ORDER_STATUSES.includes(status))
+      ) {
+        continue;
+      }
+    }
+    open.push(d);
+  }
+  return open;
+}
+
+export function buildListFilter({ search, statusFilter, date, from, to, assignedToUserId }) {
   const filter = {
     isDeleted: { $ne: true },
     transportStatus: { $in: DISPATCH_SHED_ALLOWED_STATUSES },
   };
+  if (assignedToUserId && mongoose.isValidObjectId(String(assignedToUserId))) {
+    filter.assignedTo = new mongoose.Types.ObjectId(String(assignedToUserId));
+  }
   const range = istRange({ date, from, to });
-  if (range) filter.createdAt = range;
+  const createdAt = range ? { ...range } : {};
+  if (!createdAt.$gte || createdAt.$gte < DISPATCH_LEDGER_CUTOVER) {
+    createdAt.$gte = DISPATCH_LEDGER_CUTOVER;
+  }
+  filter.createdAt = createdAt;
   if (statusFilter === "loaded") {
     filter.transportStatus = "LOADED";
   } else if (statusFilter === "pending") {
@@ -118,18 +217,23 @@ function buildListFilter({ search, statusFilter, date, from, to }) {
   return filter;
 }
 
-function mapDispatchItem(d, loadedMap, plantCmsById, sowingAllowedByPlant, orderLabelById) {
+function mapDispatchItem(d, loadedMap, plantCmsById, sowingAllowedByPlant, orderLabelById, trayById) {
   let totalQty = 0;
   let plantRows = (d.plantsDetails || []).map((p, plantRowIndex) => {
-    const q = Number(p.quantity ?? p.totalPlants ?? 0) || 0;
-    totalQty += q;
+    const orderQty = Number(p.quantity ?? p.totalPlants ?? 0) || 0;
     let cratePieces = 0;
+    let packFromCrates = 0;
     const crates = (p.crates || []).map((c) => {
-      const mapped = mapCrateForShedList(c);
+      const tray = d.isInstantPickup ? trayById?.get(String(c.cavity)) : null;
+      const mapped = mapCrateForShedList(crateRowFromTray(c, tray));
       if (!mapped) return null;
       cratePieces += mapped.crateCount;
+      packFromCrates += Number(mapped.plantCount) || 0;
       return mapped;
     }).filter(Boolean);
+    // Prefer pack plantCount from crates (includes free); fall back to order qty.
+    const q = Math.max(orderQty, packFromCrates);
+    totalQty += q;
     const pid = p.plantId ? String(p.plantId) : "";
     const sid = p.subTypeId ? String(p.subTypeId) : "";
     const cms = pid ? plantCmsById.get(pid) : null;
@@ -149,41 +253,28 @@ function mapDispatchItem(d, loadedMap, plantCmsById, sowingAllowedByPlant, order
       plantId: p.plantId,
       subTypeId: p.subTypeId,
       quantity: q,
+      orderQuantity: orderQty,
       cratePieces,
       crates,
-      sowingAllowed: pid ? Boolean(sowingAllowedByPlant.get(pid)) : false,
+      sowingAllowed: pid
+        ? Boolean(sowingAllowedByPlant.get(pid)) || /banana|keli|केळ/i.test(plantName)
+        : false,
     };
   });
 
-  const plantsDetailPreview = (d.plantsDetails || []).map((p) => {
-    const q = Number(p.quantity ?? p.totalPlants ?? 0) || 0;
-    const crates = (p.crates || []).map((c) => mapCrateForShedList(c)).filter(Boolean);
-    const shadeMap = new Map();
-    for (const pd of p.pickupDetails || []) {
-      const label = String(pd.shadeName || pd.shade || "").trim() || "—";
-      const qty = Number(pd.quantity || 0) || 0;
-      shadeMap.set(label, (shadeMap.get(label) || 0) + qty);
-    }
-    const pickupByShade = [...shadeMap.entries()].map(([shadeName, quantity]) => ({
-      shadeName,
-      quantity,
-    }));
-    return {
-      name: p.name,
-      quantity: q,
-      crates,
-      pickupByShade,
-    };
-  });
+  // Skip plantsDetailPreview — Flutter uses plantRowsSummary; cuts payload/CPU.
+  const plantsDetailPreview = [];
 
   const loadedInfo = loadedMap.get(String(d._id)) || { total: 0, byOrder: new Map() };
 
+  let odShedLoadedSum = 0;
   const orderDispatchPreview = (d.orderDispatchDetails || []).map((row) => {
     const oid = String(row.orderId || "");
     const label = orderLabelById.get(oid);
     let lineCratePieces = 0;
     const crates = (row.crates || []).map((c) => {
-      const mapped = mapCrateForShedList(c);
+      const tray = d.isInstantPickup ? trayById?.get(String(c.cavity)) : null;
+      const mapped = mapCrateForShedList(crateRowFromTray(c, tray));
       if (!mapped) return null;
       lineCratePieces += mapped.crateCount;
       return mapped;
@@ -202,16 +293,42 @@ function mapDispatchItem(d, loadedMap, plantCmsById, sowingAllowedByPlant, order
       Number(row.shedLoadedQuantity) || 0,
       fromOutward
     );
+    odShedLoadedSum += shedLoadedQuantity;
     const shedLoadedFromSecondary = Boolean(
       row.shedLoadedFromSecondary || fromOutward > 0
     );
+    const plantDoc = label?.plantName;
+    const plantName =
+      String(plantDoc?.name || label?.plantNameSnapshot || "").trim();
+    const subtypeId = label?.plantSubtype ? String(label.plantSubtype) : "";
+    const subtypeFromCms = (plantDoc?.subtypes || []).find(
+      (st) => String(st._id) === subtypeId
+    );
+    const subtypeName = String(
+      subtypeFromCms?.name || label?.plantSubtypeSnapshot || ""
+    ).trim();
+    const freePlantsPerCrate = Math.max(
+      0,
+      Number(plantDoc?.freePlantsPerCrate) || 0
+    );
+    const packQuantity = packQtyFromOrderDispatchRow(row);
+    const freePlantBonus = Math.max(0, packQuantity - dispatchQuantity);
     return {
       orderId: row.orderId,
       orderIdNumeric: label?.orderId ?? null,
       publicOrderCode: label?.publicOrderCode ?? "",
       isPremium: Boolean(label?.farmer?.isPremium),
       farmerName: label?.farmer?.name || "",
+      plantName,
+      subtypeName,
+      plantLabel:
+        plantName && subtypeName
+          ? `${plantName} / ${subtypeName}`
+          : plantName || subtypeName || "",
       dispatchQuantity,
+      packQuantity,
+      freePlantsPerCrate,
+      freePlantBonus,
       originalDispatchQuantity,
       officeQtyDeltaTotal,
       lastOfficeQtyDelta,
@@ -219,7 +336,8 @@ function mapDispatchItem(d, loadedMap, plantCmsById, sowingAllowedByPlant, order
       shedLoadedQuantity,
       shedLoadedFromSecondary,
       isFullyLoadedFromShed:
-        dispatchQuantity > 0 && shedLoadedQuantity >= dispatchQuantity,
+        packQuantity > 0 && shedLoadedQuantity >= packQuantity,
+      // Batches only needed when opening load sheet; keep ids light for list.
       shedLoadedBatches: Array.isArray(row.shedLoadedBatches)
         ? row.shedLoadedBatches.map((b) => ({
             batchId: b.batchId,
@@ -233,30 +351,37 @@ function mapDispatchItem(d, loadedMap, plantCmsById, sowingAllowedByPlant, order
       crates,
       cratePiecesOnLine: lineCratePieces,
       plantQtyOnLine: dispatchQuantity,
+      packQtyOnLine: packQuantity,
     };
   });
 
   const odPlantTotal = orderDispatchPreview.reduce((s, r) => s + r.dispatchQuantity, 0);
+  const odPackTotal = orderDispatchPreview.reduce(
+    (s, r) => s + (Number(r.packQuantity) || r.dispatchQuantity || 0),
+    0
+  );
   let odCratePieces = 0;
   for (const line of orderDispatchPreview) {
     odCratePieces += line.cratePiecesOnLine;
   }
 
-  if (plantRows.length === 0 && odPlantTotal > 0) {
+  if (plantRows.length === 0 && odPackTotal > 0) {
     plantRows = [
       {
         name: "Orders on vehicle (collection slip)",
         id: "orderLines",
-        quantity: odPlantTotal,
+        quantity: odPackTotal,
         cratePieces: odCratePieces,
       },
     ];
-    totalQty = odPlantTotal;
+    totalQty = odPackTotal;
   }
 
   const unionCount = unionDispatchOrderObjectIds(d).length;
-  const vehiclePlantQty = totalQty || odPlantTotal;
-  const shedLoadedPlantsTotal = loadedInfo.total || 0;
+  // Load progress vs pack qty (includes free plants); DC still uses dispatchQuantity.
+  const vehiclePlantQty = totalQty || odPackTotal || odPlantTotal;
+  // Prefer denormalized row totals (fast); fall back to outward aggregate.
+  const shedLoadedPlantsTotal = Math.max(loadedInfo.total || 0, odShedLoadedSum);
   const loadProgressPct =
     vehiclePlantQty > 0
       ? Math.min(100, Math.round((shedLoadedPlantsTotal / vehiclePlantQty) * 100))
@@ -306,6 +431,14 @@ function mapDispatchItem(d, loadedMap, plantCmsById, sowingAllowedByPlant, order
     orderDispatchPreview,
     hasPremiumCustomer: orderDispatchPreview.some((r) => r.isPremium),
     orderCount: unionCount || (d.orderIds || []).length,
+    assignedTo:
+      d.assignedTo && typeof d.assignedTo === "object"
+        ? d.assignedTo._id
+        : d.assignedTo || null,
+    assignedToName:
+      d.assignedTo && typeof d.assignedTo === "object" ? d.assignedTo.name || "" : "",
+    assignedAt: d.assignedAt || null,
+    loadFrom: d.loadFrom || null,
   };
 }
 
@@ -416,6 +549,7 @@ export async function listSecondaryVehicleDispatches({
   date = "",
   from = "",
   to = "",
+  assignedToUserId = "",
 } = {}) {
   const pageNum = Math.max(1, Number(page) || 1);
   const limitNum = Math.min(50, Math.max(1, Number(limit) || 20));
@@ -423,37 +557,64 @@ export async function listSecondaryVehicleDispatches({
   const qSearch = String(search || "").trim();
   const statusFilter = String(status || "").trim().toLowerCase();
 
-  try {
-    await sweepCancelledInstantPickups();
-  } catch (e) {
+  // Don't block the list on cleanup — runs in background.
+  void sweepCancelledInstantPickups().catch((e) => {
     console.error("sweepCancelledInstantPickups:", e?.message || e);
-  }
+  });
 
-  const filter = buildListFilter({ search: qSearch, statusFilter, date, from, to });
-  const countBase = buildListFilter({ search: qSearch, statusFilter: "", date, from, to });
+  const countBase = buildListFilter({
+    search: qSearch,
+    statusFilter: "",
+    date,
+    from,
+    to,
+    assignedToUserId,
+  });
+  const open = await openShedDispatches(countBase);
+  const shortRows = open.filter((d) => dispatchNeedsMoreLoad(d));
+  const shortIds = new Set(shortRows.map((d) => String(d._id)));
+  const pendingRows = open.filter(
+    (d) =>
+      !shortIds.has(String(d._id)) &&
+      (d.transportStatus === "PENDING" || d.transportStatus === "IN_TRANSIT")
+  );
+  const loadedRows = open.filter(
+    (d) => !shortIds.has(String(d._id)) && d.transportStatus === "LOADED"
+  );
+  const visible =
+    statusFilter === "loaded"
+      ? loadedRows
+      : statusFilter === "short"
+        ? shortRows
+        : statusFilter === "pending"
+          ? pendingRows
+          : open;
+  const total = visible.length;
+  const pendingTotal = pendingRows.length;
+  const loadedTotal = loadedRows.length;
+  const shortTotal = shortRows.length;
+  const pageIds = visible.slice(skip, skip + limitNum).map((d) => d._id);
+  const needLoaders = statusFilter === "loaded" || statusFilter === "short";
+  // Pending list uses denormalized shedLoadedQuantity on rows — skip heavy outward scan.
+  const needOutwardSums =
+    statusFilter === "loaded" || statusFilter === "short" || statusFilter === "";
 
-  const [total, docs, pendingTotal, loadedTotal] = await Promise.all([
-    Dispatch.countDocuments(filter),
-    Dispatch.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limitNum)
-      .select(
-        "transportId transportStatus isInstantPickup driverName driverMobile vehicleName vehicleNumber plantsDetails orderDispatchDetails orderIds lastOfficeEditedAt createdAt updatedAt shedReturns shedReturnedPlants"
-      )
-      .lean(),
-    Dispatch.countDocuments({
-      ...countBase,
-      transportStatus: { $in: ["PENDING", "IN_TRANSIT"] },
-    }),
-    Dispatch.countDocuments({
-      ...countBase,
-      transportStatus: "LOADED",
-    }),
-  ]);
+  const unordered = pageIds.length
+    ? await Dispatch.find({ _id: { $in: pageIds } })
+        .select(
+          "transportId transportStatus isInstantPickup driverName driverMobile vehicleName vehicleNumber plantsDetails orderDispatchDetails orderIds lastOfficeEditedAt createdAt updatedAt shedReturnedPlants assignedTo assignedAt loadFrom"
+        )
+        .populate("assignedTo", "name")
+        .lean()
+    : [];
+  const rank = new Map(pageIds.map((id, i) => [String(id), i]));
+  const docs = unordered.sort(
+    (a, b) => (rank.get(String(a._id)) ?? 0) - (rank.get(String(b._id)) ?? 0)
+  );
 
   const previewOrderIdSet = new Set();
   const plantIdSet = new Set();
+  const trayIdSet = new Set();
   for (const d of docs) {
     for (const ord of d.orderDispatchDetails || []) {
       if (ord.orderId && mongoose.isValidObjectId(String(ord.orderId))) {
@@ -464,6 +625,21 @@ export async function listSecondaryVehicleDispatches({
       if (p.plantId && mongoose.isValidObjectId(String(p.plantId))) {
         plantIdSet.add(String(p.plantId));
       }
+      if (!d.isInstantPickup) continue;
+      for (const c of p.crates || []) {
+        if (c?.cavity && mongoose.isValidObjectId(String(c.cavity))) {
+          trayIdSet.add(String(c.cavity));
+        }
+      }
+    }
+    if (d.isInstantPickup) {
+      for (const ord of d.orderDispatchDetails || []) {
+        for (const c of ord.crates || []) {
+          if (c?.cavity && mongoose.isValidObjectId(String(c.cavity))) {
+            trayIdSet.add(String(c.cavity));
+          }
+        }
+      }
     }
   }
 
@@ -471,14 +647,17 @@ export async function listSecondaryVehicleDispatches({
     (id) => new mongoose.Types.ObjectId(id)
   );
 
-  const [previewOrderLabels, loadedMap, cmsRows] = await Promise.all([
+  const [previewOrderLabels, loadedMap, cmsRows, trayRows] = await Promise.all([
     previewOrderOids.length
       ? Order.find({ _id: { $in: previewOrderOids } })
-          .select("_id orderId publicOrderCode farmer")
+          .select("_id orderId publicOrderCode farmer plantName plantSubtype plantNameSnapshot plantSubtypeSnapshot")
           .populate("farmer", "isPremium name mobileNumber village")
+          .populate("plantName", "name subtypes._id subtypes.name freePlantsPerCrate")
           .lean()
       : Promise.resolve([]),
-    sumPlantsLoadedOnDispatches(docs.map((d) => d._id)),
+    needOutwardSums
+      ? sumPlantsLoadedOnDispatches(docs.map((d) => d._id))
+      : Promise.resolve(new Map()),
     plantIdSet.size
       ? PlantCms.find({
           _id: { $in: [...plantIdSet].map((id) => new mongoose.Types.ObjectId(id)) },
@@ -486,7 +665,19 @@ export async function listSecondaryVehicleDispatches({
           .select("_id name sowingAllowed subtypes._id subtypes.name")
           .lean()
       : Promise.resolve([]),
+    trayIdSet.size
+      ? Tray.find({
+          _id: { $in: [...trayIdSet].map((id) => new mongoose.Types.ObjectId(id)) },
+        })
+          .select("_id name cavity numberPerCrate")
+          .lean()
+      : Promise.resolve([]),
   ]);
+
+  // Loaders only on Loaded tab (pending doesn't show "loaded by").
+  const loadersById = needLoaders
+    ? await loadVehicleLoaders(docs, loadedMap)
+    : new Map();
 
   const orderLabelById = new Map(previewOrderLabels.map((o) => [String(o._id), o]));
   const sowingAllowedByPlant = new Map();
@@ -496,20 +687,13 @@ export async function listSecondaryVehicleDispatches({
     plantCmsById.set(String(r._id), r);
   }
 
-  const loadersById = await loadVehicleLoaders(docs, loadedMap);
-
+  const trayById = new Map((trayRows || []).map((t) => [String(t._id), t]));
   const items = docs.map((d) => ({
-    ...mapDispatchItem(d, loadedMap, plantCmsById, sowingAllowedByPlant, orderLabelById),
+    ...mapDispatchItem(d, loadedMap, plantCmsById, sowingAllowedByPlant, orderLabelById, trayById),
     ...(loadersById.get(String(d._id)) || { loadedBy: [], lastLoadedAt: null }),
     shedReturnedPlants: Number(d.shedReturnedPlants) || 0,
-    shedReturns: (d.shedReturns || []).map((r) => ({
-      batchNumber: r.batchNumber || "",
-      pollyhouse: r.pollyhouse || "",
-      quantity: Number(r.quantity) || 0,
-      reason: r.reason || "",
-      source: r.source || "APP",
-      returnedAt: r.returnedAt || null,
-    })),
+    shedReturns: [],
+    needsMoreLoad: dispatchNeedsMoreLoad(d),
   }));
 
   return {
@@ -520,5 +704,6 @@ export async function listSecondaryVehicleDispatches({
     totalPages: Math.ceil(total / limitNum) || 1,
     pendingTotal,
     loadedTotal,
+    shortTotal,
   };
 }

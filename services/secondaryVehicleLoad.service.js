@@ -13,6 +13,7 @@ import {
 import {
   syncSecondaryInwardSlotStockAdd,
   subtractSecondaryInwardSlotStock,
+  planDualStockOutflow,
 } from "./secondaryShedSlotStock.service.js";
 import { recordSecondaryOutwardOnLedger } from "./secondaryDispatchAvailability.service.js";
 import {
@@ -20,16 +21,17 @@ import {
   SHED_ACTIVITY_ACTIONS,
 } from "./shedActivity.service.js";
 import { updateOrderWithLedgerSync } from "../controllers/dispatch.controller.js";
-import { ensureOfficialDcSetFields } from "./officialDeliveryChallan.service.js";
+import { assignDispatchChallanFields } from "./ensureOrderDcForChallan.service.js";
 import { hasPendingLinkedAgriLoadForOrder } from "./linkedAgriLoadGuard.service.js";
 import {
   finalizeOrderOnShedLineLoaded,
   schedulePostShedLoadAlerts,
   schedulePendingDispatchWhatsAppForVehicle,
-  scheduleVehicleLoadMoreNotify,
   syncOrderVehicleLoadedFlag,
 } from "./dispatchPostLoadFinalize.service.js";
+import { scheduleAdminLoadWhatsApp } from "../utility/adminLoadWhatsApp.js";
 import { packQtyFromOrderDispatchRow } from "../utility/packCratesFromOrder.js";
+import { alignOrderBookingSlotWithHistory } from "../utility/readySlotOrderCover.js";
 
 const BATCH_SELECT_FIELDS =
   "batchNumber dateAdded primaryPlantReadyDays secondaryPlantReadyDays isActive plantCmsId plantSubtypeId";
@@ -975,6 +977,33 @@ export async function computeSuggestedFulfillmentSequence(dispatchId) {
   return maxSeq + 1;
 }
 
+/**
+ * Which loader runs.
+ * A picked lagwad inward (shed + batch) is deducted even when the crop is
+ * sowing-allowed. Sow-ready slot FIFO is only for loads that did not name a batch.
+ */
+export function resolveSecondaryVehicleLoadPath({
+  source,
+  sowBatchSelections,
+  sowReadySelections,
+  inwardSelections,
+} = {}) {
+  const batchSels = Array.isArray(sowBatchSelections) ? sowBatchSelections : [];
+  if (batchSels.length > 0) return "sow_batch";
+  const manual = (Array.isArray(inwardSelections) ? inwardSelections : []).filter(
+    (row) =>
+      String(row?.secondaryInwardId || "").trim() &&
+      Math.floor(Number(row?.plants) || 0) > 0
+  );
+  if (manual.length > 0) return "inward";
+  const sowSels = Array.isArray(sowReadySelections) ? sowReadySelections : [];
+  const sowReady =
+    String(source || "") === "SOW_READY" ||
+    sowSels.some((row) => row?.slotId && Number(row?.plants) > 0);
+  if (sowReady) return "sow_ready";
+  return "shed";
+}
+
 export function computeSecondaryDispatchEligibility(
   siPlain,
   secondaryDays,
@@ -1213,34 +1242,6 @@ async function executeOneSecondaryOutwardLine({
     },
   };
 
-  const newSecondaryInwardStatus =
-    secondaryInward.availableQuantity - plantsMoving === 0
-      ? "fully_transferred"
-      : "partially_transferred";
-
-  const updatedDoc = await PlantOutward.findOneAndUpdate(
-    { batchId, "secondaryInward._id": secondaryInwardId },
-    {
-      $push: {
-        secondaryOutward: secondaryOutwardEntry,
-        "secondaryInward.$.transferHistory": transferHistory,
-      },
-      $set: {
-        "secondaryInward.$.transferStatus": newSecondaryInwardStatus,
-        "secondaryInward.$.availableQuantity":
-          secondaryInward.availableQuantity - plantsMoving,
-      },
-    },
-    { new: true, session, runValidators: true }
-  );
-  if (updatedDoc && outwardCache) outwardCache.set(batchKey, updatedDoc);
-
-  const outArr = updatedDoc?.secondaryOutward || [];
-  const newSo = outArr[outArr.length - 1];
-  if (!newSo?._id) {
-    throw new AppError("Could not resolve new secondary outward id", 500);
-  }
-
   const secondaryDaysForElig = batchDoc
     ? Number(safeMongooseNumber(batchDoc.secondaryPlantReadyDays)) || 0
     : 0;
@@ -1251,6 +1252,10 @@ async function executeOneSecondaryOutwardLine({
   );
 
   let slotSubtract = 0;
+  let loadSourceSlotId = siPlain?.linkedBookingSlotId || null;
+  let syncedBeforeBurn = Math.max(0, Number(siPlain.slotStockSyncedPlants) || 0);
+
+  // 1) Catch up pending sync onto slot first
   try {
     const syncResult = await syncSecondaryInwardSlotStockAdd({
       session,
@@ -1263,28 +1268,90 @@ async function executeOneSecondaryOutwardLine({
       readyPositionOnly: true,
       performedBy,
     });
-    const siForSubtract = {
-      ...siPlain,
-      linkedBookingSlotId:
-        syncResult?.slotId || siPlain.linkedBookingSlotId || null,
-      slotStockSyncedPlants:
-        (Number(siPlain.slotStockSyncedPlants) || 0) + (syncResult?.applied ?? 0),
-    };
+    loadSourceSlotId =
+      syncResult?.slotId || siPlain.linkedBookingSlotId || loadSourceSlotId;
+    syncedBeforeBurn += syncResult?.applied ?? 0;
+  } catch (syncErr) {
+    console.error(
+      "[secondaryVehicleLoad] slot sync FAILED:",
+      syncErr?.message || syncErr
+    );
+    throw syncErr instanceof AppError
+      ? syncErr
+      : new AppError(`Slot sync failed: ${syncErr?.message || syncErr}`, 500);
+  }
+
+  // 2) Always burn shed stock + synced together in one write
+  const dual = planDualStockOutflow({
+    availableQuantity: secondaryInward.availableQuantity,
+    slotStockSyncedPlants: syncedBeforeBurn,
+    quantity: plantsMoving,
+  });
+  const newSecondaryInwardStatus =
+    dual.newAvail === 0 ? "fully_transferred" : "partially_transferred";
+
+  const updatedDoc = await PlantOutward.findOneAndUpdate(
+    { batchId, "secondaryInward._id": secondaryInwardId },
+    {
+      $push: {
+        secondaryOutward: secondaryOutwardEntry,
+        "secondaryInward.$.transferHistory": transferHistory,
+      },
+      $set: {
+        "secondaryInward.$.transferStatus": newSecondaryInwardStatus,
+        "secondaryInward.$.availableQuantity": dual.newAvail,
+        "secondaryInward.$.slotStockSyncedPlants": dual.newSynced,
+      },
+    },
+    { new: true, session, runValidators: true }
+  );
+  if (updatedDoc && outwardCache) outwardCache.set(batchKey, updatedDoc);
+
+  const outArr = updatedDoc?.secondaryOutward || [];
+  const newSo = outArr[outArr.length - 1];
+  if (!newSo?._id) {
+    throw new AppError("Could not resolve new secondary outward id", 500);
+  }
+
+  // 3) Slot actualReady follows the same burn (synced already applied on line)
+  try {
     const subResult = await subtractSecondaryInwardSlotStock({
       session,
       batchId,
       secondaryInwardId,
       batchLean: batchDoc,
-      siPlain: siForSubtract,
+      siPlain: {
+        ...siPlain,
+        linkedBookingSlotId: loadSourceSlotId || null,
+        slotStockSyncedPlants: dual.newSynced,
+        availableQuantity: dual.newAvail,
+      },
       quantity: plantsMoving,
       performedBy,
+      syncedAlreadyApplied: true,
     });
     slotSubtract = subResult?.subtracted ?? 0;
+    if (
+      loadSourceSlotId &&
+      subResult?.skipped &&
+      subResult.skipped !== "no_actual_ready"
+    ) {
+      throw new AppError(
+        `Slot ready deduct skipped (${subResult.skipped}) for slot ${loadSourceSlotId}`,
+        500
+      );
+    }
   } catch (slotErr) {
-    console.warn(
-      "[secondaryVehicleLoad] slot subtract:",
+    console.error(
+      "[secondaryVehicleLoad] slot subtract FAILED:",
       slotErr?.message || slotErr
     );
+    throw slotErr instanceof AppError
+      ? slotErr
+      : new AppError(
+          `Slot ready deduct failed: ${slotErr?.message || slotErr}`,
+          500
+        );
   }
 
   await recordSecondaryOutwardOnLedger(session, {
@@ -1329,7 +1396,7 @@ async function executeOneSecondaryOutwardLine({
         newOrderStatus = "DISPATCH_PROCESS";
       }
       if (canAssignDc) {
-        const ensured = await ensureOfficialDcSetFields(linkedOrderDoc, session);
+        const ensured = await assignDispatchChallanFields(linkedOrderDoc, linkedDispatchDoc, session);
         officialSet = ensured.setFields;
         officialPrimary = ensured.primaryLabel;
       }
@@ -1373,6 +1440,17 @@ async function executeOneSecondaryOutwardLine({
           $push: { dispatchHistory: dispatchHistoryEntry },
         },
       });
+
+      if (loadSourceSlotId) {
+        await alignOrderBookingSlotWithHistory({
+          orderId: linkedOrderId,
+          toSlotId: loadSourceSlotId,
+          by: performedBy,
+          session,
+          markDispatchedFromAnotherSlot: true,
+          notes: `App/shed dispatch · secondary load ${plantsMoving} plants`,
+        });
+      }
     }
   }
 
@@ -1488,6 +1566,9 @@ export async function syncDispatchTransportStatusAfterShedChange({
   persist = true,
 }) {
   void plantRowIndex;
+  const current = String(dispatchDoc.transportStatus || "");
+  // A finished trip stays finished. Shed reload must not put it back on Loaded.
+  if (current === "DELIVERED" || current === "CANCELLED") return current;
   const sums =
     loadedSums || (await sumPlantsLoadedOnDispatch(dispatchDoc._id, { session }));
   const complete = isVehicleLoadCompleteByRows(dispatchDoc, sums);
@@ -1628,6 +1709,7 @@ export async function executeSecondaryVehicleLoad({
   directShedLoad = false,
   collectSuggestionsFn,
   collectSuggestionsByIdsFn = null,
+  deferAdminWhatsApp = false,
 }) {
   const t0 = Date.now();
   const dispatchDoc = await findDispatchActiveByIdOrTransport(dispatchId);
@@ -1893,12 +1975,12 @@ export async function executeSecondaryVehicleLoad({
       schedulePostShedLoadAlerts({ finalizeResult: fr, changedBy: alertChangedBy });
     }
     schedulePendingDispatchWhatsAppForVehicle(dispatchDoc._id, { changedBy: alertChangedBy });
-    scheduleVehicleLoadMoreNotify(dispatchDoc._id, {
-      plantsAdded,
-      alreadyLoadedBefore: alreadyLoaded,
-      loadedTotal: alreadyLoaded + plantsAdded,
-      changedBy: alertChangedBy,
-    });
+    if (!deferAdminWhatsApp) {
+      scheduleAdminLoadWhatsApp(dispatchDoc, {
+        plants: plantsAdded,
+        detail: remarks || "",
+      });
+    }
 
     const primaryOrderId =
       resolvedOrderId ||

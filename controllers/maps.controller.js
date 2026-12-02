@@ -7,7 +7,7 @@ const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY || "AIzaSyBq5k9ataLH
  * This avoids CORS issues by making the request from the backend
  */
 export const getDirections = catchAsync(async (req, res) => {
-  const { origin, destination, waypoints, optimizeWaypoints = true } = req.body;
+  const { origin, destination, waypoints, optimizeWaypoints = true, alternatives = false } = req.body;
 
   if (!origin || !destination) {
     return res.status(400).json({
@@ -44,8 +44,15 @@ export const getDirections = catchAsync(async (req, res) => {
       ? destination
       : `${destination.lat},${destination.lng}`;
 
-    // Build Google Directions API URL
-    const url = `https://maps.googleapis.com/maps/api/directions/json?origin=${encodeURIComponent(originStr)}&destination=${encodeURIComponent(destStr)}${waypointStr ? `&waypoints=${encodeURIComponent(waypointStr)}` : ''}&key=${GOOGLE_MAPS_API_KEY}`;
+    // Alternatives only come back when there is no intermediate stop.
+    const wantAlternatives =
+      (alternatives === true || alternatives === "true") && !(waypoints && waypoints.length);
+    const url =
+      `https://maps.googleapis.com/maps/api/directions/json?origin=${encodeURIComponent(originStr)}` +
+      `&destination=${encodeURIComponent(destStr)}` +
+      `${waypointStr ? `&waypoints=${encodeURIComponent(waypointStr)}` : ""}` +
+      `${wantAlternatives ? "&alternatives=true" : ""}` +
+      `&region=in&key=${GOOGLE_MAPS_API_KEY}`;
 
     // Make request to Google Directions API
     const response = await fetch(url);

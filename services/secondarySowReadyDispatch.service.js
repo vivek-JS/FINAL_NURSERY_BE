@@ -26,19 +26,24 @@ import {
   finalizeOrderOnShedLineLoaded,
   schedulePostShedLoadAlerts,
   schedulePendingDispatchWhatsAppForVehicle,
-  scheduleVehicleLoadMoreNotify,
   syncOrderVehicleLoadedFlag,
 } from "./dispatchPostLoadFinalize.service.js";
+import { alignOrderBookingSlotWithHistory } from "../utility/readySlotOrderCover.js";
 
 function parseDdMmYyyy(str) {
   const m = moment(str, ["DD-MM-YYYY", "YYYY-MM-DD"], true);
   return m.isValid() ? m.startOf("day") : null;
 }
 
+function isBananaName(name) {
+  return /banana|keli|केळ/i.test(String(name || ""));
+}
+
 export async function isPlantSowingAllowed(plantId) {
   if (!plantId || !mongoose.isValidObjectId(String(plantId))) return false;
   const plant = await PlantCms.findById(plantId).select("sowingAllowed name").lean();
-  return Boolean(plant?.sowingAllowed);
+  if (!plant) return false;
+  return Boolean(plant.sowingAllowed) || isBananaName(plant.name);
 }
 
 /**
@@ -327,33 +332,41 @@ export async function restoreSowReadySlotAvailable({
   return { restored: qty, availablePlants: next, slotId: String(slotId) };
 }
 
-/** Find or create a DispatchBatch + PlantOutward holder for sow-ready loads. */
-export async function ensureSowReadyPlantOutward(plantId, subtypeId, session) {
+/**
+ * PlantOutward for sow-ready loads stays on the lagwad DispatchBatch
+ * (RB_1601, RB 312, …). A new SOWREADY-* batch is never created.
+ * Optional dispatchBatchId pins that batch; otherwise the latest real batch
+ * for this plant + subtype is used.
+ */
+export async function ensureSowReadyPlantOutward(plantId, subtypeId, session, dispatchBatchId) {
   const plant = await PlantCms.findById(plantId).select("name subtypes").lean();
   if (!plant) throw new AppError("Plant not found", 404);
   const st = (plant.subtypes || []).find((s) => String(s._id) === String(subtypeId));
-  const readyDays = Math.max(1, Number(st?.plantReadyDays) || 25);
-  const batchKey = `SOWREADY-${String(plantId).slice(-6)}-${String(subtypeId).slice(-6)}`;
+  const realBatch = { batchNumber: { $not: /^SOWREADY-/i }, isActive: { $ne: false } };
 
-  let batch = await DispatchBatch.findOne({ batchNumber: batchKey }).session(
-    session || null
-  );
+  let batch = null;
+  if (dispatchBatchId && mongoose.isValidObjectId(String(dispatchBatchId))) {
+    batch = await DispatchBatch.findOne({
+      _id: dispatchBatchId,
+      plantCmsId: plantId,
+      plantSubtypeId: subtypeId,
+      ...realBatch,
+    }).session(session || null);
+  }
   if (!batch) {
-    const created = await DispatchBatch.create(
-      [
-        {
-          batchNumber: batchKey,
-          dateAdded: new Date(),
-          primaryPlantReadyDays: readyDays,
-          secondaryPlantReadyDays: readyDays,
-          plantCmsId: plantId,
-          plantSubtypeId: subtypeId,
-          isActive: true,
-        },
-      ],
-      { session: session || undefined }
+    batch = await DispatchBatch.findOne({
+      plantCmsId: plantId,
+      plantSubtypeId: subtypeId,
+      ...realBatch,
+    })
+      .sort({ updatedAt: -1, dateAdded: -1 })
+      .session(session || null);
+  }
+  if (!batch) {
+    throw new AppError(
+      "No lagwad batch for this plant. Use the existing batch (for example RB_1601) — a new batch is not created.",
+      400
     );
-    batch = created[0];
   }
 
   let po = await PlantOutward.findOne({ batchId: batch._id }).session(session || null);
@@ -362,7 +375,7 @@ export async function ensureSowReadyPlantOutward(plantId, subtypeId, session) {
       [
         {
           batchId: batch._id,
-          dateAdded: new Date(),
+          dateAdded: batch.dateAdded || new Date(),
           secondaryInward: [],
           secondaryOutward: [],
           isActive: true,
@@ -666,6 +679,17 @@ export async function executeSowReadyVehicleLoad({
       delete r._pendingIdx;
     }
 
+    // Dominant source slot per order (most plants loaded from that ready slot).
+    const slotPlantsByOrder = new Map();
+    for (const item of loadPlan) {
+      if (!item.orderId || !item.slotId) continue;
+      const oid = String(item.orderId);
+      const sid = String(item.slotId);
+      const m = slotPlantsByOrder.get(oid) || new Map();
+      m.set(sid, (m.get(sid) || 0) + (Number(item.plants) || 0));
+      slotPlantsByOrder.set(oid, m);
+    }
+
     const orderLoadedList = [];
     const finalizeResults = [];
     for (const [oid, plantsLoaded] of plantsByOrder) {
@@ -686,6 +710,28 @@ export async function executeSowReadyVehicleLoad({
       });
       if (fr) finalizeResults.push(fr);
       await syncOrderVehicleLoadedFlag({ session, orderId: oid, dispatchDoc: freshDispatch });
+
+      const slotMap = slotPlantsByOrder.get(String(oid));
+      let bestSlot = null;
+      let bestQty = 0;
+      if (slotMap) {
+        for (const [sid, qty] of slotMap) {
+          if (qty > bestQty) {
+            bestQty = qty;
+            bestSlot = sid;
+          }
+        }
+      }
+      if (bestSlot) {
+        await alignOrderBookingSlotWithHistory({
+          orderId: oid,
+          toSlotId: bestSlot,
+          by: performedBy,
+          session,
+          markDispatchedFromAnotherSlot: true,
+          notes: `App/shed dispatch from sow-ready slot · ${bestQty} plants`,
+        });
+      }
     }
     const primaryOrderId =
       resolvedOrderId || (plantsByOrder.size === 1 ? [...plantsByOrder.keys()][0] : null);
@@ -709,12 +755,6 @@ export async function executeSowReadyVehicleLoad({
       schedulePostShedLoadAlerts({ finalizeResult: fr, changedBy: alertChangedBy });
     }
     schedulePendingDispatchWhatsAppForVehicle(freshDispatch._id, { changedBy: alertChangedBy });
-    scheduleVehicleLoadMoreNotify(freshDispatch._id, {
-      plantsAdded: totalLoaded,
-      alreadyLoadedBefore,
-      loadedTotal: alreadyLoadedBefore + totalLoaded,
-      changedBy: alertChangedBy,
-    });
 
     return {
       allocations: results,

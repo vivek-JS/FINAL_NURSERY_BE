@@ -1,4 +1,5 @@
 import Farmer from "../models/farmer.model.js";
+import Village from "../models/village.model.js";
 import Order from "../models/order.model.js";
 import User from "../models/user.model.js";
 import AppError from "../utility/appError.js";
@@ -86,6 +87,233 @@ export const getFarmerFilterOptions = catchAsync(async (req, res) => {
       districts,
       talukas,
       villages,
+    })
+  );
+});
+
+/** Unique village + taluka pairs from farmer records. Rebuilt at most every 10 minutes. */
+let farmerVillageCache = { at: 0, rows: [] };
+const FARMER_VILLAGE_CACHE_MS = 10 * 60 * 1000;
+
+async function loadFarmerVillagePairs() {
+  if (farmerVillageCache.rows.length && Date.now() - farmerVillageCache.at < FARMER_VILLAGE_CACHE_MS) {
+    return farmerVillageCache.rows;
+  }
+  const rows = await Farmer.aggregate([
+    { $match: { village: { $type: "string", $nin: ["", null] } } },
+    {
+      $group: {
+        _id: {
+          village: { $toLower: "$village" },
+          taluka: { $toLower: { $ifNull: ["$talukaName", "$taluka"] } },
+          district: { $toLower: { $ifNull: ["$districtName", "$district"] } },
+        },
+        village: { $first: "$village" },
+        taluka: {
+          $first: {
+            $cond: [
+              { $gt: [{ $strLenCP: { $ifNull: ["$talukaName", ""] } }, 0] },
+              "$talukaName",
+              { $ifNull: ["$taluka", ""] },
+            ],
+          },
+        },
+        district: {
+          $first: {
+            $cond: [
+              { $gt: [{ $strLenCP: { $ifNull: ["$districtName", ""] } }, 0] },
+              "$districtName",
+              { $ifNull: ["$district", ""] },
+            ],
+          },
+        },
+      },
+    },
+    { $project: { _id: 0, village: 1, taluka: 1, district: 1 } },
+  ]);
+  farmerVillageCache = { at: Date.now(), rows };
+  return rows;
+}
+
+/** GET /farmer/village-suggestions?q= — village and taluka from farmer records. */
+export const suggestFarmerVillages = catchAsync(async (req, res) => {
+  const q = String(req.query.q || req.query.search || "").trim().toLowerCase();
+  const words = q.split(/\s+/).filter((w) => w.length > 0);
+  if (words.length === 0 || q.length < 2) {
+    return res.status(200).json(generateResponse("Success", "Village suggestions", []));
+  }
+  const rows = await loadFarmerVillagePairs();
+  const hits = [];
+  for (const row of rows) {
+    const village = String(row.village || "").trim();
+    const taluka = String(row.taluka || "").trim();
+    const district = String(row.district || "").trim();
+    if (!village) continue;
+    const hay = `${village} ${taluka} ${district}`.toLowerCase();
+    if (!words.every((w) => hay.includes(w))) continue;
+    hits.push({ village, taluka, district });
+  }
+  hits.sort((a, b) => {
+    const aStart = a.village.toLowerCase().startsWith(q) ? 0 : 1;
+    const bStart = b.village.toLowerCase().startsWith(q) ? 0 : 1;
+    if (aStart !== bStart) return aStart - bStart;
+    return a.village.localeCompare(b.village) || a.taluka.localeCompare(b.taluka) || a.district.localeCompare(b.district);
+  });
+  const top = hits.slice(0, 15);
+  const names = [...new Set(top.map((hit) => hit.village).filter(Boolean))];
+  const stored = names.length
+    ? await Village.find({
+        village: { $in: names.map((name) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i")) },
+        geoStatus: "ok",
+      })
+        .select("village taluka district latitude longitude geoStatus")
+        .lean()
+    : [];
+  const withPoints = top.map((hit) => {
+    const row = stored.find(
+      (item) =>
+        String(item.village || "").trim().toLowerCase() === hit.village.toLowerCase() &&
+        String(item.taluka || "").trim().toLowerCase() === hit.taluka.toLowerCase() &&
+        String(item.district || "").trim().toLowerCase() === hit.district.toLowerCase()
+    );
+    const latitude = Number(row?.latitude);
+    const longitude = Number(row?.longitude);
+    return {
+      ...hit,
+      latitude: Number.isFinite(latitude) ? latitude : null,
+      longitude: Number.isFinite(longitude) ? longitude : null,
+    };
+  });
+  return res.status(200).json(generateResponse("Success", "Village suggestions", withPoints));
+});
+
+function addressPart(components, type) {
+  const row = (components || []).find((part) => Array.isArray(part?.types) && part.types.includes(type));
+  return String(row?.long_name || "").trim();
+}
+
+/** India Geocoding: level 4 is the taluka, level 3 is the district, level 2 is the division. */
+function placeFromGoogle(parts) {
+  const village =
+    addressPart(parts, "locality") ||
+    addressPart(parts, "sublocality") ||
+    addressPart(parts, "neighborhood") ||
+    addressPart(parts, "administrative_area_level_4");
+  const taluka = addressPart(parts, "administrative_area_level_4");
+  const level3 = addressPart(parts, "administrative_area_level_3");
+  const level2 = addressPart(parts, "administrative_area_level_2");
+  const district = level3 || (level2 && !/division$/i.test(level2) ? level2 : "");
+  return { village, taluka, district };
+}
+
+async function geocodeAddress(key, address, components) {
+  const url = new URL("https://maps.googleapis.com/maps/api/geocode/json");
+  url.searchParams.set("address", address);
+  url.searchParams.set("components", components);
+  url.searchParams.set("language", "en");
+  url.searchParams.set("region", "in");
+  url.searchParams.set("key", key);
+  const response = await fetch(url);
+  return response.json();
+}
+
+/**
+ * GET /farmer/place-search?q=
+ * Google Geocoding for village / taluka / district. Empty when the API key is missing or the API is off.
+ */
+export const searchPlaces = catchAsync(async (req, res) => {
+  const q = String(req.query.q || req.query.search || "").trim();
+  if (q.length < 2) {
+    return res.status(200).json(generateResponse("Success", "Places", { google: false, results: [] }));
+  }
+  const key = String(process.env.GOOGLE_MAPS_API_KEY || "").trim();
+  if (!key) {
+    return res.status(200).json(
+      generateResponse("Success", "Places", {
+        google: false,
+        reason: "GOOGLE_MAPS_API_KEY is not set. Enable Geocoding API in Google Cloud and add the key.",
+        results: [],
+      })
+    );
+  }
+  let body = await geocodeAddress(key, q, "country:IN|administrative_area:Maharashtra");
+  if (body.status === "ZERO_RESULTS") {
+    body = await geocodeAddress(key, q, "country:IN");
+  }
+  if (body.status !== "OK" && body.status !== "ZERO_RESULTS") {
+    console.error("[place-search]", body.status, body.error_message || "");
+    return res.status(200).json(
+      generateResponse("Success", "Places", {
+        google: false,
+        reason: body.error_message || body.status || "Google place search failed",
+        results: [],
+      })
+    );
+  }
+  const results = [];
+  for (const row of (body.results || []).slice(0, 6)) {
+    const { village, taluka, district } = placeFromGoogle(row.address_components || []);
+    const latitude = Number(row.geometry?.location?.lat);
+    const longitude = Number(row.geometry?.location?.lng);
+    if (!village || !Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+    results.push({ village, taluka, district, latitude, longitude });
+  }
+  return res.status(200).json(generateResponse("Success", "Places", { google: true, results }));
+});
+
+function exactPlace(value) {
+  return new RegExp(`^${String(value).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
+}
+
+/** POST /farmer/village-point — manager saves the corrected pin for one village. */
+export const saveVillagePoint = catchAsync(async (req, res, next) => {
+  const village = String(req.body?.village || "").trim();
+  const taluka = String(req.body?.taluka || "").trim();
+  const district = String(req.body?.district || "").trim();
+  const latitude = Number(req.body?.latitude);
+  const longitude = Number(req.body?.longitude);
+  if (!village || !taluka || !district) {
+    return next(new AppError("Village, taluka and district are required", 400));
+  }
+  if (
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180
+  ) {
+    return next(new AppError("Valid coordinates are required", 400));
+  }
+  const point = { latitude, longitude, geoStatus: "ok", geoSource: "manager", geoNote: "" };
+  let row = await Village.findOne({
+    village: exactPlace(village),
+    taluka: exactPlace(taluka),
+    district: exactPlace(district),
+  });
+  if (row) {
+    Object.assign(row, point);
+    await row.save();
+  } else {
+    row = await Village.create({ village, taluka, district, stateName: "Maharashtra", ...point });
+  }
+  await Farmer.updateMany(
+    {
+      village: exactPlace(village),
+      $and: [
+        { $or: [{ talukaName: exactPlace(taluka) }, { taluka: exactPlace(taluka) }] },
+        { $or: [{ districtName: exactPlace(district) }, { district: exactPlace(district) }] },
+      ],
+    },
+    { $set: { latitude, longitude } }
+  );
+  return res.status(200).json(
+    generateResponse("Success", "Village coordinates saved", {
+      village: row.village,
+      taluka: row.taluka,
+      district: row.district,
+      latitude: row.latitude,
+      longitude: row.longitude,
     })
   );
 });

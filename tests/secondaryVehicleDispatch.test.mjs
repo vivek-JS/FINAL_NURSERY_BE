@@ -7,11 +7,44 @@ import {
   DISPATCH_SHED_ALLOWED_STATUSES,
   vehicleLineRemainingMap,
   takePlantsFromOrdersFifo,
+  resolveSecondaryVehicleLoadPath,
 } from "../services/secondaryVehicleLoad.service.js";
 import {
   normalizeOutwardUnloadSelections,
   assertDispatchShedOpsAllowed,
 } from "../services/secondaryVehicleUnload.service.js";
+
+describe("resolveSecondaryVehicleLoadPath", () => {
+  it("deducts a picked lagwad batch even when the crop is marked sow-ready", () => {
+    assert.equal(
+      resolveSecondaryVehicleLoadPath({
+        source: "SOW_READY",
+        inwardSelections: [{ secondaryInwardId: "si1", plants: 3600 }],
+      }),
+      "inward",
+    );
+  });
+
+  it("keeps sow-ready slot loads when no batch was picked", () => {
+    assert.equal(
+      resolveSecondaryVehicleLoadPath({
+        source: "SOW_READY",
+        shedLoads: [{ pollyhouse: "Kondhana", plants: 3600 }],
+      }),
+      "sow_ready",
+    );
+  });
+
+  it("uses sowing batch picks ahead of inward lines", () => {
+    assert.equal(
+      resolveSecondaryVehicleLoadPath({
+        sowBatchSelections: [{ batchId: "b1", plants: 100, orderId: "o1" }],
+        inwardSelections: [{ secondaryInwardId: "si1", plants: 100 }],
+      }),
+      "sow_batch",
+    );
+  });
+});
 
 describe("secondaryVehicleLoad — manual inward selections", () => {
   const suggestions = [

@@ -1,4 +1,5 @@
 import express from "express";
+import { maybeBoardOrderList } from "../utility/orderBoardList.js";
 import {
   getCsv,
   updateOrder,
@@ -65,6 +66,7 @@ import {
   createManualFarmerPlantLedgerEntry,
 } from "../controllers/farmerPlantOrderLedger.controller.js";
 import { generateOrderDeliveryChallanPdf } from "../controllers/orderDeliveryChallanPdf.controller.js";
+import { getOutstandingBalances } from "../controllers/orderOutstandingBalances.controller.js";
 import {
   createBulkPayment,
   getBulkPayments,
@@ -124,7 +126,7 @@ router
   .post("/farmer-plant-ledger/manual-entry", requirePaymentAccess, createManualFarmerPlantLedgerEntry)
   .get("/getCSV", getCsv)
   .get("/slots", getOrdersBySlot)
-  .get("/getOrders", getOrders)
+  .get("/getOrders", maybeBoardOrderList, getOrders)
   .get("/dashboard-tab-counts", getFarmerOrdersDashboardTabCounts)
   .get("/admin-dashboard-stats", getAdminDashboardStats)
   .get(
@@ -175,6 +177,11 @@ router
   )
   .get("/by-status", getOrdersByStatus)
   .get("/payments", getAllPayments)
+  .get(
+    "/outstanding-balances",
+    authorizeRoles(["ACCOUNTANT", "SUPER_ADMIN", "SUPERADMIN", "ADMIN"]),
+    getOutstandingBalances
+  )
   .get("/bulk-payments", getBulkPayments)
   .post("/bulk-payment", requireBulkPaymentCreateAccess, createBulkPayment)
   .patch("/bulk-payment/:id/accept", requirePaymentAccess, acceptBulkPayment)

@@ -129,6 +129,8 @@ export async function applyPostDispatchDeliveryDateSync({
   updateOperation,
   session,
   userId,
+  /** Preloaded slotId → window. Skips one PlantSlot find per order. */
+  slotWindowById = null,
 } = {}) {
   if (!previousOrder || !setFields) return { applied: false };
 
@@ -159,7 +161,11 @@ export async function applyPostDispatchDeliveryDateSync({
       const { applyEarlyDispatch } = await import(
         "../services/earlyDispatch.service.js"
       );
-      const slotWindow = await getSlotWindowById(previousOrder.bookingSlot);
+      const slotKey = String(previousOrder.bookingSlot);
+      const slotWindow =
+        slotWindowById instanceof Map && slotWindowById.has(slotKey)
+          ? slotWindowById.get(slotKey)
+          : await getSlotWindowById(previousOrder.bookingSlot);
       if (shouldMoveSlotForDispatchDay(slotWindow, fields.deliveryDate)) {
         await applyEarlyDispatch({
           order: previousOrder,

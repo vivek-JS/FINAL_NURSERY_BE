@@ -7,6 +7,31 @@ import {
   storedShownExcess,
 } from "../utility/sowingBatchExcessStamp.js";
 
+test("noMortalityReserve does not add released mortality on top of sowed", () => {
+  const fields = excessFieldsForBatch(
+    {
+      plantsSowed: 28980,
+      orderCoveredPlants: 28000,
+      noMortalityReserve: true,
+      mortalityMovedToExcess: 2498,
+    },
+    12
+  );
+  assert.equal(fields.bufferPlants, 0);
+  // 28980 − 28000. The 2498 release is already inside sowed.
+  assert.equal(fields.shownExcess, 980);
+});
+
+test("noMortalityReserve: full sowed is excess, zero buffer", () => {
+  const fields = excessFieldsForBatch(
+    { plantsSowed: 25000, orderCoveredPlants: 0, noMortalityReserve: true },
+    15
+  );
+  assert.equal(fields.sowingBufferPct, 0);
+  assert.equal(fields.bufferPlants, 0);
+  assert.equal(fields.shownExcess, 25000);
+});
+
 test("stamps CMS percent of sowed, then subtracts mortality and orders", () => {
   const fields = excessFieldsForBatch(
     { plantsSowed: 75600, orderCoveredPlants: 66700 },
@@ -174,5 +199,22 @@ test("mortality moved into excess stays bookable", () => {
       12
     ),
     512
+  );
+});
+
+test("mortality unlock already used in cover is not bookable excess", () => {
+  // Candy SR202610180002-style: 12% buffer, unlock 1245 then cover with it
+  assert.equal(
+    storedShownExcess(
+      {
+        plantsSowed: 62244,
+        orderCoveredPlants: 56020,
+        sowingBufferPct: 12,
+        bufferPlants: 7469,
+        mortalityMovedToExcess: 1245,
+      },
+      12
+    ),
+    0
   );
 });

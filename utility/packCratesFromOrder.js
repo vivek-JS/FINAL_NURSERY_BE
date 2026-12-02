@@ -94,6 +94,104 @@ export function packFromOrder({
   };
 }
 
+/**
+ * Plants the shed may load. Stored crate totals win when they already include
+ * the free-plant gift. Otherwise recompute from the billed qty so a dispatch
+ * created before free plants were set still accepts the extra plants.
+ */
+export function loadTargetQty({
+  dispatchQuantity,
+  storedPack = 0,
+  cavitySize = 0,
+  numberPerCrate = 1,
+  freePlantsPerCrate = 0,
+  plantName = "",
+}) {
+  const billed = Math.max(0, Number(dispatchQuantity) || 0);
+  const stored = Math.max(0, Number(storedPack) || 0);
+  const cavity = Math.max(0, Number(cavitySize) || 0);
+  const per = Math.max(1, Number(numberPerCrate) || 1);
+  let free = Math.max(0, Number(freePlantsPerCrate) || 0);
+  if (free < 1 && cavity * per === 126) {
+    const label = String(plantName || "").toLowerCase();
+    if (/watermelon|muskmelon|खरबूज|टरबूज/.test(label)) free = 1;
+  }
+  const computed = packFromOrder({
+    orderQty: billed,
+    cavitySize: cavity,
+    numberPerCrate: per,
+    freePlantsPerCrate: free,
+  }).packQty;
+  return Math.max(stored, computed, billed);
+}
+
+const plantsPerFullCrate = (crateDetails) => {
+  let per = 0;
+  for (const row of Array.isArray(crateDetails) ? crateDetails : []) {
+    const crateCount = Number(row?.crateCount) || 0;
+    const plantCount = Number(row?.plantCount) || 0;
+    if (crateCount > 1 && plantCount > 0 && plantCount % crateCount === 0) {
+      per = Math.max(per, plantCount / crateCount);
+    }
+  }
+  return per;
+};
+
+/**
+ * plant.quantity is billed order qty. Crate plantCount is pack qty
+ * (billed + free plants on full crates). Those totals match when they are
+ * equal, when orderPlantCount sums to the billed qty, or when the pack
+ * total is exactly packFromOrder(billed) for a small free-per-crate rate.
+ */
+export function crateTotalsMatchBilledQuantity(plantQty, crates) {
+  const qty = Number(plantQty) || 0;
+  const rows = Array.isArray(crates) ? crates : [];
+  if (qty <= 0) return true;
+
+  const hasOrderQty =
+    rows.length > 0 &&
+    rows.every((row) => row?.orderPlantCount != null && row.orderPlantCount !== "");
+  if (hasOrderQty) {
+    const billed = rows.reduce((sum, row) => sum + (Number(row.orderPlantCount) || 0), 0);
+    return billed === qty;
+  }
+
+  const packed = rows.reduce(
+    (sum, row) => sum + (Number(row?.plantCount ?? row?.quantity) || 0),
+    0
+  );
+  if (packed === qty) return true;
+
+  if (rows.length === 1) {
+    const perCrate = plantsPerFullCrate(rows[0]?.crateDetails);
+    if (perCrate > 0) {
+      for (let free = 1; free <= 20; free += 1) {
+        const pack = packFromOrder({
+          orderQty: qty,
+          cavitySize: perCrate,
+          numberPerCrate: 1,
+          freePlantsPerCrate: free,
+        });
+        if (pack.plantCount === packed) return true;
+      }
+    }
+  }
+
+  const hasBonus =
+    rows.length > 0 &&
+    rows.every((row) => row?.freePlantBonus != null && row.freePlantBonus !== "");
+  if (hasBonus) {
+    const billed = rows.reduce((sum, row) => {
+      const plantCount = Number(row.plantCount ?? row.quantity) || 0;
+      const bonus = Math.max(0, Number(row.freePlantBonus) || 0);
+      return sum + Math.max(0, plantCount - bonus);
+    }, 0);
+    return billed === qty;
+  }
+
+  return false;
+}
+
 /** Pack / load target from stored orderDispatchDetails row (crates plantCount preferred). */
 export function packQtyFromOrderDispatchRow(row) {
   const crates = Array.isArray(row?.crates) ? row.crates : [];

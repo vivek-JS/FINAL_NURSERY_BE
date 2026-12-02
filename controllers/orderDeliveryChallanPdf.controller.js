@@ -1,7 +1,10 @@
 import catchAsync from "../utility/catchAsync.js";
 import AppError from "../utility/appError.js";
 import generateResponse from "../utility/responseFormat.js";
-import { generateAndSaveOrderDeliveryChallanPdf } from "../services/orderDeliveryChallanPdf.service.js";
+import {
+  generateAndSaveOrderDeliveryChallanPdf,
+  regenerateOrCreateDeliveryChallanPdf,
+} from "../services/orderDeliveryChallanPdf.service.js";
 import {
   getOrderUpdateUserContext,
   resolveUserForOrderUpdatePermissions,
@@ -26,10 +29,14 @@ export const generateOrderDeliveryChallanPdf = catchAsync(async (req, res, next)
     Boolean(req.body?.force);
 
   try {
-    const data = await generateAndSaveOrderDeliveryChallanPdf(orderId, {
-      force,
-      generatedBy: req.user?._id || null,
-    });
+    const data = force
+      ? await regenerateOrCreateDeliveryChallanPdf(orderId, {
+          generatedBy: req.user?._id || null,
+        })
+      : await generateAndSaveOrderDeliveryChallanPdf(orderId, {
+          force: false,
+          generatedBy: req.user?._id || null,
+        });
     const { ensureOrderDispatchWhatsAppOnce } = await import(
       "../services/orderDispatchWhatsApp.service.js"
     );
@@ -39,9 +46,8 @@ export const generateOrderDeliveryChallanPdf = catchAsync(async (req, res, next)
     res.status(200).json(
       generateResponse(
         "Success",
-        force
-          ? "Delivery challan PDF regenerated. Previous PDF kept in history."
-          : "Delivery challan PDF ready",
+        data.message ||
+          (force ? "New delivery challan generated." : "Delivery challan PDF ready"),
         { ...data, whatsappDispatch }
       )
     );

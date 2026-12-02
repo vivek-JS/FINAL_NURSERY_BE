@@ -15,6 +15,7 @@ import { resolveDealerCashBalance } from "../utils/dealerWalletBalance.js";
 import Dispatch from "../models/dispatch.model.js";
 import AppError from "../utility/appError.js";
 import { allocateNextOrderId } from "../services/orderIdAllocation.service.js";
+import { settleSplitOrders } from "../services/orderSplitSettlement.service.js";
 import generateResponse from "../utility/responseFormat.js";
 import mongoose from "mongoose";
 import User from "../models/user.model.js";
@@ -500,6 +501,15 @@ async function sendOrderPlacedWhatsAppForOrder(order, { allowResend = false } = 
   if (farmerMsgKey) order.whatsappPlacedMessageKey = String(farmerMsgKey);
   await order.save();
 
+  // Parallel Marathi free-text via linked Baileys (does not replace WATI).
+  void import("../services/farmerOrderMarathiBaileys.service.js")
+    .then(({ sendFarmerOrderMarathiViaBaileys }) =>
+      sendFarmerOrderMarathiViaBaileys("placed", farmerSendTo, orderDetails)
+    )
+    .catch((e) =>
+      console.warn("[Baileys Marathi] placed parallel failed:", e?.message || e)
+    );
+
   return {
     success: true,
     data: farmerResult.data,
@@ -900,6 +910,7 @@ const getCsv = catchAsync(async (req, res, next) => {
       "Dispatched date",
       "Manual DC number",
       "Order status",
+      "Sown",
       "Reference",
     ];
 
@@ -1013,6 +1024,7 @@ const getCsv = catchAsync(async (req, res, next) => {
           "Dispatched date": formatInDate(dispatchInfo.date),
           "Manual DC number": manualDcNumber(obj),
           "Order status": obj.orderStatus ?? "",
+          Sown: obj.sowingDone === true ? "Y" : "N",
           Reference: reference,
         });
       } catch (error) {
@@ -1076,12 +1088,14 @@ function mergeDashboardTabQuery(base, tab, queueFarmReadyOnly) {
   delete q.dispatched;
   delete q.sortKey;
   delete q.sortOrder;
+  delete q.unsown;
 
   const isCancelledTab = tab === "cancelled";
   const isBookingLikeTab =
     tab === "booking" ||
     tab === "pending" ||
     tab === "accepted" ||
+    tab === "unsown" ||
     isCancelledTab;
   const isReadyForDispatchTab = tab === "ready_for_dispatch";
   const isCompletedTab = tab === "completed";
@@ -1094,8 +1108,11 @@ function mergeDashboardTabQuery(base, tab, queueFarmReadyOnly) {
     q.status = "CANCELLED,TEMPORARY_CANCELLED";
   } else if (tab === "pending") {
     q.status = "PENDING";
-  } else if (tab === "accepted") {
+  } else if (tab === "accepted" || tab === "unsown") {
     q.status = "ACCEPTED,ASSIGNED";
+  }
+  if (tab === "unsown") {
+    q.unsown = "true";
   }
 
   if (tab === "farmready") {
@@ -1169,6 +1186,7 @@ const getFarmerOrdersDashboardTabCounts = catchAsync(async (req, res, next) => {
     "booking",
     "pending",
     "accepted",
+    "unsown",
     "cancelled",
     "farmready",
     "ready_for_dispatch",
@@ -1272,10 +1290,15 @@ const addNewPayment = catchAsync(async (req, res) => {
     });
   }
 
-  const message =
+  const { appendBankStatementMessage } = await import(
+    "../modules/banking/services/paymentStatementMatch.service.js"
+  );
+  const message = appendBankStatementMessage(
     result.walletTransactions?.length > 0
       ? "Payment added successfully and wallet updated"
-      : "Payment added successfully";
+      : "Payment added successfully",
+    result.bankStatement
+  );
 
   return res.status(200).json({
     message,
@@ -1283,6 +1306,7 @@ const addNewPayment = catchAsync(async (req, res) => {
     transaction: result.walletTransactions[0] || undefined,
     walletDebited: result.walletDebited || 0,
     savedPayments: result.savedPayments.map(summarizeSavedPayment).filter(Boolean),
+    bankStatement: result.bankStatement,
   });
 });
 
@@ -1337,10 +1361,15 @@ const addBatchPayments = catchAsync(async (req, res) => {
   }
 
   const count = result.savedPayments.length;
-  const message =
+  const { appendBankStatementMessage } = await import(
+    "../modules/banking/services/paymentStatementMatch.service.js"
+  );
+  const message = appendBankStatementMessage(
     result.walletTransactions?.length > 0
       ? `${count} payment(s) added and wallet updated`
-      : `${count} payment(s) added successfully`;
+      : `${count} payment(s) added successfully`,
+    result.bankStatement
+  );
 
   return res.status(200).json({
     message,
@@ -1349,6 +1378,7 @@ const addBatchPayments = catchAsync(async (req, res) => {
     count,
     walletDebited: result.walletDebited || 0,
     savedPayments: result.savedPayments.map(summarizeSavedPayment).filter(Boolean),
+    bankStatement: result.bankStatement,
   });
 });
 
@@ -2455,6 +2485,9 @@ const getAllPayments = catchAsync(async (req, res, next) => {
     // Payment status filter
     if (paymentStatus) {
       const statusArray = paymentStatus.split(",").map((s) => s.trim());
+      if (statusArray.includes("PENDING") && !statusArray.includes("BANK_VERIFIED")) {
+        statusArray.push("BANK_VERIFIED");
+      }
       pipeline.push({
         $match: {
           "payment.paymentStatus": { $in: statusArray },
@@ -2523,21 +2556,16 @@ const getAllPayments = catchAsync(async (req, res, next) => {
           },
           pendingCount: {
             $sum: {
-              $cond: [{ $eq: ["$payment.paymentStatus", "PENDING"] }, 1, 0],
+              $cond: [
+                { $in: ["$payment.paymentStatus", ["PENDING", "BANK_VERIFIED"]] },
+                1,
+                0,
+              ],
             },
           },
           collectedCount: {
             $sum: {
-              $cond: [
-                {
-                  $in: [
-                    "$payment.paymentStatus",
-                    ["COLLECTED", "BANK_VERIFIED"],
-                  ],
-                },
-                1,
-                0,
-              ],
+              $cond: [{ $eq: ["$payment.paymentStatus", "COLLECTED"] }, 1, 0],
             },
           },
           rejectedCount: {
@@ -4613,7 +4641,8 @@ const handleQRPaymentCallback = catchAsync(async (req, res) => {
       if (!matchRef && !matchAmount) continue;
       if (ref && !matchRef) continue;
       if (amt != null && !matchAmount) continue;
-      p.paymentStatus = "BANK_VERIFIED";
+      p.bankVerificationStatus = "BANK_VERIFIED";
+      p.bankVerificationSource = "STATEMENT_API";
       if (utr && String(utr).trim()) p.transactionId = String(utr).trim();
       await orderDoc.save();
       return true;
@@ -4633,7 +4662,8 @@ const handleQRPaymentCallback = catchAsync(async (req, res) => {
         if (!matchRef && !matchAmount) continue;
         if (ref && !matchRef) continue;
         if (amt != null && !matchAmount) continue;
-        p.paymentStatus = "BANK_VERIFIED";
+        p.bankVerificationStatus = "BANK_VERIFIED";
+        p.bankVerificationSource = "STATEMENT_API";
         if (utr && String(utr).trim()) p.transactionId = String(utr).trim();
         await agriDoc.save();
         updated = true;
@@ -5262,6 +5292,7 @@ const splitOrder = catchAsync(async (req, res, next) => {
       notes: `Split ${qty} plants into new order #${childOrder.orderId}`,
     };
 
+    const parentBefore = parent.toObject();
     await Order.findByIdAndUpdate(
       parent._id,
       {
@@ -5278,6 +5309,16 @@ const splitOrder = catchAsync(async (req, res, next) => {
       },
       { session, new: true }
     );
+
+    const parentAfter = await Order.findById(parent._id).session(session);
+    const childForLedger = await Order.findById(childOrder._id).session(session);
+    await settleSplitOrders({
+      parentBefore,
+      parentAfter,
+      child: childForLedger,
+      userId: performedBy,
+      session,
+    });
 
     await session.commitTransaction();
 

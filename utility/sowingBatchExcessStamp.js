@@ -54,25 +54,38 @@ export function displaySowingFigures({
   bufferPlants = null,
   sowingBufferPct = 0,
   mortalityMovedToExcess = 0,
+  excessMovedToMortality = 0,
   excessAllocated = 0,
+  plantsMarkedSellable = 0,
   isIrrelevant = false,
+  noMortalityReserve = false,
 } = {}) {
   if (isIrrelevant) return { bufferPlants: 0, mortality: 0, excess: 0 };
   const sowed = Math.max(0, Math.floor(Number(plantsSowed) || 0));
+  const covered = intQty(orderCoveredPlants);
+  const live = (linkedOrders || []).reduce((sum, order) => sum + intQty(order?.plants), 0);
+  const orders = coverQtyForExcess(covered, live, excessAllocated);
+  const moved = intQty(mortalityMovedToExcess);
+  const fromExcess = intQty(excessMovedToMortality);
+  const marked = intQty(plantsMarkedSellable);
+  if (noMortalityReserve) {
+    return {
+      bufferPlants: 0,
+      mortality: fromExcess,
+      excess: Math.max(0, sowed - orders - fromExcess + marked),
+    };
+  }
   const pctRaw = Number(sowingBufferPct);
   const pct = Number.isFinite(pctRaw) && pctRaw > 0 ? pctRaw : 0;
   const buffer =
     bufferPlants == null
       ? Math.round((sowed * pct) / 100)
       : Math.max(0, Math.round(Number(bufferPlants) || 0));
-  const covered = intQty(orderCoveredPlants);
-  const live = (linkedOrders || []).reduce((sum, order) => sum + intQty(order?.plants), 0);
-  const orders = coverQtyForExcess(covered, live, excessAllocated);
-  const moved = intQty(mortalityMovedToExcess);
   return {
     bufferPlants: buffer,
-    mortality: Math.max(0, buffer - moved),
-    excess: Math.max(0, sowed - buffer - orders) + moved,
+    mortality: Math.max(0, buffer - moved + fromExcess),
+    // moved inside max so unlock already used in cover does not stay bookable
+    excess: Math.max(0, sowed - buffer - orders + moved - fromExcess + marked),
   };
 }
 
@@ -93,8 +106,11 @@ export function paintSowingEntryNumbers(slot, {
     bufferPlants: batch?.bufferPlants,
     sowingBufferPct: batch?.sowingBufferPct ?? bufferPct,
     mortalityMovedToExcess: batch?.mortalityMovedToExcess,
+    excessMovedToMortality: batch?.excessMovedToMortality,
     excessAllocated: excessAllocatedPlants(batch),
+    plantsMarkedSellable: batch?.plantsMarkedSellable,
     isIrrelevant: batch?.isIrrelevant,
+    noMortalityReserve: Boolean(batch?.noMortalityReserve),
   });
   // Same number as dispatch "Free" — do not use entry-split linkedOrders for leftover.
   const bookable = showBookableExcess
@@ -104,7 +120,10 @@ export function paintSowingEntryNumbers(slot, {
           orderCoveredPlants: figures.excess > 0 ? Math.max(0, sowed - figures.excess) : 0,
           sowingBufferPct: bufferPct,
           mortalityMovedToExcess: batch?.mortalityMovedToExcess,
+          excessMovedToMortality: batch?.excessMovedToMortality,
+          plantsMarkedSellable: batch?.plantsMarkedSellable,
           isIrrelevant: batch?.isIrrelevant,
+          noMortalityReserve: Boolean(batch?.noMortalityReserve),
         },
         batch?.sowingBufferPct ?? bufferPct
       )
@@ -128,22 +147,34 @@ export function excessFieldsForBatch(batch, sowingBufferPct = 0, plantQtyByOrder
   }
   const sowed = intQty(batch.plantsSowed);
   const orders = displayOrderQty(batch, plantQtyByOrderId);
+  const moved = Math.max(0, Math.floor(Number(batch.mortalityMovedToExcess) || 0));
+  const fromExcess = Math.max(0, Math.floor(Number(batch.excessMovedToMortality) || 0));
+  const marked = Math.max(0, Math.floor(Number(batch.plantsMarkedSellable) || 0));
+  // Ready plants: nothing is held as CMS mortality. Released mortality is already
+  // inside sowed, so it must not be added again.
+  if (batch.noMortalityReserve) {
+    return {
+      sowingBufferPct: 0,
+      bufferPlants: 0,
+      shownExcess: Math.max(0, sowed - orders - fromExcess + marked),
+    };
+  }
   const parts = reportedExcessBreakdown({
     plantsSowed: sowed,
     orderCoveredPlants: orders,
     sowingBufferPct: pct,
   });
-  // Prefer stamped buffer when present so Excess stays correct if CMS pct is missing at read time.
+  // Full CMS buffer from pct when known. Stamped value only if pct is missing (legacy rows).
   const stampedBuf =
     batch.bufferPlants != null && Number.isFinite(Number(batch.bufferPlants))
       ? Math.max(0, Math.round(Number(batch.bufferPlants)))
       : null;
-  const bufferPlants = stampedBuf != null ? stampedBuf : parts.bufferPlants;
-  const moved = Math.max(0, Math.floor(Number(batch.mortalityMovedToExcess) || 0));
+  const bufferPlants = pct > 0 ? parts.bufferPlants : stampedBuf != null ? stampedBuf : parts.bufferPlants;
   return {
     sowingBufferPct: pct,
     bufferPlants,
-    shownExcess: Math.max(0, sowed - bufferPlants - orders) + moved,
+    // moved inside max so unlock already used in cover does not stay bookable
+    shownExcess: Math.max(0, sowed - bufferPlants - orders + moved - fromExcess + marked),
   };
 }
 

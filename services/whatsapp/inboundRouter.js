@@ -14,16 +14,45 @@ const logError = (scope) => (err) =>
 
 async function routeInbound(raw) {
   const msg = await toInboundMessage(raw, { socket: getActiveSocket(), sendText: sendWhatsAppText });
+  if (String(msg.chatJid || "").endsWith("@g.us")) {
+    console.log(`[WhatsApp inbound] group=${msg.chatJid} from=${msg.from} fromMe=${msg.fromMe} type=${msg.type} len=${String(msg.body || "").length}`);
+  }
   if (msg.fromMe || msg.isStatus) return;
 
-  const [{ handleCampaignInboundMessage }, { handleAgriLoadInboundMessage }, { handleWebJsInboundMessage }] =
-    await Promise.all([
-      import("../whatsappCampaignBridge.service.js"),
-      import("../whatsappAgriLoadInbound.service.js"),
-      import("../whatsappOrderWebInbound.js"),
+  // Group chats: route to Lagwad, Village Attendance, or Sowing slip handlers only.
+  if (String(msg.chatJid || "").endsWith("@g.us")) {
+    const [
+      { handleLagwadSlipInboundMessage },
+      { handleVillageAttendanceInboundMessage },
+      { handleSowingSlipInboundMessage },
+    ] = await Promise.all([
+      import("../whatsappLagwadInbound.service.js"),
+      import("../whatsappVillageAttendanceInbound.service.js"),
+      import("../whatsappSowingInbound.service.js"),
     ]);
+    const lagwad = await handleLagwadSlipInboundMessage(msg).catch(logError("Lagwad slip inbound"));
+    if (lagwad?.handled) return;
+    const att = await handleVillageAttendanceInboundMessage(msg).catch(logError("Village attendance inbound"));
+    if (att?.handled) return;
+    await handleSowingSlipInboundMessage(msg).catch(logError("Sowing slip inbound"));
+    return;
+  }
+
+  const [
+    { handleCampaignInboundMessage },
+    { handleSowingSlipInboundMessage },
+    { handleAgriLoadInboundMessage },
+    { handleWebJsInboundMessage },
+  ] = await Promise.all([
+    import("../whatsappCampaignBridge.service.js"),
+    import("../whatsappSowingInbound.service.js"),
+    import("../whatsappAgriLoadInbound.service.js"),
+    import("../whatsappOrderWebInbound.js"),
+  ]);
 
   await handleCampaignInboundMessage(msg).catch(logError("Campaign inbound"));
+  const sowing = await handleSowingSlipInboundMessage(msg).catch(logError("Sowing slip inbound"));
+  if (sowing?.handled) return;
   const agri = await handleAgriLoadInboundMessage(msg);
   if (agri?.handled) return;
   await handleWebJsInboundMessage(msg);

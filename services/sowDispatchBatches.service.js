@@ -2,11 +2,27 @@ import mongoose from "mongoose";
 import moment from "moment";
 import AppError from "../utility/appError.js";
 import PlantSlot from "../models/slots.model.js";
+import PlantOutward from "../models/plantOutward.model.js";
 import Dispatch from "../models/dispatch.model.js";
 import Order from "../models/order.model.js";
+import SowingEntry from "../models/sowingEntry.model.js";
+import PlantCms from "../models/plantCms.model.js";
+import {
+  dispatchLoadSubtypeIds,
+  keepDispatchLoadEntry,
+  shedLabelWithVariety,
+} from "./dispatchLoadEntries.js";
 import { applyStockFieldUpdates } from "../utility/slotStockTrail.js";
 import { sowBatchStock } from "../utility/lagwadSlotPlantsSplit.js";
 import { dispatchBookableFree } from "../utility/sowingBatchExcessStamp.js";
+import {
+  availablePlantsOf,
+  dispatchedPlantsOf,
+  sellablePlantsOf,
+} from "./sowBatchStock.service.js";
+import { attributedCoverPlants } from "../utility/sowingBatchCoverAttribution.js";
+import { packQtyFromOrderDispatchRow } from "../utility/packCratesFromOrder.js";
+import { packRemainingForOrders } from "./dispatchLoadTarget.service.js";
 import { pushBatchChangeLog } from "../utility/sowingBatchChangeLog.js";
 import { sowingBufferPctByPlantId } from "../utility/plantSowingBuffer.js";
 import {
@@ -28,12 +44,35 @@ import {
   finalizeOrderOnShedLineLoaded,
   schedulePostShedLoadAlerts,
   schedulePendingDispatchWhatsAppForVehicle,
-  scheduleVehicleLoadMoreNotify,
   syncOrderVehicleLoadedFlag,
 } from "./dispatchPostLoadFinalize.service.js";
+import { scheduleAdminLoadWhatsApp } from "../utility/adminLoadWhatsApp.js";
+import {
+  applyDispatchOrderPlants,
+  recordSowingEntryPlantDispatch,
+} from "../modules/sowingEntries/syncDispatchSowEntries.js";
 
 const toQty = (v) => Math.max(0, Math.floor(Number(v) || 0));
 const idStr = (v) => (v == null || v === "" ? "" : String(v?._id ?? v));
+
+/**
+ * Excess uses the sowing-grid cover (order.sowingCoverSources), not the batch stamp.
+ * Stamp-only cover leaves Free = sowed − mortality, which is expected ready.
+ */
+export function batchWithGridCover(batch, orders) {
+  const attributed = attributedCoverPlants({
+    requestId: batch?.sowingRequestId,
+    requestNumber: batch?.requestNumber || "",
+    batch,
+    orders,
+    inventDone: true,
+  });
+  const stamped = toQty(batch?.orderCoveredPlants);
+  const cover = attributed > 0 ? attributed : stamped;
+  if (cover === stamped) return batch;
+  const plain = typeof batch?.toObject === "function" ? batch.toObject() : { ...(batch || {}) };
+  return { ...plain, orderCoveredPlants: cover };
+}
 
 /** Orders that no longer hold plants in a batch (gone, or already on a vehicle / delivered). */
 const CLOSED_ORDER_STATUSES = ["CANCELLED", "TEMPORARY_CANCELLED", "REJECTED"];
@@ -85,13 +124,22 @@ function batchForRequest(batchIndex, reqId, orderId) {
 export function baseOrderLinks(order, batchIndex) {
   const covers = order?.sowingCoverReversedAt ? [] : order?.sowingCoverSources || [];
   if (covers.length) {
-    return covers
-      .map((s) => ({
-        slotId: idStr(s.moved ? s.destSlotId : s.slotId),
-        batchId: idStr(s.moved ? s.destBatchId : s.batchId),
-        plants: toQty(s.plants),
-      }))
-      .filter((l) => l.batchId && l.plants > 0);
+    const links = [];
+    for (const s of covers) {
+      const plants = toQty(s.plants);
+      if (plants < 1) continue;
+      let batchId = idStr(s.moved ? s.destBatchId : s.batchId);
+      let slotId = idStr(s.moved ? s.destSlotId : s.slotId);
+      if (!batchId) {
+        const pick = batchForRequest(batchIndex, idStr(s.sowingRequestId), order._id);
+        if (!pick) continue;
+        batchId = idStr(pick.batch._id);
+        slotId = slotId || pick.slotId;
+      }
+      if (!batchId) continue;
+      links.push({ slotId, batchId, plants });
+    }
+    if (links.length) return links;
   }
   const partials = Array.isArray(order?.sowingPartialCover) ? order.sowingPartialCover : [];
   const links = [];
@@ -185,7 +233,10 @@ export function remainingOrderLinks(order, batchIndex, dispatchedMap) {
  * @param batches Map batchId → { slotId, free, orders: [{ orderId, plants, deliveryMs, bookedMs, orderNo }] }
  *        `orders` = other orders that can be relinked (not on a vehicle, not delivered).
  */
-export function planSowBatchLoad({ selections, orderLinks, batches }) {
+export function planSowBatchLoad({ selections, orderLinks, batches, gifts }) {
+  const giftLeft = new Map(
+    [...(gifts || new Map())].map(([k, v]) => [String(k), Math.max(0, Math.floor(Number(v) || 0))])
+  );
   const links = new Map(
     [...(orderLinks || new Map())].map(([k, v]) => [String(k), (v || []).map((l) => ({ ...l }))])
   );
@@ -218,11 +269,24 @@ export function planSowBatchLoad({ selections, orderLinks, batches }) {
     if (!B) return { ok: false, error: `Batch ${batchId} not found for this plant` };
     const own = links.get(orderId) || [];
     links.set(orderId, own);
+    const ownSnapshot = own.map((l) => ({
+      slotId: l.slotId,
+      batchId: l.batchId,
+      plants: toQty(l.plants),
+    }));
 
     const onB = own.find((l) => l.batchId === batchId);
     const cover = Math.min(q, onB ? onB.plants : 0);
     if (onB) onB.plants -= cover;
-    const rest = q - cover;
+    // Watermelon free-per-crate is a pack gift. It rides on this order's own batch
+    // and is not taken from other orders' cover or from bookable excess.
+    let rest = q - cover;
+    const giftHave = giftLeft.get(orderId) || 0;
+    const gift = Math.min(rest, giftHave);
+    if (gift > 0) {
+      giftLeft.set(orderId, giftHave - gift);
+      rest -= gift;
+    }
 
     const line = {
       orderId,
@@ -238,10 +302,22 @@ export function planSowBatchLoad({ selections, orderLinks, batches }) {
       bucket: "COVER",
     };
 
-    if (rest > 0) {
+    if (rest > 0 && B.remaining != null) {
+      // Cover is the sowing record. A short or minus balance still loads.
+      const have = toQty(B.remaining);
+      if (q > have) {
+        line.warnings.push(
+          `Available ${have}; loading ${q}. Stock goes minus and dispatch continues.`
+        );
+      }
+      B.remaining = have - q;
+      if (cover < 1) line.bucket = "FREE";
+      line.fromRemaining = true;
+    } else if (rest > 0) {
       const others = own.filter((l) => l.batchId !== batchId && l.plants > 0);
       const releasable = others.reduce((s, l) => s + l.plants, 0);
-      const f = Math.min(rest, B.free);
+      const freeHave = Math.max(0, Number(B.free) || 0);
+      const f = Math.min(rest, freeHave);
       const r = rest - f;
 
       if (releasable < 1) {
@@ -365,6 +441,19 @@ export function planSowBatchLoad({ selections, orderLinks, batches }) {
       line.fromFree = f;
       B.free -= f;
     }
+
+    /** Order + slot: move cover off old linked batches onto the batch the shed picked. */
+    line.coverRehome = [];
+    if (line.bucket !== "COVER" && !line.fromRemaining) {
+      let left = q;
+      for (const a of ownSnapshot.filter((l) => l.batchId !== batchId && l.plants > 0)) {
+        if (left < 1) break;
+        const n = Math.min(left, a.plants);
+        line.coverRehome.push({ fromSlotId: a.slotId, fromBatchId: a.batchId, plants: n });
+        left -= n;
+      }
+    }
+
     lines.push(line);
   }
   return { ok: true, lines };
@@ -374,6 +463,7 @@ export function planSowBatchLoad({ selections, orderLinks, batches }) {
 export function describeSowPlanLine(line, labels = {}) {
   const day = (id) => labels.batchDay?.(id) || "";
   const code = (id) => labels.orderCode?.(id) || id;
+  if (line.fromRemaining) return `${day(line.batchId)}: ${line.plants} from plants left to dispatch`;
   if (line.bucket === "COVER") return `${day(line.batchId)}: ${line.plants} from its own batch`;
   const parts = [];
   if (line.cover) parts.push(`${line.cover} own`);
@@ -400,35 +490,139 @@ export function describeSowPlanLine(line, labels = {}) {
   return `${text}.`;
 }
 
-function batchView(entry, extra = {}, bufferPct = 0) {
+function batchView(entry, extra = {}, _bufferPct = 0) {
   const b = entry.batch;
   const stock = sowBatchStock(b);
+  const sellablePlants = sellablePlantsOf(b);
+  const dispatchedPlants = dispatchedPlantsOf(b);
+  const availablePlants = availablePlantsOf(b);
+  const ready = b.plantReadyDate || entry.slot.plantReadyDate || "";
   return {
     slotId: entry.slotId,
     batchId: idStr(b._id),
     sowingDate: b.sowingDate || "",
-    plantReadyDate: b.plantReadyDate || entry.slot.plantReadyDate || "",
+    plantReadyDate: ready,
+    sowingName: String(b.sowingName || "").trim(),
+    outDate: b.out || ready,
     slotStartDay: entry.slot.startDay || "",
     shedName: b.shedName || "",
     requestNumber: b.requestNumber || "",
     sowedPlants: stock.sowed,
-    freePlants: dispatchBookableFree(b, bufferPct),
+    sellablePlants,
+    dispatchedPlants,
+    availablePlants,
     ...extra,
+    freePlants: availablePlants,
   };
 }
 
+/** Batch fields the sow planner / free calc needs — never pull changeLog / trails (MBs). */
+const SOW_BATCH_PLAN_FIELDS = {
+  _id: "$$b._id",
+  sowingRequestId: "$$b.sowingRequestId",
+  requestNumber: "$$b.requestNumber",
+  sowingDate: "$$b.sowingDate",
+  plantReadyDate: "$$b.plantReadyDate",
+  out: "$$b.out",
+  plantsSowed: "$$b.plantsSowed",
+  orderCoveredPlants: "$$b.orderCoveredPlants",
+  excessPlants: "$$b.excessPlants",
+  shownExcess: "$$b.shownExcess",
+  bufferPlants: "$$b.bufferPlants",
+  sowingBufferPct: "$$b.sowingBufferPct",
+  mortalityMovedToExcess: "$$b.mortalityMovedToExcess",
+  excessMovedToMortality: "$$b.excessMovedToMortality",
+  destroyedPlants: "$$b.destroyedPlants",
+  expectedMortalityApplied: "$$b.expectedMortalityApplied",
+  actualPlantsApplied: "$$b.actualPlantsApplied",
+  availablePlantsApplied: "$$b.availablePlantsApplied",
+  noMortalityReserve: "$$b.noMortalityReserve",
+  isIrrelevant: "$$b.isIrrelevant",
+  isExcessiveSowing: "$$b.isExcessiveSowing",
+  shedName: "$$b.shedName",
+  linkedOrderIds: "$$b.linkedOrderIds",
+  excessAllocations: "$$b.excessAllocations",
+  dispatchLog: "$$b.dispatchLog",
+};
+
+/**
+ * Lean plant-slot docs for planning. Full year docs are ~tens of MB (changeLog etc);
+ * only keep the matching subtype + slots that have sowing batches + planner fields.
+ */
 async function loadSlotDocs(plantId, subtypeId, session, hydrate) {
-  const q = PlantSlot.find({
-    plantId: new mongoose.Types.ObjectId(String(plantId)),
-    "subtypeSlots.subtypeId": new mongoose.Types.ObjectId(String(subtypeId)),
-  }).session(session || null);
-  if (hydrate) return q;
-  // Planner only needs batch counters. Trails and destroy history make this document several MB.
-  return q
-    .select(
-      "-subtypeSlots.slots.slotTrail -subtypeSlots.slots.productStock -subtypeSlots.slots.sowingInProgress -subtypeSlots.slots.sowingBatches.destroyLog -subtypeSlots.slots.sowingBatches.slotHistory -subtypeSlots.slots.gapCovered -subtypeSlots.slots.linkedSowingRequests"
-    )
-    .lean();
+  const plantOid = new mongoose.Types.ObjectId(String(plantId));
+  const subtypeOid = new mongoose.Types.ObjectId(String(subtypeId));
+  const match = {
+    plantId: plantOid,
+    "subtypeSlots.subtypeId": subtypeOid,
+  };
+  if (hydrate) {
+    return PlantSlot.find(match).session(session || null);
+  }
+
+  const pipeline = [
+    { $match: match },
+    {
+      $project: {
+        year: 1,
+        plantId: 1,
+        subtypeSlots: {
+          $map: {
+            input: {
+              $filter: {
+                input: { $ifNull: ["$subtypeSlots", []] },
+                as: "st",
+                cond: { $eq: ["$$st.subtypeId", subtypeOid] },
+              },
+            },
+            as: "st",
+            in: {
+              subtypeId: "$$st.subtypeId",
+              slots: {
+                $map: {
+                  input: {
+                    $filter: {
+                      input: { $ifNull: ["$$st.slots", []] },
+                      as: "sl",
+                      cond: {
+                        $gt: [
+                          { $size: { $ifNull: ["$$sl.sowingBatches", []] } },
+                          0,
+                        ],
+                      },
+                    },
+                  },
+                  as: "sl",
+                  in: {
+                    _id: "$$sl._id",
+                    startDay: "$$sl.startDay",
+                    endDay: "$$sl.endDay",
+                    plantReadyDate: "$$sl.plantReadyDate",
+                    availablePlants: "$$sl.availablePlants",
+                    orderReservedPlants: "$$sl.orderReservedPlants",
+                    expectedMortality: "$$sl.expectedMortality",
+                    actualPlants: "$$sl.actualPlants",
+                    excessiveSowing: "$$sl.excessiveSowing",
+                    sowingBatches: {
+                      $map: {
+                        input: { $ifNull: ["$$sl.sowingBatches", []] },
+                        as: "b",
+                        in: SOW_BATCH_PLAN_FIELDS,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  ];
+
+  const agg = PlantSlot.aggregate(pipeline);
+  if (session) agg.session(session);
+  return agg;
 }
 
 const ORDER_SELECT =
@@ -441,10 +635,24 @@ const ORDER_SELECT =
 export async function loadSowDispatchContext(
   plantId,
   subtypeId,
-  { session, vehicleOrderIds = [], hydrate = false, withFarmer = true } = {}
+  {
+    session,
+    vehicleOrderIds = [],
+    hydrate = false,
+    withFarmer = true,
+    /** Load POST only: shrink batch pool to slots touched by picked batches. */
+    nearBatchIds = null,
+  } = {}
 ) {
-  const slotDocs = await loadSlotDocs(plantId, subtypeId, session, hydrate);
-  const batchIndex = indexSowBatches(slotDocs, subtypeId);
+  // Slots + CMS buffer in parallel — order query needs the batch index first.
+  const [slotDocs, bufferByPlant] = await Promise.all([
+    loadSlotDocs(plantId, subtypeId, session, hydrate),
+    sowingBufferPctByPlantId([plantId]),
+  ]);
+  let batchIndex = indexSowBatches(slotDocs, subtypeId);
+  if (nearBatchIds?.length) {
+    batchIndex = restrictBatchIndexToSlotNeighborhood(batchIndex, nearBatchIds);
+  }
   const reqIds = [
     ...new Set([...batchIndex.values()].map((e) => idStr(e.batch.sowingRequestId)).filter(Boolean)),
   ].map((id) => new mongoose.Types.ObjectId(id));
@@ -460,26 +668,50 @@ export async function loadSowDispatchContext(
     orderStatus: { $nin: CLOSED_ORDER_STATUSES },
     $or: [
       { _id: { $in: vehicleOids } },
-      { sowingDoneRequestId: { $in: reqIds } },
-      { "sowingCoverSources.batchId": { $in: batchOids } },
-      { "sowingCoverSources.destBatchId": { $in: batchOids } },
-      { "sowBatchLinks.batchId": { $in: batchOids } },
+      ...(reqIds.length ? [{ sowingDoneRequestId: { $in: reqIds } }] : []),
+      ...(batchOids.length
+        ? [
+            { "sowingCoverSources.batchId": { $in: batchOids } },
+            { "sowingCoverSources.destBatchId": { $in: batchOids } },
+            { "sowBatchLinks.batchId": { $in: batchOids } },
+          ]
+        : []),
     ],
   })
     .select(ORDER_SELECT)
     .session(session || null);
   if (withFarmer) orderQuery = orderQuery.populate("farmer", "name village");
-  const orders = await orderQuery.lean();
+  const entryQuery = batchOids.length
+    ? SowingEntry.find({ sourceBatchId: { $in: batchOids } })
+        .select("sourceBatchId dispatchedPlants")
+        .session(session || null)
+        .lean()
+    : Promise.resolve([]);
+  const [orders, entryRows] = await Promise.all([orderQuery.lean(), entryQuery]);
+  const dispatchedStored = new Map(
+    (entryRows || []).map((row) => [
+      String(row.sourceBatchId),
+      Math.max(0, Math.floor(Number(row.dispatchedPlants) || 0)),
+    ])
+  );
 
   const dispatched = dispatchedByBatchOrder(batchIndex);
   const vehicleSet = new Set(vehicleOids.map(String));
   const orderLinks = new Map();
   const orderById = new Map();
-  const bufferPct = (await sowingBufferPctByPlantId([plantId])).get(String(plantId)) || 0;
+  const bufferPct = bufferByPlant.get(String(plantId)) || 0;
   const batches = new Map(
     [...batchIndex].map(([batchId, e]) => [
       batchId,
-      { slotId: e.slotId, free: dispatchBookableFree(e.batch, bufferPct), orders: [] },
+      {
+        slotId: e.slotId,
+        free: dispatchBookableFree(batchWithGridCover(e.batch, orders), bufferPct),
+        remaining: Math.max(
+          0,
+          sellablePlantsOf(e.batch) - (dispatchedStored.get(batchId) || 0)
+        ),
+        orders: [],
+      },
     ])
   );
 
@@ -505,6 +737,22 @@ export async function loadSowDispatchContext(
   return { slotDocs, batchIndex, orders, orderById, orderLinks, batches, bufferPct };
 }
 
+/** Keep batches on the same ready-day slots as the picks (smaller order link query on load). */
+function restrictBatchIndexToSlotNeighborhood(batchIndex, seedBatchIds) {
+  const seeds = new Set([...(seedBatchIds || [])].map((id) => idStr(id)).filter(Boolean));
+  if (!seeds.size) return batchIndex;
+  const slotIds = new Set();
+  for (const [bid, e] of batchIndex) {
+    if (seeds.has(bid)) slotIds.add(idStr(e.slotId));
+  }
+  if (!slotIds.size) return batchIndex;
+  const out = new Map();
+  for (const [bid, e] of batchIndex) {
+    if (slotIds.has(idStr(e.slotId))) out.set(bid, e);
+  }
+  return out.size ? out : batchIndex;
+}
+
 const orderCode = (o) => String(o?.orderId || o?.publicOrderCode || "");
 
 async function resolveSowRow(dispatchDoc, plantRowIndex) {
@@ -526,28 +774,167 @@ async function resolveSowRow(dispatchDoc, plantRowIndex) {
   return { rowIdx, row, rowOrderIds: rowOrders.map((o) => idStr(o._id)) };
 }
 
-async function rowRemaining(dispatchDoc, rowIdx, row, session) {
-  const { byRow } = await sumPlantsLoadedOnDispatch(dispatchDoc._id, { session });
-  const need = Number(row.quantity ?? row.totalPlants ?? 0) || 0;
-  return Math.max(0, need - (byRow?.get(rowIdx) || 0));
+/** Free plants still to load on these orders (slip pack minus billed qty). */
+function packGiftByOrder(dispatchDoc, orderIds) {
+  const want = new Set((orderIds || []).map((id) => String(id)));
+  const map = new Map();
+  for (const line of dispatchDoc?.orderDispatchDetails || []) {
+    const id = String(line?.orderId || "");
+    if (!want.has(id)) continue;
+    const billed = Math.max(0, Number(line?.dispatchQuantity) || 0);
+    const pack = packQtyFromOrderDispatchRow(line);
+    const loaded = Math.max(0, Number(line?.shedLoadedQuantity) || 0);
+    const billedLeft = Math.max(0, billed - Math.min(loaded, billed));
+    const left = Math.max(0, pack - loaded);
+    const gift = Math.max(0, left - billedLeft);
+    if (gift > 0) map.set(id, gift);
+  }
+  return map;
 }
 
-/** GET sow-batch-options: per order its linked batches, plus leftover excess (not other orders' booked plants). */
+function packGiftStillToLoad(dispatchDoc, orderIds) {
+  let gift = 0;
+  for (const n of packGiftByOrder(dispatchDoc, orderIds).values()) gift += n;
+  return gift;
+}
+
+/** Plants already on this vehicle for these orders, from the dispatch itself. */
+function plantsLoadedOnRow(dispatchDoc, orderIds = []) {
+  const want = new Set((orderIds || []).map((id) => String(id)));
+  let loaded = 0;
+  for (const line of dispatchDoc?.orderDispatchDetails || []) {
+    if (!want.has(String(line?.orderId || ""))) continue;
+    loaded += Math.max(0, Number(line.shedLoadedQuantity) || 0);
+  }
+  return loaded;
+}
+
+function rowRemaining(dispatchDoc, row, orderIds = []) {
+  const need = Number(row.quantity ?? row.totalPlants ?? 0) || 0;
+  const gift = packGiftStillToLoad(dispatchDoc, orderIds);
+  return Math.max(0, need + gift - plantsLoadedOnRow(dispatchDoc, orderIds));
+}
+
+function isMixSowing(doc) {
+  const name = String(doc?.requestNumber || "").trim().toLowerCase();
+  return (
+    Boolean(doc?.isMixBatch) ||
+    Boolean(doc?.oldBatch) ||
+    name === "old" ||
+    name === "mix" ||
+    name === "mix sowing"
+  );
+}
+
+/** One sowingentries document as the batch row the shed app reads. */
+function viewFromSowingEntry(doc) {
+  const batch = {
+    plantsSowed: doc?.plantsSowed,
+    destroyedPlants: 0,
+    bufferPlants: doc?.bufferPlants,
+    sowingBufferPct: doc?.sowingBufferPct,
+    mortalityMovedToExcess: doc?.mortalityMovedToExcess,
+    excessMovedToMortality: doc?.excessMovedToMortality,
+    noMortalityReserve: doc?.noMortalityReserve,
+    isIrrelevant: doc?.isIrrelevant,
+    dispatchLog: [],
+  };
+  const sellable = sellablePlantsOf(batch);
+  const dispatched = Math.max(0, Math.floor(Number(doc?.dispatchedPlants) || 0));
+  const transferred = Math.max(0, Math.floor(Number(doc?.plantsTransferredOut) || 0));
+  const available = Math.max(0, sellable - dispatched - transferred);
+  const ready = doc?.plantReadyDate || "";
+  const mix = isMixSowing(doc);
+  return {
+    slotId: "",
+    batchId: idStr(doc?.sourceBatchId),
+    sowingDate: doc?.sowingDate || doc?.sowDay || "",
+    plantReadyDate: ready,
+    sowingName: String(doc?.sowingName || "").trim(),
+    outDate: doc?.out || ready,
+    mixSources: mix ? String(doc?.mixSources || "") : "",
+    isMixBatch: mix,
+    slotStartDay: "",
+    shedName: shedLabelWithVariety(doc),
+    requestNumber: mix ? "Mix sowing" : doc?.requestNumber || "",
+    subtypeName: doc?.subtypeName || "",
+    readyPlants: doc?.readyPlants === true,
+    sowedPlants: Math.max(0, Math.floor(Number(doc?.plantsSowed) || 0)),
+    sellablePlants: sellable,
+    dispatchedPlants: dispatched,
+    availablePlants: available,
+    bookedForOthers: 0,
+    otherOrders: (doc?.linkedOrderIds || []).length,
+    freePlants: available,
+  };
+}
+
+/**
+ * GET sow-batch-options from sowingentries only.
+ * The year slot document stays out of this read so the sheet opens quickly.
+ */
 export async function listSowBatchOptionsForDispatch(dispatchId, plantRowIndex = 0) {
   const dispatchDoc = await findDispatchActiveByIdOrTransport(dispatchId);
   if (!dispatchDoc) throw new AppError("Vehicle dispatch not found", 404);
   const { rowIdx, row, rowOrderIds } = await resolveSowRow(dispatchDoc, plantRowIndex);
-  const ctx = await loadSowDispatchContext(row.plantId, row.subTypeId, {
-    vehicleOrderIds: rowOrderIds,
-  });
-  const remaining = vehicleLineRemainingMap(dispatchDoc, rowOrderIds);
+  const plantOid = new mongoose.Types.ObjectId(String(row.plantId));
+  const subtypeOid = new mongoose.Types.ObjectId(String(row.subTypeId));
+  const plant = await PlantCms.findById(plantOid).select("subtypes._id subtypes.name").lean();
+  const loadIds = dispatchLoadSubtypeIds(plant?.subtypes, String(row.subTypeId))
+    .filter((id) => mongoose.Types.ObjectId.isValid(id))
+    .map((id) => new mongoose.Types.ObjectId(id));
+  const subtypeMatch = loadIds.length > 1 ? { $in: loadIds } : subtypeOid;
+  const orderOids = rowOrderIds
+    .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
+    .map((id) => new mongoose.Types.ObjectId(String(id)));
 
-  const orders = rowOrderIds.map((oid) => {
-    const o = ctx.orderById.get(oid) || {};
-    const linked = (ctx.orderLinks.get(oid) || []).map((l) => {
-      return batchView(ctx.batchIndex.get(l.batchId), { linkedPlants: l.plants }, ctx.bufferPct);
+  const [rawDocs, orderRows] = await Promise.all([
+    SowingEntry.find({ plantId: plantOid, subtypeId: subtypeMatch, isIrrelevant: { $ne: true } })
+      .select(
+        "sourceBatchId sowingRequestId sowingDate sowDay sowingName plantReadyDate out shedName requestNumber plantsSowed orderCoveredPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve dispatchedPlants plantsTransferredOut linkedOrderIds isMixBatch oldBatch mixSources subtypeId subtypeName readyPlants readyPlantsReceived"
+      )
+      .lean(),
+    orderOids.length
+      ? Order.find({ _id: { $in: orderOids } })
+          .select(
+            "orderId numberOfPlants additionalPlants deliveryDate sowingDone sowingDoneRequestId sowingCoverSources sowingPartialCover sowBatchLinks sowingCoverReversedAt farmer"
+          )
+          .populate("farmer", "name village")
+          .lean()
+      : [],
+  ]);
+
+  const docs = rawDocs.filter((doc) =>
+    keepDispatchLoadEntry(doc, { subtypeId: String(row.subTypeId), subtypes: plant?.subtypes })
+  );
+  const batchIndex = new Map();
+  const byId = new Map();
+  for (const doc of docs) {
+    const id = idStr(doc.sourceBatchId);
+    if (!id) continue;
+    byId.set(id, doc);
+    batchIndex.set(id, {
+      slotId: "",
+      batch: {
+        _id: doc.sourceBatchId,
+        sowingRequestId: doc.sowingRequestId,
+        linkedOrderIds: doc.linkedOrderIds || [],
+        dispatchLog: [],
+      },
     });
-    linked.sort((a, b) => dmyMs(a.plantReadyDate) - dmyMs(b.plantReadyDate));
+  }
+
+  const remaining = vehicleLineRemainingMap(dispatchDoc, rowOrderIds);
+  const orders = orderRows.map((o) => {
+    const oid = idStr(o._id);
+    const linked = remainingOrderLinks(o, batchIndex, new Map())
+      .map((l) => {
+        const doc = byId.get(l.batchId);
+        if (!doc) return null;
+        return { ...viewFromSowingEntry(doc), linkedPlants: l.plants };
+      })
+      .filter(Boolean);
+    linked.sort((a, b) => dmyMs(a.outDate || a.plantReadyDate) - dmyMs(b.outDate || b.plantReadyDate));
     return {
       orderId: oid,
       orderNo: o.orderId ?? null,
@@ -561,34 +948,63 @@ export async function listSowBatchOptionsForDispatch(dispatchId, plantRowIndex =
     };
   });
 
+  const seenBatch = new Set();
   const batches = [];
-  for (const [batchId, e] of ctx.batchIndex) {
-    const pool = ctx.batches.get(batchId);
-    const bookedForOthers = (pool?.orders || []).reduce((s, o) => s + o.plants, 0);
-    const view = batchView(e, {
-      bookedForOthers,
-      otherOrders: (pool?.orders || []).length,
-    }, ctx.bufferPct);
-    // Picker / Give+Dispatch: leftover excess only (own linked cover still on order.linked).
-    if (view.freePlants < 1) continue;
-    batches.push(view);
+  for (const doc of docs) {
+    const id = idStr(doc.sourceBatchId);
+    if (!id || seenBatch.has(id)) continue;
+    seenBatch.add(id);
+    batches.push(viewFromSowingEntry(doc));
   }
   batches.sort(
     (a, b) =>
-      dmyMs(a.plantReadyDate) - dmyMs(b.plantReadyDate) ||
+      dmyMs(a.outDate || a.plantReadyDate) - dmyMs(b.outDate || b.plantReadyDate) ||
       dmyMs(a.sowingDate) - dmyMs(b.sowingDate)
   );
-
   return {
     dispatchId: idStr(dispatchDoc._id),
     plantRowIndex: rowIdx,
     plantId: idStr(row.plantId),
     subtypeId: idStr(row.subTypeId),
     plantRowQuantity: Number(row.quantity ?? row.totalPlants ?? 0) || 0,
-    rowRemaining: await rowRemaining(dispatchDoc, rowIdx, row),
+    rowRemaining: rowRemaining(dispatchDoc, row, rowOrderIds),
     orders,
-    batches,
+    batches: sowingsForDispatch(batches, orders),
   };
+}
+
+function sowingAvailable(batch) {
+  const n = Number(batch?.availablePlants);
+  if (Number.isFinite(n)) return n;
+  return Number(batch?.freePlants) || 0;
+}
+
+/**
+ * Every sowing that still has plants, plus the one the order is already linked to.
+ * Linked sowings stay first so the load sheet opens on that sowing.
+ */
+export function sowingsForDispatch(batches, orders) {
+  const list = Array.isArray(batches) ? batches : [];
+  const linkedIds = new Set();
+  for (const order of orders || []) {
+    for (const link of order?.linked || []) {
+      if (link?.batchId) linkedIds.add(String(link.batchId));
+    }
+  }
+  const hideEmptyMix = (b) => Boolean(b?.isMixBatch) && sowingAvailable(b) <= 0;
+  const visible = list.filter(
+    (b) => !hideEmptyMix(b) && (sowingAvailable(b) !== 0 || linkedIds.has(String(b.batchId)))
+  );
+  const pool = visible.length ? visible : list.filter((b) => !hideEmptyMix(b));
+  return pool.slice().sort((a, b) => {
+    const aLinked = linkedIds.has(String(a.batchId)) ? 0 : 1;
+    const bLinked = linkedIds.has(String(b.batchId)) ? 0 : 1;
+    if (aLinked !== bLinked) return aLinked - bLinked;
+    return (
+      dmyMs(a.outDate || a.plantReadyDate) - dmyMs(b.outDate || b.plantReadyDate) ||
+      dmyMs(a.sowingDate) - dmyMs(b.sowingDate)
+    );
+  });
 }
 
 export function normalizeSowBatchSelections(raw) {
@@ -604,6 +1020,22 @@ export function normalizeSowBatchSelections(raw) {
     merged.set(key, prev);
   }
   return [...merged.values()];
+}
+
+/** Billed remaining, widened by free plants on full crates. */
+async function selectionLimits(dispatchDoc, row, orderIds) {
+  const billed = vehicleLineRemainingMap(dispatchDoc, orderIds);
+  const packed = await packRemainingForOrders(dispatchDoc, orderIds);
+  const remaining = new Map();
+  for (const id of orderIds || []) {
+    const key = String(id);
+    remaining.set(key, Math.max(billed.get(key) ?? 0, packed.get(key) ?? 0));
+  }
+  const packedCap = [...remaining.values()].reduce((sum, n) => sum + n, 0);
+  return {
+    remaining,
+    cap: Math.max(rowRemaining(dispatchDoc, row, orderIds), packedCap),
+  };
 }
 
 function validateSelections({ selections, rowOrderIds, remaining, cap }) {
@@ -634,6 +1066,164 @@ function planLabels(ctx) {
   };
 }
 
+/**
+ * Plan inputs from sowingentries. Opening the load sheet does not read year slot documents.
+ */
+async function loadEntryDispatchPlan(plantId, subtypeId, orderIds, session) {
+  const plantOid = new mongoose.Types.ObjectId(String(plantId));
+  const subtypeOid = new mongoose.Types.ObjectId(String(subtypeId));
+  const orderOids = (orderIds || [])
+    .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
+    .map((id) => new mongoose.Types.ObjectId(String(id)));
+  const [docs, orderRows] = await Promise.all([
+    SowingEntry.find({ plantId: plantOid, subtypeId: subtypeOid, isIrrelevant: { $ne: true } })
+      .select(
+        "sourceBatchId sowingRequestId sowingDate plantReadyDate shedName requestNumber plantsSowed bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve isIrrelevant dispatchedPlants linkedOrderIds"
+      )
+      .session(session || null)
+      .lean(),
+    orderOids.length
+      ? Order.find({ _id: { $in: orderOids } })
+          .select(
+            "orderId sowingDone sowingDoneRequestId sowingCoverSources sowingPartialCover sowBatchLinks sowingCoverReversedAt"
+          )
+          .session(session || null)
+          .lean()
+      : [],
+  ]);
+  const batchIndex = new Map();
+  const batches = new Map();
+  for (const doc of docs) {
+    const id = idStr(doc.sourceBatchId);
+    if (!id) continue;
+    batchIndex.set(id, {
+      slotId: "",
+      batch: {
+        _id: doc.sourceBatchId,
+        sowingRequestId: doc.sowingRequestId,
+        sowingDate: doc.sowingDate || "",
+        plantReadyDate: doc.plantReadyDate || "",
+        shedName: doc.shedName || "",
+        requestNumber: doc.requestNumber || "",
+        linkedOrderIds: doc.linkedOrderIds || [],
+        dispatchLog: [],
+      },
+    });
+    const sellable = sellablePlantsOf({
+      plantsSowed: doc.plantsSowed,
+      bufferPlants: doc.bufferPlants,
+      sowingBufferPct: doc.sowingBufferPct,
+      mortalityMovedToExcess: doc.mortalityMovedToExcess,
+      excessMovedToMortality: doc.excessMovedToMortality,
+      noMortalityReserve: doc.noMortalityReserve,
+      isIrrelevant: doc.isIrrelevant,
+      dispatchLog: [],
+    });
+    const dispatched = Math.max(0, Math.floor(Number(doc.dispatchedPlants) || 0));
+    batches.set(id, {
+      slotId: "",
+      free: 0,
+      remaining: Math.max(0, sellable - dispatched),
+      orders: [],
+    });
+  }
+  const orderLinks = new Map();
+  const orderById = new Map();
+  for (const order of orderRows) {
+    const oid = idStr(order._id);
+    orderById.set(oid, order);
+    orderLinks.set(oid, remainingOrderLinks(order, batchIndex, new Map()));
+  }
+  return { batchIndex, batches, orderLinks, orderById };
+}
+
+/**
+ * Load plan for the sowings the shed picked. A short sowing goes minus and does not stop the load.
+ * Only those sowing entries are read.
+ */
+export function directSowingLoadPlan(selections, batches) {
+  const pool = batches || new Map();
+  const lines = [];
+  for (const sel of selections || []) {
+    const orderId = String(sel.orderId || "");
+    const batchId = String(sel.batchId || "");
+    const plants = toQty(sel.plants);
+    if (!orderId || !batchId || plants < 1) continue;
+    const row = pool.get(batchId);
+    const have = row ? Math.floor(Number(row.remaining) || 0) : 0;
+    if (row) row.remaining = have - plants;
+    lines.push({
+      orderId,
+      batchId,
+      slotId: row?.slotId || "",
+      plants,
+      cover: 0,
+      fromFree: 0,
+      fromRemaining: true,
+      relinks: [],
+      released: [],
+      unlinkedTakes: [],
+      warnings:
+        plants > have
+          ? [`Available ${have}; loading ${plants}. Stock goes minus and dispatch continues.`]
+          : [],
+      bucket: "FREE",
+      coverRehome: [],
+    });
+  }
+  if (!lines.length) return { ok: false, error: "Choose plants to load" };
+  return { ok: true, lines };
+}
+
+async function loadPickedSowingEntries(batchIds, session) {
+  const sourceIds = [...new Set((batchIds || []).map((id) => idStr(id)).filter(Boolean))]
+    .map((id) => new mongoose.Types.ObjectId(id));
+  const docs = sourceIds.length
+    ? await SowingEntry.find({ sourceBatchId: { $in: sourceIds } })
+        .select(
+          "sourceBatchId sowingRequestId sowingDate plantReadyDate shedName requestNumber plantsSowed bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve isIrrelevant dispatchedPlants"
+        )
+        .session(session || null)
+        .lean()
+    : [];
+  const batchIndex = new Map();
+  const batches = new Map();
+  for (const doc of docs) {
+    const id = idStr(doc.sourceBatchId);
+    if (!id) continue;
+    batchIndex.set(id, {
+      slotId: "",
+      batch: {
+        _id: doc.sourceBatchId,
+        sowingRequestId: doc.sowingRequestId,
+        sowingDate: doc.sowingDate || "",
+        plantReadyDate: doc.plantReadyDate || "",
+        shedName: doc.shedName || "",
+        requestNumber: doc.requestNumber || "",
+        dispatchLog: [],
+      },
+    });
+    const sellable = sellablePlantsOf({
+      plantsSowed: doc.plantsSowed,
+      bufferPlants: doc.bufferPlants,
+      sowingBufferPct: doc.sowingBufferPct,
+      mortalityMovedToExcess: doc.mortalityMovedToExcess,
+      excessMovedToMortality: doc.excessMovedToMortality,
+      noMortalityReserve: doc.noMortalityReserve,
+      isIrrelevant: doc.isIrrelevant,
+      dispatchLog: [],
+    });
+    const dispatched = Math.max(0, Math.floor(Number(doc.dispatchedPlants) || 0));
+    batches.set(id, {
+      slotId: "",
+      free: 0,
+      remaining: sellable - dispatched,
+      orders: [],
+    });
+  }
+  return { batchIndex, batches, orderById: new Map() };
+}
+
 /** POST sow-load-preview: the plan for the selections, no writes. */
 export async function previewSowBatchLoad({ dispatchId, plantRowIndex = 0, sowBatchSelections }) {
   const dispatchDoc = await findDispatchActiveByIdOrTransport(dispatchId);
@@ -643,11 +1233,10 @@ export async function previewSowBatchLoad({ dispatchId, plantRowIndex = 0, sowBa
   validateSelections({
     selections,
     rowOrderIds,
-    remaining: vehicleLineRemainingMap(dispatchDoc, rowOrderIds),
-    cap: await rowRemaining(dispatchDoc, rowIdx, row),
+    ...(await selectionLimits(dispatchDoc, row, rowOrderIds)),
   });
-  const ctx = await loadSowDispatchContext(row.plantId, row.subTypeId, { vehicleOrderIds: rowOrderIds });
-  const plan = planSowBatchLoad({ selections, orderLinks: ctx.orderLinks, batches: ctx.batches });
+  const ctx = await loadPickedSowingEntries(selections.map((s) => s.batchId));
+  const plan = directSowingLoadPlan(selections, ctx.batches);
   if (!plan.ok) throw new AppError(plan.error, 400);
   const labels = planLabels(ctx);
   return {
@@ -682,6 +1271,15 @@ function addSlotExcess(slot, delta) {
   slot.excessiveSowing.plants = Math.max(0, (Number(slot.excessiveSowing.plants) || 0) + delta);
 }
 
+/** Bookable excess already stored on this batch. Do not recompute — that pulls mortality into excess. */
+function stampedBookableExcess(batch) {
+  if (!batch || batch.isIrrelevant) return 0;
+  if (batch.shownExcess != null && batch.shownExcess !== "") {
+    return Math.max(0, Math.floor(Number(batch.shownExcess) || 0));
+  }
+  return Math.max(0, Math.floor(Number(batch.excessPlants) || 0));
+}
+
 function addToSet(arr, id) {
   if (!id) return;
   if (!arr.some((x) => idStr(x) === String(id))) arr.push(new mongoose.Types.ObjectId(String(id)));
@@ -691,8 +1289,7 @@ function addToSet(arr, id) {
  * Apply one planned line's batch/slot bookkeeping (excess move, released leftovers, link sets).
  * Returns the reserved/available decrements taken for the dispatch itself.
  *
- * SWITCH/FREE must NOT rewrite the loading order's sow identity (linkedOrderIds / sowBatchLinks).
- * Stock + changeLog only; original sowingCoverSources / sowingDoneRequestId stay the reference.
+ * SWITCH/FREE: slot stock + order cover follow the picked batch (see coverRehome / sowBatchLinks).
  */
 export function applySowPlanLineToSlots({
   line,
@@ -709,7 +1306,7 @@ export function applySowPlanLineToSlots({
 
   if (line.fromFree > 0) {
     const f = line.fromFree;
-    const freeBefore = dispatchBookableFree(B.batch, B.batch.sowingBufferPct);
+    const freeBefore = stampedBookableExcess(B.batch);
     const coverBefore = toQty(B.batch.orderCoveredPlants);
     B.batch.orderCoveredPlants = coverBefore + f;
     B.batch.excessPlants = Math.max(0, toQty(B.batch.excessPlants) - f);
@@ -755,7 +1352,7 @@ export function applySowPlanLineToSlots({
         reason: `Order loaded from another batch · ${switched} plants · ${tag}`,
       });
       const coverSnap = toQty(A.batch.orderCoveredPlants);
-      const freeSnap = dispatchBookableFree(A.batch, A.batch.sowingBufferPct);
+      const freeSnap = stampedBookableExcess(A.batch);
       pushBatchChangeLog(A.batch, {
         ...logBase,
         kind: "DISPATCH_SWITCH",
@@ -770,7 +1367,7 @@ export function applySowPlanLineToSlots({
 
     const left = toQty(rel.leftover);
     if (left < 1) continue;
-    const freeBefore = dispatchBookableFree(A.batch, A.batch.sowingBufferPct);
+    const freeBefore = stampedBookableExcess(A.batch);
     const coverBefore = toQty(A.batch.orderCoveredPlants);
     A.batch.orderCoveredPlants = Math.max(0, coverBefore - left);
     A.batch.excessPlants = toQty(A.batch.excessPlants) + left;
@@ -812,7 +1409,7 @@ export function applySowPlanLineToSlots({
 
   const bookedTake = Math.max(0, line.plants - (Number(line.fromFree) || 0));
   if (bookedTake > 0) {
-    const freeSnap = dispatchBookableFree(B.batch, B.batch.sowingBufferPct);
+    const freeSnap = stampedBookableExcess(B.batch);
     const coverSnap = toQty(B.batch.orderCoveredPlants);
     pushBatchChangeLog(B.batch, {
       ...logBase,
@@ -826,13 +1423,82 @@ export function applySowPlanLineToSlots({
     });
   }
 
+  for (const rh of line.coverRehome || []) {
+    const rel = (line.released || []).find((r) => idStr(r.batchId) === idStr(rh.fromBatchId));
+    const alreadyOnSlot = rel ? toQty(rel.plants) : 0;
+    const extra = toQty(rh.plants) - alreadyOnSlot;
+    if (extra < 1) continue;
+    const A = batchIndex.get(rh.fromBatchId);
+    if (!A) continue;
+    const freeBefore = stampedBookableExcess(A.batch);
+    const coverBefore = toQty(A.batch.orderCoveredPlants);
+    A.batch.orderCoveredPlants = Math.max(0, coverBefore - extra);
+    A.batch.excessPlants = toQty(A.batch.excessPlants) + extra;
+    A.batch.shownExcess = freeBefore + extra;
+    pushBatchChangeLog(A.batch, {
+      ...logBase,
+      kind: "DISPATCH_RELEASE",
+      plants: extra,
+      coverBefore,
+      coverAfter: A.batch.orderCoveredPlants,
+      excessBefore: freeBefore,
+      excessAfter: A.batch.shownExcess,
+      reason: `Load from other batch · ${extra} cover released to excess · ${tag}`,
+    });
+    addSlotReserved(A.slot, -extra);
+    setSlotAvailable(A.slot, extra, performedBy, `Load switched batch · ${extra} to excess · ${tag}`);
+    addSlotExcess(A.slot, extra);
+  }
+
   const touchedSlots = [B.slot, ...line.released.map((r) => batchIndex.get(r.batchId)?.slot).filter(Boolean)];
   return { reservedDec, availableDec, touchedSlots };
 }
 
+/** Move sowingCoverSources plants from abandoned batches onto the batch used at dispatch load. */
+export function shiftSowingCoverSourcesForLoadLine(sources, line, pickEntry) {
+  if (!Array.isArray(sources) || line.bucket === "COVER" || !(line.coverRehome || []).length) {
+    return sources;
+  }
+  let rows = sources.map((s) => ({ ...s, plants: toQty(s.plants) }));
+  for (const rh of line.coverRehome) {
+    let trim = toQty(rh.plants);
+    for (const s of rows) {
+      if (trim <= 0) break;
+      const bid = idStr(s.moved ? s.destBatchId : s.batchId);
+      if (bid !== idStr(rh.fromBatchId)) continue;
+      const take = Math.min(trim, s.plants);
+      s.plants -= take;
+      trim -= take;
+    }
+  }
+  rows = rows.filter((s) => s.plants > 0);
+  const add = line.coverRehome.reduce((sum, rh) => sum + toQty(rh.plants), 0);
+  if (add > 0 && pickEntry?.batch) {
+    const b = pickEntry.batch;
+    const slotOid = pickEntry.slot?._id || line.slotId;
+    const batchOid = idStr(b._id) || line.batchId;
+    let dst = rows.find((s) => idStr(s.moved ? s.destBatchId : s.batchId) === batchOid);
+    if (dst) dst.plants += add;
+    else {
+      rows.push({
+        slotId: slotOid,
+        batchId: batchOid,
+        sowingRequestId: b.sowingRequestId,
+        requestNumber: b.requestNumber || "",
+        plants: add,
+        sowingDate: b.sowingDate || "",
+        plantReadyDate: b.plantReadyDate || "",
+        shedName: b.shedName || "",
+        reservedOnSource: true,
+        moved: false,
+      });
+    }
+  }
+  return rows;
+}
+
 /**
- * Persist only RELINK / victim FREE moves — never rewrite the loading order's sowBatchLinks
- * (DISPATCH_SWITCH used to change which batch the order "belongs" to after a load pick).
+ * Persist relinks / FREE victims, and re-home the **loading** order's cover onto the picked batch.
  */
 export function sowLinkMovesForLine(line, { dispatchId, performedBy, now, readyDate, orderCode } = {}) {
   const code = typeof orderCode === "function" ? orderCode(line.orderId) : "";
@@ -873,6 +1539,22 @@ export function sowLinkMovesForLine(line, { dispatchId, performedBy, now, readyD
       },
     });
   }
+  for (const rh of line.coverRehome || []) {
+    if (toQty(rh.plants) < 1) continue;
+    moves.push({
+      orderId: line.orderId,
+      entry: {
+        ...base,
+        fromSlotId: rh.fromSlotId,
+        fromBatchId: rh.fromBatchId,
+        slotId: line.slotId,
+        batchId: line.batchId,
+        plants: rh.plants,
+        plantReadyDate: ready(line.batchId),
+        reason: "DISPATCH_SWITCH",
+      },
+    });
+  }
   const oid = (v) => (v && mongoose.isValidObjectId(String(v)) ? new mongoose.Types.ObjectId(String(v)) : undefined);
   return moves.map((m) => ({
     orderId: m.orderId,
@@ -887,6 +1569,35 @@ export function sowLinkMovesForLine(line, { dispatchId, performedBy, now, readyD
   }));
 }
 
+/** Plants still on each sowing this load took from. */
+export async function leftoversOfLoaded(plan) {
+  const ids = [
+    ...new Set((plan?.lines || []).map((line) => idStr(line.batchId)).filter(Boolean)),
+  ];
+  if (!ids.length) return [];
+  const docs = await SowingEntry.find({ sourceBatchId: { $in: ids } })
+    .select(
+      "sourceBatchId requestNumber sowingDate sowDay plantReadyDate out plantsSowed destroyedPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve dispatchedPlants plantsTransferredOut isIrrelevant isMixBatch oldBatch plantName subtypeName mixSources linkedOrderIds"
+    )
+    .lean();
+  const seen = new Set();
+  const rows = [];
+  for (const doc of docs) {
+    const view = viewFromSowingEntry(doc);
+    if (!view.batchId || seen.has(view.batchId)) continue;
+    seen.add(view.batchId);
+    rows.push({
+      entryId: idStr(doc._id),
+      batchId: view.batchId,
+      requestNumber: view.requestNumber,
+      plantName: doc.plantName || "",
+      subtypeName: doc.subtypeName || "",
+      remaining: view.availablePlants,
+    });
+  }
+  return rows;
+}
+
 /** POST load with sowBatchSelections: per-order sowing batch picks (COVER / SWITCH / FREE). */
 export async function executeSowBatchVehicleLoad({
   dispatchId,
@@ -894,6 +1605,7 @@ export async function executeSowBatchVehicleLoad({
   sowBatchSelections,
   remarks,
   performedBy,
+  deferAdminWhatsApp = false,
 }) {
   const dispatchDoc = await findDispatchActiveByIdOrTransport(dispatchId);
   if (!dispatchDoc) throw new AppError("Vehicle dispatch not found", 404);
@@ -903,41 +1615,29 @@ export async function executeSowBatchVehicleLoad({
   const { rowIdx, row, rowOrderIds } = await resolveSowRow(dispatchDoc, plantRowIndex);
   const selections = normalizeSowBatchSelections(sowBatchSelections);
   const t0 = Date.now();
+  let ctxMs = 0;
+  let poMs = 0;
   const loadedBefore = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
   const alreadyLoadedBefore = loadedBefore.total || 0;
-  const rowNeed = Number(row.quantity ?? row.totalPlants ?? 0) || 0;
-  const rowCap = Math.max(0, rowNeed - (loadedBefore.byRow?.get(rowIdx) || 0));
 
   const { cavity, numberPerCrate } = await resolveDefaultCavity();
   const session = await mongoose.startSession();
-  session.startTransaction();
+  session.startTransaction({ maxCommitTimeMS: 120_000 });
   try {
     const freshDispatch = await Dispatch.findById(dispatchDoc._id).session(session);
     if (!freshDispatch) throw new AppError("Vehicle dispatch not found", 404);
+    const limits = await selectionLimits(freshDispatch, row, rowOrderIds);
     validateSelections({
       selections,
       rowOrderIds,
-      remaining: vehicleLineRemainingMap(freshDispatch, rowOrderIds),
-      cap: rowCap,
+      ...limits,
     });
 
-    const ctx = await loadSowDispatchContext(row.plantId, row.subTypeId, {
-      session,
-      vehicleOrderIds: rowOrderIds,
-      withFarmer: false,
-    });
-    const plan = planSowBatchLoad({ selections, orderLinks: ctx.orderLinks, batches: ctx.batches });
+    const tCtx = Date.now();
+    const ctx = await loadPickedSowingEntries(selections.map((s) => s.batchId), session);
+    ctxMs = Date.now() - tCtx;
+    const plan = directSowingLoadPlan(selections, ctx.batches);
     if (!plan.ok) throw new AppError(plan.error, 400);
-
-    // Slot docs hold every subtype (several MB); hydrate only the ones this plan writes.
-    const planSlotIds = new Set(plan.lines.flatMap((l) => [l.slotId, ...l.released.map((r) => r.slotId)]));
-    const writeDocIds = [
-      ...new Set(
-        [...ctx.batchIndex.values()].filter((e) => planSlotIds.has(e.slotId)).map((e) => idStr(e.doc._id))
-      ),
-    ];
-    const writeDocs = await PlantSlot.find({ _id: { $in: writeDocIds } }).session(session);
-    const writeIndex = indexSowBatches(writeDocs, row.subTypeId);
 
     const now = new Date();
     const { plantOutward, plantName, subtypeName } = await ensureSowReadyPlantOutward(
@@ -949,25 +1649,18 @@ export async function executeSowBatchVehicleLoad({
     const labels = planLabels(ctx);
     const results = [];
     const plantsByOrder = new Map();
-    const linkMoves = [];
+    const outwardPush = [];
     let totalLoaded = 0;
-    const touched = new Set();
 
     for (const line of plan.lines) {
-      const B = writeIndex.get(line.batchId);
-      const { reservedDec, availableDec, touchedSlots } = applySowPlanLineToSlots({
-        line,
-        batchIndex: writeIndex,
-        performedBy,
-        transportId: freshDispatch.transportId,
-        now,
-        dispatchId: freshDispatch._id,
-      });
-      touchedSlots.forEach((s) => touched.add(s));
+      const picked = ctx.batchIndex.get(line.batchId);
+      if (!picked?.batch) throw new AppError("Sowing entry not found for this load", 404);
       const fullTrays = Math.floor(line.plants / cavity);
       const partialPlants = line.plants % cavity;
-      const pollyhouse = B.batch.shedName || "SowReady";
-      plantOutward.secondaryOutward.push({
+      const pollyhouse = picked.batch.shedName || "SowReady";
+      const outwardId = new mongoose.Types.ObjectId();
+      outwardPush.push({
+        _id: outwardId,
         secondaryOutwardDate: now,
         numberOfBottles: 1,
         size: "R1",
@@ -982,24 +1675,12 @@ export async function executeSowBatchVehicleLoad({
         laboursEngaged: 1,
         transferStatus: "available",
         stockSource: "SOW_READY",
-        sowReadySlotId: new mongoose.Types.ObjectId(line.slotId),
-        sowReadyPlantReadyDate: B.batch.plantReadyDate || B.slot.plantReadyDate || "",
+        sowReadyPlantReadyDate: picked.batch.plantReadyDate || "",
         sowingBatchId: new mongoose.Types.ObjectId(line.batchId),
-        sowingDate: B.batch.sowingDate || "",
+        sowingDate: picked.batch.sowingDate || "",
         sowBucket: line.bucket,
-        sowReservedDec: reservedDec,
-        sowAvailableDec: availableDec,
-        switchPlan:
-          line.bucket === "COVER"
-            ? undefined
-            : {
-                cover: line.cover,
-                fromExcess: line.fromFree,
-                released: line.released,
-                relinked: line.relinks.map((r) => ({ orderId: r.orderId, plants: r.plants, toBatchId: r.toBatchId })),
-                unlinkedTakes: line.unlinkedTakes,
-                summary: describeSowPlanLine(line, labels),
-              },
+        sowReservedDec: 0,
+        sowAvailableDec: 0,
         linkedOrderId: new mongoose.Types.ObjectId(line.orderId),
         linkedDispatchId: freshDispatch._id,
         linkedDispatchPlantRowIndex: rowIdx,
@@ -1010,40 +1691,15 @@ export async function executeSowBatchVehicleLoad({
           vehicleName: freshDispatch.vehicleName,
           vehicleNumber: freshDispatch.vehicleNumber,
           stockSource: "SOW_READY",
-          sowReadySlotId: line.slotId,
           remarks: remarks || undefined,
         },
       });
-      const so = plantOutward.secondaryOutward[plantOutward.secondaryOutward.length - 1];
-      if (!Array.isArray(B.batch.dispatchLog)) B.batch.dispatchLog = [];
-      B.batch.dispatchLog.push({
-        at: now,
-        by: performedBy || undefined,
-        dispatchId: freshDispatch._id,
-        orderId: new mongoose.Types.ObjectId(line.orderId),
-        secondaryOutwardId: so._id,
-        plants: line.plants,
-        bucket: line.bucket,
-      });
-      linkMoves.push(
-        ...sowLinkMovesForLine(line, {
-          dispatchId: freshDispatch._id,
-          performedBy,
-          now,
-          orderCode: labels.orderCode,
-          readyDate: (id) => {
-            const e = ctx.batchIndex.get(String(id));
-            return e?.batch?.plantReadyDate || e?.slot?.plantReadyDate || "";
-          },
-        })
-      );
       results.push({
-        secondaryOutwardId: String(so._id),
+        secondaryOutwardId: String(outwardId),
         orderId: line.orderId,
-        slotId: line.slotId,
         batchId: line.batchId,
-        sowingDate: B.batch.sowingDate || "",
-        plantReadyDate: B.batch.plantReadyDate || "",
+        sowingDate: picked.batch.sowingDate || "",
+        plantReadyDate: picked.batch.plantReadyDate || "",
         pollyhouse,
         plants: line.plants,
         bucket: line.bucket,
@@ -1056,28 +1712,16 @@ export async function executeSowBatchVehicleLoad({
       seq += 1;
     }
 
-    await plantOutward.save({ session });
-    if (performedBy && mongoose.isValidObjectId(String(performedBy))) {
-      touched.forEach((s) => s.setPerformer?.(performedBy));
-    }
-    for (const doc of writeDocs) {
-      doc.markModified("subtypeSlots");
-    }
-    // Different PlantSlot docs — safe to save in parallel under one session.
-    await Promise.all(
-      writeDocs.map((doc) => doc.save({ session, validateBeforeSave: true }))
-    );
-    if (linkMoves.length) {
-      await Order.bulkWrite(
-        linkMoves.map((m) => ({
-          updateOne: {
-            filter: { _id: m.orderId },
-            update: { $push: { sowBatchLinks: m.entry } },
-          },
-        })),
+    const tPo = Date.now();
+    if (outwardPush.length) {
+      await PlantOutward.updateOne(
+        { _id: plantOutward._id },
+        { $push: { secondaryOutward: { $each: outwardPush } } },
         { session }
       );
     }
+    poMs = Date.now() - tPo;
+    await recordSowingEntryPlantDispatch({ session, lines: plan.lines });
 
     const orderLoadedList = [];
     const finalizeResults = [];
@@ -1089,7 +1733,15 @@ export async function executeSowBatchVehicleLoad({
         plantsLoaded,
         persist: false,
       });
-      if (loaded) orderLoadedList.push(loaded);
+      if (loaded) {
+        const room = limits.remaining.get(String(oid));
+        if (room > 0) {
+          const prev = Math.max(0, Number(loaded.shedLoadedQuantity) - plantsLoaded);
+          loaded.packQuantity = Math.max(Number(loaded.packQuantity) || 0, prev + room);
+          loaded.fullyLoaded = plantsLoaded >= room;
+        }
+        orderLoadedList.push(loaded);
+      }
       const fr = await finalizeOrderOnShedLineLoaded({
         session,
         orderId: oid,
@@ -1114,25 +1766,34 @@ export async function executeSowBatchVehicleLoad({
       },
       persist: false,
     });
-    await freshDispatch.save({ session, validateBeforeSave: true });
+    await freshDispatch.save({ session, validateBeforeSave: false });
     await session.commitTransaction();
 
     const changedBy = performedBy ? String(performedBy) : "Secondary shed";
     for (const fr of finalizeResults) schedulePostShedLoadAlerts({ finalizeResult: fr, changedBy });
     schedulePendingDispatchWhatsAppForVehicle(freshDispatch._id, { changedBy });
-    scheduleVehicleLoadMoreNotify(freshDispatch._id, {
-      plantsAdded: totalLoaded,
-      alreadyLoadedBefore,
-      loadedTotal: alreadyLoadedBefore + totalLoaded,
-      changedBy,
-    });
+    if (!deferAdminWhatsApp) {
+      scheduleAdminLoadWhatsApp(freshDispatch, {
+        plants: totalLoaded,
+        detail: [plantName, subtypeName, remarks].filter(Boolean).join(" · "),
+      });
+    }
 
     console.log("[vehicleLoad] sow-batch ok", {
       dispatchId: String(freshDispatch._id),
       lines: results.length,
       plants: totalLoaded,
       ms: Date.now() - t0,
+      ctxMs,
+      poMs,
     });
+
+    let leftovers = [];
+    try {
+      leftovers = await leftoversOfLoaded(plan);
+    } catch (leftoverErr) {
+      console.error("[vehicleLoad] leftovers", leftoverErr?.message || leftoverErr);
+    }
 
     return {
       allocations: results,
@@ -1144,6 +1805,7 @@ export async function executeSowBatchVehicleLoad({
       stockSource: "SOW_READY",
       plantName,
       subtypeName,
+      leftovers,
     };
   } catch (err) {
     await session.abortTransaction();
@@ -1166,35 +1828,60 @@ export async function restoreSowBatchDispatch({
 }) {
   const qty = toQty(plants);
   if (qty < 1) return { restored: 0 };
-  const slotId = idStr(outward.sowReadySlotId);
   const batchId = idStr(outward.sowingBatchId);
-  const plantSlot = await PlantSlot.findOne({ "subtypeSlots.slots._id": slotId }).session(session || null);
-  if (!plantSlot) return { restored: 0, skipped: "slot_not_found" };
-  let slot = null;
-  for (const st of plantSlot.subtypeSlots || []) {
-    slot = st.slots.id(slotId);
-    if (slot) break;
+  const slotTaken = toQty(outward.sowAvailableDec) + toQty(outward.sowReservedDec);
+  const slotId = idStr(outward.sowReadySlotId);
+  if (slotTaken > 0 && slotId) {
+    const plantSlot = await PlantSlot.findOne({ "subtypeSlots.slots._id": slotId }).session(session || null);
+    let slot = null;
+    for (const st of plantSlot?.subtypeSlots || []) {
+      slot = st.slots.id(slotId);
+      if (slot) break;
+    }
+    if (slot) {
+      const fromAvail = Math.min(qty, toQty(outward.sowAvailableDec));
+      const fromReserved = qty - fromAvail;
+      addSlotReserved(slot, fromReserved);
+      setSlotAvailable(slot, fromAvail, performedBy, `Sow batch unload (+${qty})`);
+      const batch = batchId ? slot.sowingBatches.id(batchId) : null;
+      if (batch) {
+        if (!Array.isArray(batch.dispatchLog)) batch.dispatchLog = [];
+        batch.dispatchLog.push({
+          at: new Date(),
+          by: performedBy || undefined,
+          dispatchId,
+          orderId: outward.linkedOrderId,
+          secondaryOutwardId: outward._id,
+          plants: -qty,
+          bucket: "UNLOAD",
+        });
+      }
+      if (performedBy && mongoose.isValidObjectId(String(performedBy))) slot.setPerformer?.(performedBy);
+      await plantSlot.save({ session: session || undefined, validateBeforeSave: true });
+    }
   }
-  if (!slot) return { restored: 0, skipped: "slot_not_found" };
 
-  const fromAvail = Math.min(qty, toQty(outward.sowAvailableDec));
-  const fromReserved = qty - fromAvail;
-  addSlotReserved(slot, fromReserved);
-  setSlotAvailable(slot, fromAvail, performedBy, `Sow batch unload (+${qty})`);
-  const batch = batchId ? slot.sowingBatches.id(batchId) : null;
-  if (batch) {
-    if (!Array.isArray(batch.dispatchLog)) batch.dispatchLog = [];
-    batch.dispatchLog.push({
-      at: new Date(),
-      by: performedBy || undefined,
-      dispatchId,
-      orderId: outward.linkedOrderId,
-      secondaryOutwardId: outward._id,
-      plants: -qty,
-      bucket: "UNLOAD",
-    });
-  }
-  if (performedBy && mongoose.isValidObjectId(String(performedBy))) slot.setPerformer?.(performedBy);
-  await plantSlot.save({ session: session || undefined, validateBeforeSave: true });
-  return { restored: qty, fromAvail, fromReserved, slotId };
+  if (!batchId) return { restored: qty, batchId: "" };
+  const entry = await SowingEntry.findOne({ sourceBatchId: batchId })
+    .select(
+      "dispatchedPlants dispatchedOrders plantsSowed bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve isIrrelevant"
+    )
+    .session(session || null)
+    .lean();
+  if (!entry) return { restored: qty, batchId, skipped: "entry_not_found" };
+  const nextOut = Math.max(0, Math.floor(Number(entry.dispatchedPlants) || 0) - qty);
+  await SowingEntry.updateOne(
+    { sourceBatchId: entry.sourceBatchId },
+    {
+      $set: {
+        dispatchedPlants: nextOut,
+        remainingPlants: Math.max(0, sellablePlantsOf(entry) - nextOut),
+        dispatchedOrders: applyDispatchOrderPlants(entry.dispatchedOrders, [
+          { orderId: outward.linkedOrderId, plants: -qty },
+        ]),
+      },
+    },
+    { session: session || undefined }
+  );
+  return { restored: qty, batchId };
 }

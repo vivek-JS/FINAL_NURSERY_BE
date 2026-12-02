@@ -6,7 +6,7 @@ import {
 import { getNativeDeliveryCohortOrders } from "./slotDispatchStats.js";
 import { reportedExcess, slotReportedExcess, slotSowStock } from "./lagwadSlotPlantsSplit.js";
 import { storedShownExcess } from "./sowingBatchExcessStamp.js";
-import { SOWING_GAP_PIPELINE_STATUS_SET } from "../constants/sowingGapOrderStatuses.js";
+import { NEED_SOW_ORDER_STATUS_SET } from "../constants/sowingGapOrderStatuses.js";
 
 const DUE_PIPELINE_STATUS_SET = new Set(DUE_DELIVERY_STATUSES);
 
@@ -168,7 +168,8 @@ export function buildSowingFromOtherSlotDetail({ slot, deliveryOrders, orderSowi
 const EXCLUDED_GAP_ORDERS = new Set(["CANCELLED", "REJECTED", "TEMPORARY_CANCELLED", "DISPATCHED", "COMPLETED"]);
 const DISPATCHED_GAP_STATUSES = new Set(["DISPATCHED", "COMPLETED"]);
 
-const REMAINING_GAP_STATUSES = SOWING_GAP_PIPELINE_STATUS_SET;
+/** Uncovered / need-sow rows: ACCEPTED only — PENDING never counts as still to sow. */
+const REMAINING_GAP_STATUSES = NEED_SOW_ORDER_STATUS_SET;
 
 function parseDdMmYyyySortKey(value) {
   if (!value || typeof value !== "string") return 0;

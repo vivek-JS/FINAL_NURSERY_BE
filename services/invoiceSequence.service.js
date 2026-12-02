@@ -1,7 +1,6 @@
 import InvoiceSequence, {
   DELIVERY_CHALLAN_SEQUENCE_KEY,
   DC_BILLABLE_SEQUENCE_KEY,
-  DC_NON_BILLABLE_SEQUENCE_KEY,
   INV_BILLABLE_SEQUENCE_KEY,
   INV_NON_BILLABLE_SEQUENCE_KEY,
   PLANT_DC_SEQUENCE_KEY_PREFIX,
@@ -11,15 +10,13 @@ import Order from "../models/order.model.js";
 import { globalDcSequenceKey } from "./officialDeliveryChallan.service.js";
 import { globalInvoiceSequenceKey } from "./officialInvoice.service.js";
 
-const GLOBAL_BUCKETS = [
-  { kind: "dc", billable: true, key: DC_BILLABLE_SEQUENCE_KEY, defaultPrefix: "B", legacyKeyRegex: /^dc_plant:/ },
-  {
-    kind: "dc",
-    billable: false,
-    key: DC_NON_BILLABLE_SEQUENCE_KEY,
-    defaultPrefix: "BN",
-    legacyKeyRegex: /^dc_plant_nb:/,
-  },
+const SHARED_DC = {
+  kind: "dc",
+  key: DC_BILLABLE_SEQUENCE_KEY,
+  defaultPrefix: "R",
+};
+
+const INVOICE_BUCKETS = [
   {
     kind: "invoice",
     billable: true,
@@ -44,14 +41,13 @@ function normalizeKind(kind) {
 function globalKeyFor(kind, billable) {
   return kind === "invoice"
     ? globalInvoiceSequenceKey(billable)
-    : globalDcSequenceKey(billable);
+    : globalDcSequenceKey();
 }
 
 function defaultPrefixFor(kind, billable) {
-  const bucket = GLOBAL_BUCKETS.find(
-    (b) => b.kind === kind && b.billable === (billable !== false)
-  );
-  return bucket?.defaultPrefix || (billable !== false ? "B" : "BN");
+  if (kind !== "invoice") return SHARED_DC.defaultPrefix;
+  const bucket = INVOICE_BUCKETS.find((b) => b.billable === (billable !== false));
+  return bucket?.defaultPrefix || "INV";
 }
 
 function parseTrailingNumber(label, prefix) {
@@ -72,9 +68,7 @@ async function maxIssuedFromOrders(kind, billable) {
       ? billable
         ? ["officialInvoiceNumber", "manualInvoiceNumber"]
         : ["officialNonBillableInvoiceNumber", "manualNonBillableInvoiceNumber"]
-      : billable
-        ? ["officialDeliveryChallanNumber", "deliveryChallanInvoiceNumber"]
-        : ["officialNonBillableDeliveryChallanNumber"];
+      : ["officialDeliveryChallanNumber", "officialNonBillableDeliveryChallanNumber"];
 
   const orders = await Order.find({
     $or: fields.map((f) => ({ [f]: { $exists: true, $nin: [null, ""] } })),
@@ -93,6 +87,46 @@ async function maxIssuedFromOrders(kind, billable) {
   return max;
 }
 
+async function seedSharedDcIfMissing(legacyDocs, legacyDeliveryChallan) {
+  const existing = await InvoiceSequence.findOne({ key: SHARED_DC.key }).lean();
+  if (existing) return;
+
+  const matchingLegacy = legacyDocs.filter(
+    (d) => /^dc_plant:/.test(d.key) || /^dc_plant_nb:/.test(d.key)
+  );
+  let maxNext = 1;
+  let prefix = SHARED_DC.defaultPrefix;
+
+  for (const doc of matchingLegacy) {
+    maxNext = Math.max(maxNext, Number(doc.nextNumber) || 1);
+    if (/^dc_plant:/.test(doc.key) && doc.prefix && String(doc.prefix).trim()) {
+      prefix = String(doc.prefix).trim();
+    }
+  }
+
+  if (legacyDeliveryChallan) {
+    maxNext = Math.max(maxNext, Number(legacyDeliveryChallan.nextNumber) || 1);
+    if (legacyDeliveryChallan.prefix && String(legacyDeliveryChallan.prefix).trim()) {
+      prefix = String(legacyDeliveryChallan.prefix).trim();
+    }
+  }
+
+  const issuedMax = await maxIssuedFromOrders("dc", true);
+  maxNext = Math.max(maxNext, issuedMax + 1);
+
+  await InvoiceSequence.updateOne(
+    { key: SHARED_DC.key },
+    {
+      $setOnInsert: {
+        key: SHARED_DC.key,
+        prefix,
+        nextNumber: Math.max(1, maxNext),
+      },
+    },
+    { upsert: true }
+  );
+}
+
 /**
  * One-time migration: seed global counters from legacy plant-scoped keys and issued order numbers.
  */
@@ -107,7 +141,9 @@ export async function migrateGlobalSequencesFromPlantKeys() {
 
   const legacyDeliveryChallan = legacyDocs.find((d) => d.key === DELIVERY_CHALLAN_SEQUENCE_KEY);
 
-  for (const bucket of GLOBAL_BUCKETS) {
+  await seedSharedDcIfMissing(legacyDocs, legacyDeliveryChallan);
+
+  for (const bucket of INVOICE_BUCKETS) {
     const existing = await InvoiceSequence.findOne({ key: bucket.key }).lean();
     if (existing) continue;
 
@@ -119,13 +155,6 @@ export async function migrateGlobalSequencesFromPlantKeys() {
       maxNext = Math.max(maxNext, Number(doc.nextNumber) || 1);
       if (doc.prefix && String(doc.prefix).trim()) {
         prefix = String(doc.prefix).trim();
-      }
-    }
-
-    if (bucket.kind === "dc" && bucket.billable && legacyDeliveryChallan) {
-      maxNext = Math.max(maxNext, Number(legacyDeliveryChallan.nextNumber) || 1);
-      if (legacyDeliveryChallan.prefix && String(legacyDeliveryChallan.prefix).trim()) {
-        prefix = String(legacyDeliveryChallan.prefix).trim();
       }
     }
 
@@ -153,33 +182,31 @@ function serializeBucket(kind, billable, doc) {
       ? String(doc.prefix).trim()
       : defaultPrefixFor(kind, billable);
   const nextNumber = doc ? Math.max(1, Number(doc.nextNumber) || 1) : 1;
-  return {
+  const payload = {
     key,
     kind,
-    billable: billable !== false,
     prefix,
     nextNumber,
     preview: `${prefix}${nextNumber}`,
     exists: Boolean(doc),
     updatedAt: doc?.updatedAt || null,
   };
+  if (kind === "invoice") payload.billable = billable !== false;
+  return payload;
 }
 
 /**
- * List all 4 global document sequences (DC + invoice × billable/non-billable).
+ * Shared DC sequence plus the two tax-invoice sequences.
  */
 export async function listGlobalDocumentSequences() {
   await migrateGlobalSequencesFromPlantKeys();
 
-  const keys = GLOBAL_BUCKETS.map((b) => b.key);
+  const keys = [SHARED_DC.key, ...INVOICE_BUCKETS.map((b) => b.key)];
   const docs = await InvoiceSequence.find({ key: { $in: keys } }).lean();
   const byKey = new Map(docs.map((d) => [d.key, d]));
 
   return {
-    dc: {
-      billable: serializeBucket("dc", true, byKey.get(DC_BILLABLE_SEQUENCE_KEY)),
-      nonBillable: serializeBucket("dc", false, byKey.get(DC_NON_BILLABLE_SEQUENCE_KEY)),
-    },
+    dc: serializeBucket("dc", true, byKey.get(DC_BILLABLE_SEQUENCE_KEY)),
     invoice: {
       billable: serializeBucket("invoice", true, byKey.get(INV_BILLABLE_SEQUENCE_KEY)),
       nonBillable: serializeBucket(
@@ -201,7 +228,10 @@ export async function setGlobalDocumentSequence({
   nextNumber,
 }) {
   const seqKind = normalizeKind(kind);
-  const isBillable = billable !== false && billable !== "false" && billable !== "nonBillable";
+  const isBillable =
+    seqKind === "dc"
+      ? true
+      : billable !== false && billable !== "false" && billable !== "nonBillable";
   const key = globalKeyFor(seqKind, isBillable);
   const p =
     prefix != null && String(prefix).trim() !== ""
@@ -221,7 +251,7 @@ export async function setGlobalDocumentSequence({
 /** @deprecated Use listGlobalDocumentSequences */
 export async function getInvoiceSequenceSettings() {
   const data = await listGlobalDocumentSequences();
-  return data.dc.billable;
+  return data.dc;
 }
 
 /** @deprecated Use setGlobalDocumentSequence */

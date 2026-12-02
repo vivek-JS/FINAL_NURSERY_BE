@@ -4,6 +4,10 @@ import {
   splitLagwadQtyForSlot,
   computeLagwadPendingSlotSync,
   sowQtySlotImpact,
+  reportedExcess,
+  reportedExcessBreakdown,
+  shownSowingExcess,
+  sowCoverPool,
 } from "../utility/lagwadSlotPlantsSplit.js";
 
 describe("lagwad 90/10 split", () => {
@@ -53,6 +57,42 @@ describe("lagwad 90/10 split", () => {
     const r = sowQtySlotImpact(10000, { orderCoveredPlants: 10000, mortalityPct: 12 });
     assert.equal(r.expectedMortality, 1200);
     assert.equal(r.actualPlants, 8800);
+  });
+
+  it("cover pool is sowed minus CMS mortality (round)", () => {
+    assert.equal(sowCoverPool(102312, 12), 90035);
+    assert.equal(sowCoverPool(1000, 12), 880);
+    assert.equal(sowCoverPool(10000, 0), 10000);
+  });
+
+  it("reported excess is sowed minus CMS mortality minus orders", () => {
+    const parts = reportedExcessBreakdown({
+      plantsSowed: 10000,
+      orderCoveredPlants: 8000,
+      sowingBufferPct: 12,
+    });
+    assert.equal(parts.bufferPlants, 1200);
+    assert.equal(parts.excess, 800);
+    assert.equal(
+      reportedExcess({ plantsSowed: 10000, orderCoveredPlants: 8000, sowingBufferPct: 12 }),
+      800
+    );
+    assert.equal(
+      reportedExcess({ plantsSowed: 10000, orderCoveredPlants: 8000, sowingBufferPct: 0 }),
+      2000
+    );
+    assert.equal(
+      reportedExcess({ plantsSowed: 10000, orderCoveredPlants: 0, sowingBufferPct: 12 }),
+      8800
+    );
+    assert.equal(
+      reportedExcess({ plantsSowed: 75600, orderCoveredPlants: 66700, sowingBufferPct: 12 }),
+      0
+    );
+    assert.equal(
+      shownSowingExcess({ isIrrelevant: true, plantsSowed: 10000, orderCoveredPlants: 0 }, 12),
+      0
+    );
   });
 
   it("mixed cover + leftover: reserved + available = actual", () => {

@@ -5,6 +5,7 @@ import {
   buildInstantPickupDispatch,
   instantOrderPlantLines,
   isInstantOrderRequest,
+  splitTrayCrates,
   INSTANT_PICKUP_DRIVER,
 } from "../services/instantPickupDispatch.service.js";
 import {
@@ -45,8 +46,17 @@ test("instantOrderPlantLines: multi-plant order uses plantLineItems and falls ba
   assert.equal(lines[0].cavity, String(cavity));
 });
 
+test("splitTrayCrates: 126 cavity with 1 tray per crate is not one crate per plant", () => {
+  const split = splitTrayCrates(1000, 126, 1);
+  assert.equal(split.crateCount, 8);
+  assert.notEqual(split.crateCount, 1000);
+  const banana = splitTrayCrates(248, 8, 3);
+  assert.equal(banana.crateCount, 11);
+  assert.notEqual(banana.crateCount, 83);
+});
+
 test("buildInstantPickupDispatch: one row per plant with crate target from the tray", () => {
-  const tray = { _id: id(), name: "126 Cavity", cavity: 126, numberPerCrate: 126 };
+  const tray = { _id: id(), name: "126 Cavity", cavity: 126, numberPerCrate: 1 };
   const order = { _id: id(), orderId: 4321 };
   const lines = [
     { plantId: String(id()), subTypeId: String(id()), plants: 300, cavity: String(tray._id), plantName: "Papaya", subtypeName: "Taiwan" },
@@ -94,7 +104,7 @@ test("buildDispatchDayLines: vehicle and pickup lines with order, batch and shed
   const order = { _id: id(), orderId: 9, farmer: { name: "Ramesh", village: "Wai" } };
   const batch = { _id: id(), batchNumber: "B-77", plantCmsId: id(), plantSubtypeId: id() };
   const outwards = [
-    { soId: "1", dispatchId: vehicle._id, batchId: batch._id, plants: 200, shed: "Shed 12", at: new Date(2) },
+    { soId: "1", dispatchId: vehicle._id, batchId: batch._id, plants: 200, shed: "Shed 12", cavity: 104, at: new Date(2) },
     { soId: "2", dispatchId: pickup._id, orderId: order._id, batchId: batch._id, plants: 50, shed: "Shed 14", at: new Date(1) },
   ];
   const lines = buildDispatchDayLines({
@@ -110,6 +120,8 @@ test("buildDispatchDayLines: vehicle and pickup lines with order, batch and shed
   assert.equal(lines[0].orderCode, "9");
   assert.equal(lines[0].vehicle, "");
   assert.equal(lines[1].vehicle, "Tata · MH12");
+  assert.equal(lines[1].vehicleNumber, "MH12");
+  assert.equal(lines[1].cavity, 104);
   assert.equal(lines[1].batch, "B-77");
   assert.equal(lines[1].shed, "Shed 12");
   assert.equal(lines[1].crop, "Banana");

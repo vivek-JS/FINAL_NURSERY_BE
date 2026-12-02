@@ -5,6 +5,9 @@ import {
   findFarmer,
   getFarmers,
   getFarmerFilterOptions,
+  suggestFarmerVillages,
+  searchPlaces,
+  saveVillagePoint,
   uploadFarmers,
   getFarmerOrder,
   getFarmerById,
@@ -72,6 +75,9 @@ router
   .get("/getFarmers", getFarmers)
   .get("/all-contacts", getAllFarmerContacts)
   .get("/filter-options", getFarmerFilterOptions)
+  .get("/village-suggestions", suggestFarmerVillages)
+  .get("/place-search", searchPlaces)
+  .post("/village-point", saveVillagePoint)
   .get("/farmers/:farmerId/orders/:orderId?", getFarmerOrder)
   .get("/get/:id", getFarmerById)
   .post("/uploadFarmers", uploadExcel.single("data"), uploadFarmers)

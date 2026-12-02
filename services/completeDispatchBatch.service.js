@@ -52,6 +52,50 @@ export function dispatchDetailForOrder(dispatch, orderId) {
   );
 }
 
+function orderPlantKey(order) {
+  const line0 = Array.isArray(order?.plantLineItems) ? order.plantLineItems[0] : null;
+  return {
+    plantId: normalizeStr(
+      order?.plantName?._id ?? order?.plantName ?? line0?.plantName?._id ?? line0?.plantName
+    ),
+    subtypeId: normalizeStr(
+      order?.plantSubtype?._id ??
+        order?.plantSubtype ??
+        line0?.plantSubtype?._id ??
+        line0?.plantSubtype
+    ),
+  };
+}
+
+/** Batch chosen on the dispatch or instant form, stored on plantsDetails.pickupDetails. */
+function pickupBatchesForDispatch(dispatch, order) {
+  const plants = Array.isArray(dispatch?.plantsDetails) ? dispatch.plantsDetails : [];
+  const want = orderPlantKey(order);
+  const matched = plants.filter((plant) => {
+    const pid = normalizeStr(plant?.plantId?._id ?? plant?.plantId);
+    const sid = normalizeStr(plant?.subTypeId?._id ?? plant?.subTypeId);
+    if (want.plantId && pid && want.plantId !== pid) return false;
+    if (want.subtypeId && sid && want.subtypeId !== sid) return false;
+    return true;
+  });
+  const source = matched.length ? matched : plants.length === 1 ? plants : [];
+  const out = [];
+  for (const plant of source) {
+    const details = Array.isArray(plant?.pickupDetails) ? plant.pickupDetails : [];
+    for (const row of details) {
+      const batchNumber = normalizeStr(row?.batchNumber);
+      if (!batchNumber) continue;
+      out.push({
+        batchNumber,
+        batchId: row?.batchId,
+        pollyhouse: normalizeStr(row?.pollyhouseMatched || row?.shadeName || row?.shade),
+        secondaryInwardId: row?.secondaryInwardId,
+      });
+    }
+  }
+  return out;
+}
+
 function snapshotFromVehicleBatch(entry) {
   if (!entry) return null;
   const batchNumber = normalizeStr(entry.batchNumber);
@@ -76,9 +120,12 @@ export function resolveCompleteDispatchBatch({
   clientPayload = {},
 } = {}) {
   const detail = dispatchDetailForOrder(dispatch, orderId);
-  const loaded = Array.isArray(detail?.shedLoadedBatches)
+  const fromShed = Array.isArray(detail?.shedLoadedBatches)
     ? detail.shedLoadedBatches.filter((b) => normalizeStr(b?.batchNumber))
     : [];
+  // Dispatch and instant both store the chosen batch on plantsDetails.pickupDetails
+  // when the shed app has not loaded a batch yet.
+  const loaded = fromShed.length ? fromShed : pickupBatchesForDispatch(dispatch, order);
   const banana = isBananaPlantOrder(order);
 
   const clientBatch = normalizeStr(clientPayload.batchNumber);

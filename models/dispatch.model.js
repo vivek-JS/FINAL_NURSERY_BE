@@ -367,6 +367,7 @@ const dispatchSchema = new Schema(
         sourceOutwardId: { type: Schema.Types.ObjectId, default: null },
         secondaryInwardId: { type: Schema.Types.ObjectId, default: null },
         pollyhouse: { type: String, trim: true, default: "" },
+        sowBucket: { type: String, trim: true, default: "" },
         quantity: { type: Number, required: true, min: 1 },
         reason: { type: String, trim: true, default: "" },
         source: { type: String, enum: ["APP", "COMPLETE_FORM"], default: "APP" },
@@ -412,6 +413,29 @@ const dispatchSchema = new Schema(
         generatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
       },
     ],
+    /** Dispatch employee this vehicle is assigned to. Others with job DISPATCH cannot see it. */
+    assignedTo: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+      index: true,
+    },
+    assignedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    assignedAt: {
+      type: Date,
+      default: null,
+    },
+    /** Optional instruction for the assignee: which shed/batch or sowing date to load. */
+    loadFrom: {
+      kind: { type: String, enum: ["", "shed", "sowing"], default: "" },
+      shed: { type: String, default: "" },
+      batchNumber: { type: String, default: "" },
+      sowingDate: { type: String, default: "" },
+    },
     /** Load photos from shed mobile app (camera captures per load session). */
     shedLoadPhotoLog: {
       type: [
@@ -441,6 +465,9 @@ dispatchSchema.index({ transportStatus: 1 });
 // Note: transportId already has unique index from field definition
 // Add compound index for query optimization
 dispatchSchema.index({ transportStatus: 1, createdAt: -1 });
+// Complete Orders list: isDeleted + createdAt range, newest first.
+dispatchSchema.index({ isDeleted: 1, createdAt: -1 });
+dispatchSchema.index({ isDeleted: 1, transportStatus: 1, createdAt: -1 });
 
 const Dispatch = model("Dispatch", dispatchSchema);
 

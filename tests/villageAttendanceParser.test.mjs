@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  looksLikeVillageAttendanceMessage,
+  parseVillageAttendanceMessage,
+} from "../services/villageAttendanceParser.service.js";
+
+const SECONDARY_SAMPLE = `गड  
+नशिराबाद -04
+सुनसगाव - 17
+भुसावळ  – 02
+ तरसोद  – 01
+शेळगाव -  13
+शिंदी     -9
+
+एकूण –  46लेडीस
+मुले=3`;
+
+const PRIMARY_SAMPLE = `प्रायमरी 
+1/वराडसिम. 3
+2/नशिराबाद.  4
+3/सुनसगाव.   1
+4/शेळगाव.     7
+5/वाजोळा.   1
+6/तरसोद.    6
+ऐकुण लेडीज. 22`;
+
+test("parses a note after the village count and keeps a zero", () => {
+  const text = `गड
+नशिराबाद -05
+सुनसगाव - 14
+भुसावळ  – 02
+ तरसोद  – 01
+शेळगाव -  0
+शिंदी     -8 (  2 मुली मशीन वर )
+
+एकूण –  30 लेडीस
+मुले=2`;
+  assert.equal(looksLikeVillageAttendanceMessage(text), true);
+  const res = parseVillageAttendanceMessage(text);
+  assert.equal(res.section, "secondary");
+  assert.equal(res.villages.length, 6);
+  assert.equal(res.villages.find((v) => v.villageName === "शिंदी")?.count, 8);
+  assert.equal(res.villages.find((v) => v.villageName === "शेळगाव")?.count, 0);
+  assert.equal(res.villageSum, 30);
+  assert.equal(res.totalLadies, 30);
+  assert.equal(res.totalGents, 2);
+});
+
+test("detects both primary and secondary gad attendance messages", () => {
+  assert.equal(looksLikeVillageAttendanceMessage(SECONDARY_SAMPLE), true);
+  assert.equal(looksLikeVillageAttendanceMessage(PRIMARY_SAMPLE), true);
+  assert.equal(looksLikeVillageAttendanceMessage("1) टरबूज - 8820 गणराज (8.5 pkt)"), false);
+});
+
+test("parses secondary gad attendance accurately", () => {
+  const res = parseVillageAttendanceMessage(SECONDARY_SAMPLE);
+  assert.equal(res.section, "secondary");
+  assert.equal(res.villages.length, 6);
+  assert.deepEqual(res.villages, [
+    { villageName: "नशिराबाद", count: 4 },
+    { villageName: "सुनसगाव", count: 17 },
+    { villageName: "भुसावळ", count: 2 },
+    { villageName: "तरसोद", count: 1 },
+    { villageName: "शेळगाव", count: 13 },
+    { villageName: "शिंदी", count: 9 },
+  ]);
+  assert.equal(res.totalLadies, 46);
+  assert.equal(res.totalGents, 3);
+  assert.equal(res.totalWorkers, 49);
+});
+
+test("parses primary attendance accurately", () => {
+  const res = parseVillageAttendanceMessage(PRIMARY_SAMPLE);
+  assert.equal(res.section, "primary");
+  assert.equal(res.villages.length, 6);
+  assert.deepEqual(res.villages, [
+    { villageName: "वराडसिम", count: 3 },
+    { villageName: "नशिराबाद", count: 4 },
+    { villageName: "सुनसगाव", count: 1 },
+    { villageName: "शेळगाव", count: 7 },
+    { villageName: "वाजोळा", count: 1 },
+    { villageName: "तरसोद", count: 6 },
+  ]);
+  assert.equal(res.totalLadies, 22);
+  assert.equal(res.totalGents, 0);
+  assert.equal(res.totalWorkers, 22);
+});

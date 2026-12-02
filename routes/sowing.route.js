@@ -43,6 +43,13 @@ import {
 } from "../controllers/sowingRequest.controller.js";
 import { sendSowingRemindersWhatsApp } from "../controllers/sowingWhatsApp.controller.js";
 import {
+  getWhatsAppPendingSowings,
+  approveWhatsAppPendingSowing,
+  rejectWhatsAppPendingSowing,
+  sendSowPlanWhatsApp,
+  parseSowingMessageToPending,
+} from "../controllers/whatsappSowingPending.controller.js";
+import {
   createExcessiveSowingRequest,
   getAvailablePlantsForExcessiveSowing,
   checkExcessiveSowingCard,
@@ -75,6 +82,25 @@ import {
   getTodaySowingCardsLite,
   getOrderWiseSowing,
 } from "../controllers/sowingCardsLite.controller.js";
+import { getUnsownSowBoard } from "../controllers/unsownSowBoard.controller.js";
+import { getSowingEntriesCollection } from "../modules/sowingEntries/listSowingEntries.controller.js";
+import { getSowingEntryById } from "../modules/sowingEntries/getSowingEntry.controller.js";
+import { postSowingEntryIrrelevant } from "../modules/sowingEntries/setSowingEntryIrrelevant.controller.js";
+import {
+  getLeftoverSowing,
+  postMarkSellable,
+  postTransferRemaining,
+} from "../modules/sowingEntries/leftoverSowing.controller.js";
+import {
+  postCloseSowingStock,
+  postFinishSowingAfterLoad,
+} from "../modules/sowingEntries/closeSowingStock.controller.js";
+import { postMixSowingRemainder } from "../modules/sowingEntries/mixRemainder.controller.js";
+import {
+  getCollectionExcess,
+  getSowingEntriesForOrder,
+} from "../modules/sowingEntries/collectionExcess.controller.js";
+import { getEntriesBoardExcess } from "../modules/sowingEntries/boardExcess.controller.js";
 import {
   optionalCompleteSowUpload,
   completeSowingRequest,
@@ -88,7 +114,10 @@ import { getDeliveryVsReadyAnalytics } from "../controllers/deliveryVsReady.cont
 import {
   listDirectSowOrders,
   submitDirectSow,
+  submitReadyPlantsSow,
+  submitReadyPlantsReceive,
 } from "../controllers/adminDirectSow.controller.js";
+import { submitKombExcess } from "../controllers/kombExcess.controller.js";
 import {
   getOrderSlotExcess,
   completeOrderFromSlotExcess,
@@ -107,12 +136,30 @@ import {
   getCapacityShedStock,
   getSmartShedCapacity,
 } from "../controllers/capacitySheet.controller.js";
+import { getSafeZone, getSafeZoneOrders, getVirtualCover } from "../controllers/safeZone.controller.js";
 import { askCapacityAnalyst } from "../controllers/capacityAsk.controller.js";
+import {
+  getDispatchActualStock,
+  getDispatchLagwadBoard,
+  getDispatchLagwadCrops,
+  getDispatchSlotLines,
+} from "../controllers/dispatchLagwad.controller.js";
+import { askDispatchAnalyst } from "../controllers/dispatchAsk.controller.js";
 import { postDestroySowBatch } from "../controllers/sowBatchDestroy.controller.js";
+import { postSowBatchIrrelevant } from "../controllers/sowBatchIrrelevant.controller.js";
+import {
+  postReleaseBatchMortality,
+  postMoveExcessToMortality,
+} from "../controllers/sowBatchMortalityRelease.controller.js";
 import {
   getExcessBatches,
   coverOrderFromExcessBatches,
 } from "../controllers/orderExcessBatchCover.controller.js";
+import { postCoverFromEntries } from "../modules/sowingEntries/coverFromEntries.controller.js";
+import {
+  getMortalityCover,
+  postCoverFromMortality,
+} from "../modules/sowingEntries/coverFromMortality.controller.js";
 import {
   getSowBatchStock,
   getSowBatchStockById,
@@ -140,8 +187,19 @@ router.get("/capacity-sheet/slot/:slotId", getCapacitySlotDetail);
 router.get("/capacity-sheet/shed-stock", getCapacityShedStock);
 router.get("/capacity-sheet/smart-shed", getSmartShedCapacity);
 router.get("/capacity-sheet/board", getCapacityBoard);
+router.get("/capacity-sheet/virtual-cover", getVirtualCover);
+router.get("/capacity-sheet/safe-zone/orders", getSafeZoneOrders);
+router.get("/capacity-sheet/safe-zone", getSafeZone);
+router.get("/dispatch-lagwad/actual-stock", getDispatchActualStock); // Ram Live: count-day stock + lagwad − actual dispatch
+router.get("/dispatch-lagwad/crops", getDispatchLagwadCrops); // Ram Live: crop/variety picker for dispatch tab
+router.get("/dispatch-lagwad/slot", getDispatchSlotLines); // Ram Live: orders and age-wise lagwad for one can-sell card
+router.get("/dispatch-lagwad", getDispatchLagwadBoard); // Ram Live: dispatch due vs lagwad by day windows
+router.post("/dispatch-lagwad/ask", askDispatchAnalyst); // Ram Live: booking insights; AI text includes the same span before and after
 router.post("/capacity-ask", askCapacityAnalyst);
 router.post("/sow-batch/destroy", postDestroySowBatch); // Destroy sown plants of a slot sowing batch
+router.post("/sow-batch/irrelevant", postSowBatchIrrelevant); // Super admin: exclude batch excess from stock
+router.post("/sow-batch/mortality-to-excess", postReleaseBatchMortality); // Super admin: move mortality hold-back into excess
+router.post("/sow-batch/excess-to-mortality", postMoveExcessToMortality); // Super admin: move excess into mortality
 router.get("/sow-batch-stock", getSowBatchStock); // SowingAllowed batch stock table
 router.get("/sow-batch-stock/intel", getSowBatchStockIntel); // Delivery range vs sowed/excess
 router.get("/sow-batch-stock/:batchId", getSowBatchStockById); // Batch stock-change timeline
@@ -150,15 +208,34 @@ router.get("/today-sowing-data", getTodaySowingData); // Get today's sowing data
 router.get("/today-sowing-cards", getAllPlantsTodaySowingCards); // Get all plants subtype cards for today and overdue (flat structure, no accordion)
 router.get("/today-sowing-cards-lite", getTodaySowingCardsLite); // Lean cards + order seed summary (fast UI)
 router.get("/order-wise", getOrderWiseSowing); // Order-wise rows for Request Packets drawer
+router.get("/unsown-sow-board", getUnsownSowBoard); // Not-sown and partial orders for the gap page
 router.get("/completions", getSowingCompletions); // Completed sow history (paginated + order search)
+router.get("/entries", getSowingEntriesCollection); // Compare list from sowingentries; does not replace /completions
+router.get("/entries/excess", getCollectionExcess); // Excess window from sowingentries; does not replace /excess-batches
+router.get("/entries/board-excess", getEntriesBoardExcess); // Capacity-tab compare; does not replace /capacity-sheet/board
+router.get("/entries/for-order", getSowingEntriesForOrder); // Entries that list this order
+router.get("/entries/:id", getSowingEntryById); // One entry + orders linked on that document
+router.post("/entries/:id/irrelevant", postSowingEntryIrrelevant); // Super admin: mark this sowing entry old
+router.post("/entries/:id/close-stock", postCloseSowingStock); // Shed: count plants left, or mark old
+router.post("/entries/:id/finish-after-load", postFinishSowingAfterLoad); // Shed load: extra sowing finished, store leftover
+router.post("/entries/:id/mix-remainder", postMixSowingRemainder); // Shed: pour a small remainder into the mix batch
+router.get("/entries/:id/leftover", getLeftoverSowing); // Remaining, next sowing, and destroy batch
+router.post("/entries/:id/transfer-remaining", postTransferRemaining); // Move leftover onto the next sowing as excess
+router.post("/entries/:id/mark-sellable", postMarkSellable); // Stamp leftover as bookable excess here
 router.get("/day-summary", getSowingDaySummary); // Sow entries for one day (WhatsApp day slip)
 router.get("/analytics/delivery-vs-ready", getDeliveryVsReadyAnalytics); // Delivery vs ready/available chart
 router.get("/admin-direct-sow/orders", listDirectSowOrders); // Office/Super Admin: orders by delivery date
 router.post("/admin-direct-sow", submitDirectSow); // Office/Super Admin: sow entry bypassing packet issue
+router.post("/komb-excess", submitKombExcess); // Shed + office: komb count or leftover plants
+router.post("/ready-plants-sow", submitReadyPlantsSow); // Ready plants → sowing entry (+ pendingReceive)
+router.post("/ready-plants-receive", submitReadyPlantsReceive); // Truck: batch + qty + labour → received
 router.get("/order/:orderId/slot-excess", getOrderSlotExcess); // Preview saleable excess on delivery slot
 router.post("/order/:orderId/complete-from-excess", completeOrderFromSlotExcess); // Mark sow done from slot excess
 router.get("/excess-batches", getExcessBatches); // Booking preview: batch excess within delivery ±5d
 router.post("/order/:orderId/cover-from-batches", coverOrderFromExcessBatches); // Cover order from picked batches
+router.post("/order/:orderId/cover-from-entries", postCoverFromEntries); // Cover order from sowing entries
+router.get("/order/:orderId/mortality-cover", getMortalityCover); // Partial order: mortality on the sowing that holds it
+router.post("/order/:orderId/cover-from-mortality", postCoverFromMortality); // Finish a partial from that mortality
 router.get("/slot/:slotId/coverable-orders", getSlotCoverableOrders); // Slot-first: pending orders for surplus slot
 router.post("/slot/:slotId/allocate-to-orders", allocateSlotToOrders); // Bulk allocate excess → orders
 router.get("/slot/:slotId/transfer-targets", getSlotTransferTargets); // Slot-to-slot transfer targets
@@ -221,8 +298,13 @@ router.get("/excessive/check-inventory", checkInventoryStock); // Check inventor
 router.post("/excessive/add-test-stock", addTestInventoryStock); // Add test inventory stock (for testing)
 router.get("/excessive/analyze-purpose/:productId", analyzeInventoryPurpose); // Analyze inventory purpose breakdown
 
-// WhatsApp integration for sowing reminders
+// WhatsApp integration for sowing reminders & pending slip approval
 router.post("/whatsapp/reminders", sendSowingRemindersWhatsApp); // Generate and prepare sowing reminders for WhatsApp
+router.post("/whatsapp/send-sow-plan", sendSowPlanWhatsApp);
+router.get("/whatsapp-pending", getWhatsAppPendingSowings);
+router.post("/whatsapp-pending/parse-message", parseSowingMessageToPending);
+router.post("/whatsapp-pending/:id/approve", approveWhatsAppPendingSowing);
+router.post("/whatsapp-pending/:id/reject", rejectWhatsAppPendingSowing);
 
 // OLD APIs - DEPRECATED (will be removed in future)
 // router.get("/reminders", getPendingReminders); // DEPRECATED - Use /plant-reminders instead

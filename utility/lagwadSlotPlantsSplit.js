@@ -66,6 +66,8 @@ export function slotReportedExcess(batches, sowingBufferPct = 0, includeBatch = 
     if (batch?.isIrrelevant) return sum;
     if (typeof includeBatch === "function" && !includeBatch(batch)) return sum;
     const moved = Math.max(0, Math.floor(Number(batch?.mortalityMovedToExcess) || 0));
+    const fromExcess = Math.max(0, Math.floor(Number(batch?.excessMovedToMortality) || 0));
+    const marked = Math.max(0, Math.floor(Number(batch?.plantsMarkedSellable) || 0));
     const pct =
       batch?.sowingBufferPct != null && Number.isFinite(Number(batch.sowingBufferPct))
         ? Number(batch.sowingBufferPct)
@@ -76,7 +78,10 @@ export function slotReportedExcess(batches, sowingBufferPct = 0, includeBatch = 
       sowingBufferPct: pct,
     });
     // moved inside max so unlock already used in cover does not stay bookable
-    return sum + Math.max(0, parts.plantsSowed - parts.bufferPlants - parts.orders + moved);
+    return (
+      sum +
+      Math.max(0, parts.plantsSowed - parts.bufferPlants - parts.orders + moved - fromExcess + marked)
+    );
   }, 0);
 }
 

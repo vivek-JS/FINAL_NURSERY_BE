@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import PlantSlot from "../models/slots.model.js";
 import {
   deliveryDateToIstMoment,
@@ -93,6 +94,49 @@ export async function getSlotWindowById(slotId) {
     }
   }
   return null;
+}
+
+const slotWindowFromDoc = (plantSlotDoc, slot) => ({
+  _id: slot._id,
+  startDay: slot.startDay,
+  endDay: slot.endDay,
+  month: slot.month,
+  plantId: plantSlotDoc.plantId,
+  subtypeId: plantSlotDoc.subtypeId ?? undefined,
+});
+
+/** One query for every booking slot on a dispatch, instead of one find per order. */
+export async function getSlotWindowsByIds(slotIds = []) {
+  const ids = [
+    ...new Set(
+      (Array.isArray(slotIds) ? slotIds : [])
+        .filter((id) => id && mongoose.isValidObjectId(String(id)))
+        .map((id) => String(id))
+    ),
+  ];
+  if (!ids.length) return new Map();
+
+  const docs = await PlantSlot.find({
+    "subtypeSlots.slots._id": {
+      $in: ids.map((id) => new mongoose.Types.ObjectId(id)),
+    },
+  })
+    .select("plantId subtypeSlots.subtypeId subtypeSlots.slots._id subtypeSlots.slots.startDay subtypeSlots.slots.endDay subtypeSlots.slots.month")
+    .lean();
+
+  const wanted = new Set(ids);
+  const windows = new Map();
+  for (const plantSlotDoc of docs) {
+    for (const subtype of plantSlotDoc.subtypeSlots || []) {
+      const subtypeDoc = { ...plantSlotDoc, subtypeId: subtype.subtypeId };
+      for (const slot of subtype.slots || []) {
+        const key = slot?._id?.toString();
+        if (!key || !wanted.has(key) || windows.has(key)) continue;
+        windows.set(key, slotWindowFromDoc(subtypeDoc, slot));
+      }
+    }
+  }
+  return windows;
 }
 
 /** Shape returned on each order as `bookingSlotDetails` (GET /order/getOrders slot-week drill-down). */

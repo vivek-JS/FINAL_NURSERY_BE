@@ -167,7 +167,7 @@ export async function recordSecondaryOutwardOnLedger(session, payload) {
     );
   }
 
-  const prevTotal = doc.totalAvailablePlants;
+  const prevTotal = Number(doc.totalAvailablePlants) || 0;
   const line = (doc.fifoLines || []).find(
     (l) => String(l.secondaryInwardId) === String(secondaryInwardId)
   );
@@ -179,22 +179,14 @@ export async function recordSecondaryOutwardOnLedger(session, payload) {
     );
   }
 
-  if (line.remainingPlants < qty) {
-    throw new AppError(
-      `Ledger outward: insufficient remaining on FIFO line (${line.remainingPlants} < ${qty})`,
-      400
-    );
-  }
-
-  line.remainingPlants -= qty;
-  doc.recalcTotal();
-
+  // A short FIFO line does not block the load. Remaining may go minus.
+  const newTotal = prevTotal - qty;
   const trailEntry = {
     action: "SUBTRACT_SECONDARY_OUTWARD",
     activityName: "Secondary outward (dispatch)",
     quantity: qty,
     previousTotalAvailable: prevTotal,
-    newTotalAvailable: doc.totalAvailablePlants,
+    newTotalAvailable: newTotal,
     reason: "Plants dispatched from secondary shed",
     plantOutwardId,
     secondaryInwardId,
@@ -204,10 +196,37 @@ export async function recordSecondaryOutwardOnLedger(session, payload) {
   if (metadata != null && typeof metadata === "object") {
     trailEntry.metadata = metadata;
   }
-  doc.availabilityTrail.unshift(trailEntry);
 
-  await doc.save({ session });
-  return doc;
+  // Atomic line update. A full document save fails with
+  // "No matching document found ... version N" once this ledger has been
+  // written many times (shed loads and office complete share it).
+  const updated = await SecondaryDispatchAvailability.findOneAndUpdate(
+    {
+      _id: doc._id,
+      "fifoLines.secondaryInwardId": line.secondaryInwardId,
+    },
+    {
+      $inc: {
+        "fifoLines.$.remainingPlants": -qty,
+        totalAvailablePlants: -qty,
+      },
+      $push: {
+        availabilityTrail: {
+          $each: [trailEntry],
+          $position: 0,
+        },
+      },
+    },
+    { new: true, session }
+  );
+
+  if (!updated) {
+    throw new AppError(
+      "Ledger outward: stock changed while saving. Open Complete again and retry.",
+      409
+    );
+  }
+  return updated;
 }
 
 /**

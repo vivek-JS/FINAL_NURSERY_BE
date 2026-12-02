@@ -117,6 +117,14 @@ export const RBAC_CONFIG = {
         'report:read'
       ]
     },
+    ACCOUNTANT_ASSISTANT: {
+      level: 65,
+      permissions: [
+        'order:read',
+        'payment:read', 'payment:write',
+        'report:read'
+      ]
+    },
     OFFICE_ADMIN: {
       level: 75,
       permissions: [

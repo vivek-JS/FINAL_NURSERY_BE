@@ -21,6 +21,15 @@ import {
   hasStoredWhatsAppSession,
   useMongoAuthState,
 } from "./mongoAuthState.js";
+/** Group JIDs whose messages we decrypt & route (sowing group + approved load groups). */
+function allowedGroupJids() {
+  return [process.env.WHATSAPP_ALLOWED_GROUP_JIDS, process.env.WHATSAPP_SOWING_GROUP_JID]
+    .join(",")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 import {
   createWaLogger,
   getQrWindowMs,
@@ -73,6 +82,22 @@ function setReady(ready) {
 
 export function getActiveSocket() {
   return sock;
+}
+
+/**
+ * Groups the linked WhatsApp number belongs to (id ends with @g.us).
+ * Used to find WHATSAPP_SOWING_GROUP_JID.
+ */
+export async function listWhatsAppGroups() {
+  if (!sock || !isWhatsAppReady) throw new Error("WhatsApp is not connected");
+  const groups = await sock.groupFetchAllParticipating();
+  return Object.values(groups || {})
+    .map((g) => ({
+      id: g.id,
+      subject: g.subject || "",
+      size: Number(g.size ?? g.participants?.length ?? 0),
+    }))
+    .sort((a, b) => a.subject.localeCompare(b.subject));
 }
 
 export function rememberSentMessage(sent) {
@@ -203,7 +228,11 @@ async function openSocket() {
     browser: Browsers.macOS(getWhatsAppDeviceName()),
     markOnlineOnConnect: false,
     syncFullHistory: false,
-    shouldIgnoreJid: (jid) => isJidBroadcast(jid) || isJidNewsletter(jid) || isJidGroup(jid),
+    // Groups are decrypted only when allowlisted (sowing / approved load groups); others stay ignored.
+    shouldIgnoreJid: (jid) =>
+      isJidBroadcast(jid) ||
+      isJidNewsletter(jid) ||
+      (isJidGroup(jid) && !allowedGroupJids().includes(jid)),
     getMessage: async (key) => sentCache.get(key.id),
   });
   sock = socket;
@@ -248,6 +277,12 @@ async function openSocket() {
   });
 
   socket.ev.on("messages.upsert", ({ messages, type }) => {
+    for (const m of messages || []) {
+      const rj = m?.key?.remoteJid || "";
+      if (rj.endsWith("@g.us")) {
+        console.log(`[WhatsApp upsert] type=${type} jid=${rj} fromMe=${Boolean(m?.key?.fromMe)} hasMsg=${Boolean(m?.message)} sameSock=${socket === sock}`);
+      }
+    }
     if (socket !== sock || type !== "notify") return;
     for (const message of messages) waEvents.emit("message", message);
   });

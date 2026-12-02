@@ -282,6 +282,17 @@ const paymentSchema = new Schema(
     customerName: { type: String, trim: true },
     /** UTR for UPI/NEFT — often same as transactionId; stored explicitly for bank matching. */
     utrNumber: { type: String, trim: true },
+    /** One correction of a wrong UTR, allowed only before a bank check. */
+    utrCorrectedOnce: { type: Boolean, default: false },
+    utrCorrections: [
+      {
+        previousUtr: { type: String, default: "" },
+        previousTransactionId: { type: String, default: "" },
+        nextUtr: { type: String, default: "" },
+        editedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+        editedAt: { type: Date },
+      },
+    ],
     /** ICICI EazyPay QR merchant transaction id */
     merchantTranId: { type: String, trim: true },
     /** ICICI provider transaction id after payment */
@@ -954,6 +965,20 @@ const orderSchema = new Schema(
         plantReadyDate: { type: String, default: "" },
       },
     ],
+    /** Sowings the vehicle actually took plants from. Cover can stay on another sowing. */
+    sowingDispatchFrom: [
+      {
+        at: { type: Date, default: Date.now },
+        dispatchId: { type: Schema.Types.ObjectId, ref: "Dispatch" },
+        batchId: { type: Schema.Types.ObjectId },
+        sowingRequestId: { type: Schema.Types.ObjectId, ref: "SowingRequest" },
+        requestNumber: { type: String, default: "" },
+        plants: { type: Number, default: 0, min: 0 },
+        sowingDate: { type: String, default: "" },
+        plantReadyDate: { type: String, default: "" },
+        shedName: { type: String, default: "" },
+      },
+    ],
     cavity: {
       type: Schema.Types.ObjectId,
       ref: "Tray",
@@ -1032,6 +1057,11 @@ const orderSchema = new Schema(
         startDate: { type: String },
         endDate: { type: String },
       },
+    },
+    /** Plants are handed over now. This order does not need a sowing. */
+    instantDispatch: {
+      type: Boolean,
+      default: false,
     },
     /** How the order was placed (ERP web/app vs WhatsApp bot). */
     orderSource: {
@@ -1264,16 +1294,16 @@ const orderSchema = new Schema(
       trim: true,
     },
     /**
-     * Immutable system DC for billable plant lines (plant-scoped billable sequence).
-     * Set once when the order first reaches fully DISPATCHED. Not user-editable.
+     * Official DC number for this order. One number even when billable and non-billable lines mix.
+     * Issued when the order is dispatched. Cleared when that dispatch is removed and the
+     * number is archived on deliveryChallanNumberHistory. The next challan takes a new number.
      */
     officialDeliveryChallanNumber: {
       type: String,
       trim: true,
     },
     /**
-     * Immutable system DC for non-billable plant lines (separate plant sequence).
-     * Issued alongside officialDeliveryChallanNumber when the order has both buckets.
+     * Official DC when the order is non-billable only. Mixed orders do not get a second number.
      */
     officialNonBillableDeliveryChallanNumber: {
       type: String,
@@ -1318,6 +1348,26 @@ const orderSchema = new Schema(
       type: Date,
       default: null,
     },
+    /**
+     * DC numbers voided when the dispatch that issued them was removed.
+     * Kept so the sequence list can show the number as cancelled instead of reusing it.
+     */
+    deliveryChallanNumberHistory: [
+      {
+        number: { type: String, trim: true, required: true },
+        field: {
+          type: String,
+          enum: ["official", "nonBillable", "shared"],
+          default: "official",
+        },
+        status: { type: String, enum: ["CANCELLED"], default: "CANCELLED" },
+        reason: { type: String, trim: true, default: "" },
+        dispatchId: { type: Schema.Types.ObjectId, ref: "Dispatch" },
+        cancelledAt: { type: Date, default: Date.now },
+        cancelledBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+        pdfUrl: { type: String, trim: true, default: "" },
+      },
+    ],
     /** Previous current PDFs kept on regenerate (S3 objects are not deleted). */
     deliveryChallanPdfHistory: [
       {
@@ -1478,6 +1528,8 @@ orderSchema.index(
   { officialDeliveryChallanNumber: 1 },
   { unique: true, sparse: true }
 );
+orderSchema.index({ "deliveryChallanNumberHistory.number": 1 }, { sparse: true });
+orderSchema.index({ "deliveryChallanNumberHistory.cancelledAt": 1 }, { sparse: true });
 // List/getOrders: date filters + sort (early pagination uses these fields heavily)
 orderSchema.index({ orderBookingDate: -1 });
 orderSchema.index({ deliveryDate: -1 });
@@ -2019,6 +2071,7 @@ orderSchema.pre("save", function (next) {
 
 // Post-save: Send notification after status change is committed
 orderSchema.post("save", async function (doc) {
+  queueTelecallerCropPlanSync(doc?._id);
   if (doc._statusChanged) {
     // Use setImmediate to avoid blocking the response
     setImmediate(async () => {
@@ -2036,6 +2089,7 @@ orderSchema.post("save", async function (doc) {
 
 // Also handle findOneAndUpdate which is used by the controller
 orderSchema.post("findOneAndUpdate", async function(doc) {
+  if (doc?._id) queueTelecallerCropPlanSync(doc._id);
   if (doc) {
     // Get the update operation
     const update = this.getUpdate();
@@ -2059,6 +2113,18 @@ orderSchema.post("findOneAndUpdate", async function(doc) {
 });
 
 const Order = model("Order", orderSchema);
+
+function queueTelecallerCropPlanSync(orderId) {
+  if (!orderId) return;
+  setImmediate(async () => {
+    try {
+      const { syncCropPlansForOrder } = await import("../services/telecaller/syncCropPlans.js");
+      await syncCropPlansForOrder(orderId);
+    } catch (error) {
+      console.error("[telecaller] crop plan sync:", error?.message || error);
+    }
+  });
+}
 
 export { plantLineItemSchema };
 export default Order;

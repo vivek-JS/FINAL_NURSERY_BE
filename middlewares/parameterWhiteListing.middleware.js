@@ -254,6 +254,7 @@ const allowedParams = [
   // Daily notes list filters; capacity sheet uses from/to, or all=1 for no date range
   "from",
   "to",
+  "till", // GET /sowing/capacity-sheet/safe-zone — orders and sowings up to this day
   "all",
   // Money ledger (GET /inventory/money-ledger/parties*)
   "book",
@@ -263,6 +264,10 @@ const allowedParams = [
   "supplierId",
   // Money ledger party filter
   "partyKind",
+  // GET /invoice-sequence/ledger
+  "kind",
+  "series",
+  "filter",
 ];
 
 /** Effective whitelist: array + mandatory extras (survives accidental removal from `allowedParams`). */
@@ -308,6 +313,10 @@ const parameterWhiteListing = (req, res, next) => {
     return next();
   }
 
+  if ((req.originalUrl || req.path || "").includes("/api/v1/telecaller")) {
+    return next();
+  }
+
   // Skip parameter validation for login route
   if (req.path === '/api/v1/user/login' && req.method === 'POST') {
     return next();
@@ -324,7 +333,8 @@ const parameterWhiteListing = (req, res, next) => {
   if (
     webhookPath === "/api/v1/whatsapp-order/webhook" ||
     webhookPath.startsWith("/api/v1/opt-in/webhook") ||
-    webhookPath.startsWith("/api/v1/whatsapp-status/webhook")
+    webhookPath.startsWith("/api/v1/whatsapp-status/webhook") ||
+    webhookPath.startsWith("/api/v1/whatsapp-connection")
   ) {
     return next();
   }

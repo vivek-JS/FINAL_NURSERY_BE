@@ -16,6 +16,7 @@ import {
   syncDispatchOrderGifts,
 } from "../controllers/dispatch.controller.js";
 import { reassignRefusedDelivery } from "../controllers/dispatchReassign.controller.js";
+import { postCancelDispatch } from "../controllers/cancelDispatch.controller.js";
 
 const router = express.Router();
 
@@ -30,6 +31,7 @@ router.post("/sync-order-gifts", syncDispatchOrderGifts);
 
 // POST generate PDFs (before GET /:id so "generate-pdfs" is never captured as :id)
 router.post("/:id/generate-pdfs", regenerateDispatchPdfs);
+router.post("/:id/cancel", postCancelDispatch);
 
 // POST ensure CMS DC numbers on dispatch orders (before challan preview)
 router.post("/:id/ensure-delivery-challan-numbers", ensureDispatchDeliveryChallanNumbers);

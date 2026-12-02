@@ -642,28 +642,34 @@ export async function syncFarmerPlantLedgerForOrderUpdate(
   const strict = options?.strict === true;
   const orderEditSource = options?.orderEditSource;
   const isDispatchComplete = orderEditSource === "dispatch_complete";
+  // Create-dispatch only changes remaining qty / status. Skip booking+payment repair scans.
+  const skipRepairScans = options?.skipRepairScans === true;
 
   // Dealer receivable ledger (GET /dealers/:id/ledger) — not gated on farmer identity.
-  try {
-    const { syncDealerLedgerForOrder, syncDealerLedgerOrderStatusTransition } =
-      await import("./dealerLedgerHelper.js");
-    await syncDealerLedgerForOrder(updatedDoc, { userId, session });
-    await syncDealerLedgerOrderStatusTransition(existingDoc, updatedDoc, {
-      userId,
-      session,
-    });
-  } catch (e) {
-    console.error("syncDealerLedgerForOrder failed:", e);
-    if (strict) throw e;
+  if (!skipRepairScans) {
+    try {
+      const { syncDealerLedgerForOrder, syncDealerLedgerOrderStatusTransition } =
+        await import("./dealerLedgerHelper.js");
+      await syncDealerLedgerForOrder(updatedDoc, { userId, session });
+      await syncDealerLedgerOrderStatusTransition(existingDoc, updatedDoc, {
+        userId,
+        session,
+      });
+    } catch (e) {
+      console.error("syncDealerLedgerForOrder failed:", e);
+      if (strict) throw e;
+    }
   }
 
   if (!shouldLogFarmerPlantLedger(updatedDoc)) return;
 
-  try {
-    await ensureFarmerPlantOrderDebit(updatedDoc, { userId, session });
-  } catch (e) {
-    console.error("ensureFarmerPlantOrderDebit failed:", e);
-    if (strict) throw e;
+  if (!skipRepairScans) {
+    try {
+      await ensureFarmerPlantOrderDebit(updatedDoc, { userId, session });
+    } catch (e) {
+      console.error("ensureFarmerPlantOrderDebit failed:", e);
+      if (strict) throw e;
+    }
   }
 
   // Order total edit transition: write immutable delta adjustment rows for rate/quantity changes.
@@ -776,7 +782,10 @@ export async function syncFarmerPlantLedgerForOrderUpdate(
     const prevStatus = existingDoc?.orderStatus;
     const nextStatus = updatedDoc?.orderStatus;
     const isChanged = prevStatus && nextStatus && prevStatus !== nextStatus;
-    if (isChanged) {
+    const wasTerminal = isTerminalPlantOrderStatus(prevStatus);
+    const isTerminal = isTerminalPlantOrderStatus(nextStatus);
+    // Non-terminal moves (READY → DISPATCH_PROCESS / DISPATCHED) write no ledger row.
+    if (isChanged && (wasTerminal || isTerminal)) {
       const oid = updatedDoc?._id;
       const transitionAt =
         updatedDoc?.updatedAt instanceof Date
@@ -799,9 +808,6 @@ export async function syncFarmerPlantLedgerForOrderUpdate(
           const entryDate = Number.isFinite(transitionAt)
             ? new Date(transitionAt)
             : new Date();
-
-          const wasTerminal = isTerminalPlantOrderStatus(prevStatus);
-          const isTerminal = isTerminalPlantOrderStatus(nextStatus);
 
           // Terminal: cancel, temporary cancel, or reject — reverse net order receivable.
           if (isTerminal && !wasTerminal) {

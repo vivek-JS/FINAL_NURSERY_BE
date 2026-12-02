@@ -12,6 +12,7 @@ import Order from "../models/order.model.js";
 import Tray from "../models/tray.model.js";
 import User from "../models/user.model.js";
 import DispatchBatch from "../models/dispatchBatch.model.js";
+import Dispatch from "../models/dispatch.model.js";
 import { orderStatusExcludeMatch } from "../utility/istOrderDateStats.js";
 import { transitionDrawerFacetStages } from "../utility/misTransitionMetrics.js";
 import {
@@ -37,8 +38,7 @@ const SALES_SHEET_PROJECT = {
   orderId: 1,
   orderStatus: 1,
   orderBookingDate: 1,
-  deliveryDate: 1,
-  oldDeliveryDate: 1,
+  createdAt: 1,
   numberOfPlants: 1,
   additionalPlants: 1,
   totalPlants: 1,
@@ -61,6 +61,7 @@ const SALES_SHEET_PROJECT = {
   expectedNursery: 1,
   deliveryChallanInvoiceNumber: 1,
   officialDeliveryChallanNumber: 1,
+  officialNonBillableDeliveryChallanNumber: 1,
   reference: 1,
   cavity: 1,
 };
@@ -125,7 +126,7 @@ async function fetchDispatchedOrders(matchSpec, window, query) {
   return Order.aggregate(pipeline);
 }
 
-/** Batch-resolve Media (tray), Reference (user), and pipeline batch labels. */
+/** Batch-resolve Media (tray), Reference (user), pipeline batch, and transport id. */
 async function buildSalesSheetLookups(orders) {
   const trayIds = uniqObjectIds(orders.map((o) => o.cavity));
   const referenceIds = uniqObjectIds(orders.map((o) => o.reference));
@@ -135,8 +136,14 @@ async function buildSalesSheetLookups(orders) {
       return leg?.dispatchBatchId ? [leg.dispatchBatchId] : [];
     })
   );
+  const dispatchIds = uniqObjectIds(orders.map((o) => o.dispatch?.dispatchId));
+  const orderIds = uniqObjectIds(orders.map((o) => o._id));
+  const dispatchOr = [
+    ...(dispatchIds.length ? [{ _id: { $in: dispatchIds } }] : []),
+    ...(orderIds.length ? [{ orderIds: { $in: orderIds } }] : []),
+  ];
 
-  const [trays, refUsers, dispatchBatches] = await Promise.all([
+  const [trays, refUsers, dispatchBatches, dispatches] = await Promise.all([
     trayIds.length
       ? Tray.find({ _id: { $in: trayIds } }).select("name").lean()
       : [],
@@ -148,12 +155,29 @@ async function buildSalesSheetLookups(orders) {
           .select("batchNumber")
           .lean()
       : [],
+    dispatchOr.length
+      ? Dispatch.find({ $or: dispatchOr }).select("transportId orderIds").lean()
+      : [],
   ]);
+
+  const transportByDispatchId = new Map();
+  const transportByOrderId = new Map();
+  for (const dispatch of dispatches) {
+    const transportId = String(dispatch.transportId || "").trim();
+    if (!transportId) continue;
+    transportByDispatchId.set(String(dispatch._id), transportId);
+    for (const orderId of dispatch.orderIds || []) {
+      const key = String(orderId);
+      if (!transportByOrderId.has(key)) transportByOrderId.set(key, transportId);
+    }
+  }
 
   return {
     trayById: new Map(trays.map((t) => [String(t._id), t])),
     referenceById: new Map(refUsers.map((u) => [String(u._id), u])),
     dispatchBatchById: new Map(dispatchBatches.map((b) => [String(b._id), b])),
+    transportByDispatchId,
+    transportByOrderId,
   };
 }
 

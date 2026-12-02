@@ -380,7 +380,10 @@ import trayRouter from "./routes/tray.route.js";
 import dispatchRoute from "./routes/dispatched.route.js";
 import {
   getDeliveryChallanInvoiceSequence,
+  getSequenceLedgerHandler,
   putDeliveryChallanInvoiceSequence,
+  regenerateLedgerDcHandler,
+  cancelLedgerDcHandler,
 } from "./controllers/invoiceSequence.controller.js";
 import msgRoute from "./routes/msg.route.js";
 import batchRoute from "./routes/batch.route.js";
@@ -434,6 +437,7 @@ import locationRoute from "./routes/location.route.js";
 import notificationRoute from "./routes/notification.route.js";
 import whatsappOrderBotRoute from "./routes/whatsappOrderBot.route.js";
 import whatsappAlertRoute from "./routes/whatsappAlert.route.js";
+import gadVillageAttendanceRoute from "./routes/gadVillageAttendance.route.js";
 import whatsappCampaignBridgeRoute from "./routes/whatsappCampaignBridge.route.js";
 import whatsappConnectionRoute from "./routes/whatsappConnection.route.js";
 import optInWebhookRoute from "./routes/optInWebhook.route.js";
@@ -454,6 +458,10 @@ import {
   postShootDispatchWhatsApp,
   postVehicleLoadPhotos,
 } from "./controllers/vehicleLoadShare.controller.js";
+import {
+  postAssignVehicleDispatch,
+  requireOwnAssignedDispatch,
+} from "./controllers/dispatchAssignment.controller.js";
 
 // Inventory Management Routes
 import productRoute from "./routes/product.route.js";
@@ -474,6 +482,7 @@ import returnRequestRoute from "./routes/returnRequest.route.js";
 import agriSalesOrderRoute from "./routes/agriSalesOrder.route.js";
 import motivationalQuoteRoute from "./routes/motivationalQuote.route.js";
 import dailyNoteRoute from "./routes/dailyNote.route.js";
+import telecallerRoute from "./routes/telecaller.route.js";
 import agriLoadLinkRoute from "./routes/agriLoadLink.route.js";
 import rateChangeRequestRoute from "./routes/rateChangeRequest.route.js";
 import commissionRoute from "./routes/commission.route.js";
@@ -554,6 +563,7 @@ server.use("/api/v1/opt-in", optInWebhookRoute); // Opt-in/opt-out webhook + tod
 server.use("/api/v1/whatsapp-status", whatsappStatusWebhookRoute);
 server.use("/api/v1/motivational-quote", motivationalQuoteRoute); // Motivational quotes (today endpoint is public)
 server.use("/api/v1/daily-notes", dailyNoteRoute); // Per-user daily notes (JWT)
+server.use("/api/v1/telecaller", telecallerRoute);
 server.use("/api/v1/agri-load-link", agriLoadLinkRoute); // Public one-click agri load link
 server.use("/api/v1/rate-change-requests", authenticateToken, rateChangeRequestRoute); // Rate change approval flow (by-token + approve-via-link are in publicPaths)
 server.use("/api/v1/commission", commissionRoute);
@@ -741,6 +751,17 @@ server.use("/api/v1/driver-payments", authenticateToken, driverPaymentRouter);
 server.use("/api/v1/dispatched", authenticateToken, dispatchRoute);
 /** Explicit bindings — same pattern as dashboard-tab-counts / laboutward (always resolves). */
 server.get("/api/v1/invoice-sequence", authenticateToken, getDeliveryChallanInvoiceSequence);
+server.get("/api/v1/invoice-sequence/ledger", authenticateToken, getSequenceLedgerHandler);
+server.post(
+  "/api/v1/invoice-sequence/ledger/regenerate",
+  authenticateToken,
+  regenerateLedgerDcHandler
+);
+server.post(
+  "/api/v1/invoice-sequence/ledger/cancel",
+  authenticateToken,
+  cancelLedgerDcHandler
+);
 server.put(
   "/api/v1/invoice-sequence",
   authenticateToken,
@@ -823,21 +844,25 @@ server.get(
 server.get(
   "/api/v1/laboutward/secondary/vehicle-dispatch/:dispatchId/allocation-suggestions",
   authenticateToken,
+  requireOwnAssignedDispatch,
   getVehicleDispatchAllocationSuggestions
 );
 server.get(
   "/api/v1/laboutward/secondary/vehicle-dispatch/:dispatchId/sow-ready-entries",
   authenticateToken,
+  requireOwnAssignedDispatch,
   getSowReadyEntries
 );
 server.get(
   "/api/v1/laboutward/secondary/vehicle-dispatch/:dispatchId/sow-batch-options",
   authenticateToken,
+  requireOwnAssignedDispatch,
   getSowBatchOptions
 );
 server.post(
   "/api/v1/laboutward/secondary/vehicle-dispatch/:dispatchId/sow-load-preview",
   authenticateToken,
+  requireOwnAssignedDispatch,
   postSowLoadPreview
 );
 server.get(
@@ -858,34 +883,45 @@ server.get(
 server.post(
   "/api/v1/laboutward/secondary/vehicle-dispatch/:dispatchId/load-preview",
   authenticateToken,
+  requireOwnAssignedDispatch,
   previewSecondaryVehicleLoadHandler
 );
 server.post(
   "/api/v1/laboutward/secondary/vehicle-dispatch/:dispatchId/load",
   authenticateToken,
+  requireOwnAssignedDispatch,
   optionalVehicleLoadPhotosUpload,
   postSecondaryVehicleLoad
 );
 server.post(
   "/api/v1/laboutward/secondary/vehicle-dispatch/:dispatchId/load-photos",
   authenticateToken,
+  requireOwnAssignedDispatch,
   vehicleLoadPhotosUpload.array("photos", 10),
   postVehicleLoadPhotos
 );
 server.post(
   "/api/v1/laboutward/secondary/vehicle-dispatch/:dispatchId/shoot-dispatch-whatsapp",
   authenticateToken,
+  requireOwnAssignedDispatch,
   postShootDispatchWhatsApp
 );
 server.get(
   "/api/v1/laboutward/secondary/vehicle-dispatch/:dispatchId/loaded-lines",
   authenticateToken,
+  requireOwnAssignedDispatch,
   getSecondaryVehicleLoadedLines
 );
 server.post(
   "/api/v1/laboutward/secondary/vehicle-dispatch/:dispatchId/unload",
   authenticateToken,
+  requireOwnAssignedDispatch,
   postSecondaryVehicleUnload
+);
+server.post(
+  "/api/v1/laboutward/secondary/vehicle-dispatch/:dispatchId/assign",
+  authenticateToken,
+  postAssignVehicleDispatch
 );
 server.get(
   "/api/v1/laboutward/secondary/farmer-dispatch/pickup-batch-suggestions",
@@ -952,6 +988,7 @@ server.use("/api/v1/finance", authenticateToken, financeRoute);
 
 // WhatsApp internal alert routes (test endpoint + status check)
 server.use("/api/v1/whatsapp-alert", authenticateToken, whatsappAlertRoute);
+server.use("/api/v1/gad-village-attendance", authenticateToken, gadVillageAttendanceRoute);
 // WhatsApp linked-device QR scan / pairing (SUPER_ADMIN only)
 server.use(
   "/api/v1/whatsapp-connection",
@@ -1000,6 +1037,15 @@ server.use(errorHandler);
     initDeliveryFinalSecondCronJobs();
   } catch (e) {
     console.error("[WATI Cron] Failed to init delivery_final_second cron:", e?.message || e);
+  }
+})();
+
+(async () => {
+  try {
+    const { initDeliveryPhotoCron } = await import("./jobs/deliveryPhotoCron.js");
+    initDeliveryPhotoCron();
+  } catch (e) {
+    console.error("[delivery-photos] Failed to init cron:", e?.message || e);
   }
 })();
 

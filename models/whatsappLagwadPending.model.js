@@ -1,0 +1,63 @@
+import mongoose from "mongoose";
+
+const lagwadPendingItemSchema = new mongoose.Schema(
+  {
+    rawLine: { type: String, default: "" },
+    rawShed: { type: String, default: "" },
+    pollyhouse: { type: String, default: "" },
+    batchNumber: { type: String, default: "" },
+    batchId: { type: mongoose.Schema.Types.ObjectId, ref: "DispatchBatch", default: null },
+    batchFound: { type: Boolean, default: false },
+    plantId: { type: mongoose.Schema.Types.ObjectId, ref: "PlantCms", default: null },
+    plantName: { type: String, default: "" },
+    subtypeId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    subtypeName: { type: String, default: "" },
+    defaultedToBananaG9: { type: Boolean, default: false },
+    sizeSplit: {
+      R1: { type: Number, default: 0 },
+      R2: { type: Number, default: 0 },
+      R3: { type: Number, default: 0 },
+    },
+    totalPlants: { type: Number, default: 0 },
+    cavity: { type: Number, default: 104 },
+    recorded: { type: Boolean, default: false },
+    recordError: { type: String, default: "" },
+  },
+  { _id: true }
+);
+
+const whatsappLagwadPendingSchema = new mongoose.Schema(
+  {
+    status: {
+      type: String,
+      enum: ["pending", "approved", "rejected"],
+      default: "pending",
+      index: true,
+    },
+    whatsappMessageId: { type: String, index: true, sparse: true },
+    groupJid: { type: String, default: "" },
+    senderPhone: { type: String, default: "" },
+    rawMessage: { type: String, default: "" },
+    inwardDate: { type: String, default: "" }, // YYYY-MM-DD
+    laboursLadies: { type: Number, default: 0 },
+    laboursGents: { type: Number, default: 0 },
+    reportedTotal: { type: Number, default: 0 },
+    calculatedTotal: { type: Number, default: 0 },
+    items: { type: [lagwadPendingItemSchema], default: [] },
+    approvedBy: { type: String, default: "" },
+    approvedAt: { type: Date, default: null },
+    rejectedBy: { type: String, default: "" },
+    rejectedAt: { type: Date, default: null },
+    rejectReason: { type: String, default: "" },
+  },
+  { timestamps: true }
+);
+
+whatsappLagwadPendingSchema.index({ status: 1, createdAt: -1 });
+
+const WhatsAppLagwadPending = mongoose.model(
+  "WhatsAppLagwadPending",
+  whatsappLagwadPendingSchema
+);
+
+export default WhatsAppLagwadPending;

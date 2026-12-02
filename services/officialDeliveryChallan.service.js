@@ -2,8 +2,8 @@ import mongoose from "mongoose";
 import PlantCms from "../models/plantCms.model.js";
 import InvoiceSequence, {
   DC_BILLABLE_SEQUENCE_KEY,
-  DC_NON_BILLABLE_SEQUENCE_KEY,
 } from "../models/invoiceSequence.model.js";
+import { isPandurangLine } from "../../shared/dispatch-documents/challanUtils.js";
 
 /** @deprecated kept for reading legacy keys */
 export function officialDcSequenceKey(plantNameId, plantSubtypeId) {
@@ -16,22 +16,24 @@ export function plantDcSequenceKey(plantNameId, billable = true) {
   return billable ? `dc_plant:${id}` : `dc_plant_nb:${id}`;
 }
 
-const DEFAULT_DC_PREFIX = { billable: "B", nonBillable: "BN" };
+const DEFAULT_DC_PREFIX = "R";
 
-export function globalDcSequenceKey(billable = true) {
-  return billable !== false ? DC_BILLABLE_SEQUENCE_KEY : DC_NON_BILLABLE_SEQUENCE_KEY;
+/** Billable and non-billable challans share this counter. The argument is ignored. */
+export function globalDcSequenceKey(_billable = true) {
+  return DC_BILLABLE_SEQUENCE_KEY;
 }
 
-function defaultDcPrefix(billable = true) {
-  return billable !== false ? DEFAULT_DC_PREFIX.billable : DEFAULT_DC_PREFIX.nonBillable;
+function defaultDcPrefix() {
+  return DEFAULT_DC_PREFIX;
 }
 
 /**
- * Allocate next official DC from the global billable or non-billable bucket.
+ * Allocate the next official DC from the shared counter.
+ * A number dropped from a second order of the same farmer stays a gap and is not issued again.
+ * Billable and non-billable pages both consume this sequence.
  */
-export async function allocateOfficialDcNumber(session, billable = true) {
-  const isBillable = billable !== false;
-  const fullKey = globalDcSequenceKey(isBillable);
+export async function allocateOfficialDcNumber(session, _billable = true) {
+  const fullKey = globalDcSequenceKey();
   const sess = session || undefined;
 
   const existing = await InvoiceSequence.findOne({ key: fullKey }).session(sess).lean();
@@ -41,7 +43,7 @@ export async function allocateOfficialDcNumber(session, billable = true) {
       {
         $setOnInsert: {
           key: fullKey,
-          prefix: defaultDcPrefix(isBillable),
+          prefix: defaultDcPrefix(),
           nextNumber: 1,
         },
       },
@@ -63,7 +65,7 @@ export async function allocateOfficialDcNumber(session, billable = true) {
   const prefix =
     updated.prefix != null && String(updated.prefix).trim() !== ""
       ? String(updated.prefix).trim()
-      : defaultDcPrefix(isBillable);
+      : defaultDcPrefix();
   return `${prefix}${seq}`;
 }
 
@@ -77,6 +79,63 @@ function subtypeIdFromRef(ref) {
   if (ref == null) return null;
   const id = ref?._id ?? ref;
   return id != null ? String(id) : null;
+}
+
+function orderLinesForDc(orderDoc) {
+  const lines = orderDoc?.plantLineItems || orderDoc?.details?.plantLineItems;
+  return Array.isArray(lines) && lines.length ? lines : [null];
+}
+
+/**
+ * regular: one shared farmer DC.
+ * pandurang: Papaya Pandurang only, its own next number.
+ * mixed: both numbers on this order.
+ */
+export async function orderDcPlantGroup(orderDoc, session = null) {
+  const lines = orderLinesForDc(orderDoc);
+  const plantIds = [
+    ...new Set(
+      lines
+        .map((line) => plantIdFromRef(line?.plantName) || plantIdFromRef(orderDoc?.plantName))
+        .filter(Boolean)
+        .map(String)
+    ),
+  ];
+  const plants = plantIds.length
+    ? await PlantCms.find({ _id: { $in: plantIds } })
+        .select("name subtypes._id subtypes.name")
+        .session(session || null)
+        .lean()
+    : [];
+  const byId = new Map(plants.map((plant) => [String(plant._id), plant]));
+  const flags = lines.map((line) => {
+    const plantId = plantIdFromRef(line?.plantName) || plantIdFromRef(orderDoc?.plantName);
+    const plant = byId.get(String(plantId || ""));
+    const subtypeId = subtypeIdFromRef(line?.plantSubtype) || subtypeIdFromRef(orderDoc?.plantSubtype);
+    const subtype = plant?.subtypes?.find((row) => String(row._id) === String(subtypeId));
+    const namedPlant = plant ? { name: plant.name, subtypes: plant.subtypes } : null;
+    const viewLine = line
+      ? {
+          ...line,
+          plantNameSnapshot: line.plantNameSnapshot || plant?.name || "",
+          plantSubtypeSnapshot: line.plantSubtypeSnapshot || subtype?.name || "",
+          plantName: line.plantName?.name ? line.plantName : namedPlant || line.plantName,
+        }
+      : null;
+    const viewOrder = {
+      ...orderDoc,
+      plantName: orderDoc?.plantName?.name ? orderDoc.plantName : namedPlant || orderDoc?.plantName,
+      plantSubtype: orderDoc?.plantSubtype?.name
+        ? orderDoc.plantSubtype
+        : subtype
+          ? { _id: subtype._id, name: subtype.name }
+          : orderDoc?.plantSubtype,
+    };
+    return isPandurangLine(viewLine, viewOrder);
+  });
+  if (flags.length && flags.every(Boolean)) return "pandurang";
+  if (flags.some(Boolean)) return "mixed";
+  return "regular";
 }
 
 /**
@@ -154,7 +213,9 @@ export async function resolveOrderDcBillableBuckets(orderDoc, session) {
 }
 
 /**
- * Allocate billable and/or non-billable official DCs as needed (idempotent per field).
+ * Allocate one official DC per order (idempotent).
+ * Invoice billable / non-billable does not apply to a delivery challan, so the
+ * number always sits on officialDeliveryChallanNumber.
  * @returns {{ billable: string|null, nonBillable: string|null }}
  */
 export async function ensureOfficialDeliveryChallansForOrder(orderDoc, session) {
@@ -163,32 +224,32 @@ export async function ensureOfficialDeliveryChallansForOrder(orderDoc, session) 
     orderDoc?.officialNonBillableDeliveryChallanNumber || ""
   ).trim();
 
-  let buckets;
-  try {
-    buckets = await resolveOrderDcBillableBuckets(orderDoc, session);
-  } catch (e) {
-    console.error("ensureOfficialDeliveryChallansForOrder: classify failed", e?.message || e);
+  if (existingBillable || existingNonBillable) {
     return {
       billable: existingBillable || null,
       nonBillable: existingNonBillable || null,
     };
   }
 
-  let billable = existingBillable || null;
-  let nonBillable = existingNonBillable || null;
-
+  let buckets;
   try {
-    if (buckets.hasBillable && !billable) {
-      billable = await allocateOfficialDcNumber(session, true);
-    }
-    if (buckets.hasNonBillable && !nonBillable) {
-      nonBillable = await allocateOfficialDcNumber(session, false);
-    }
+    buckets = await resolveOrderDcBillableBuckets(orderDoc, session);
   } catch (e) {
-    console.error("ensureOfficialDeliveryChallansForOrder:", e?.message || e);
+    console.error("ensureOfficialDeliveryChallansForOrder: classify failed", e?.message || e);
+    return { billable: null, nonBillable: null };
   }
 
-  return { billable, nonBillable };
+  if (!buckets.hasBillable && !buckets.hasNonBillable) {
+    return { billable: null, nonBillable: null };
+  }
+
+  try {
+    const issued = await allocateOfficialDcNumber(session);
+    return { billable: issued, nonBillable: null };
+  } catch (e) {
+    console.error("ensureOfficialDeliveryChallansForOrder:", e?.message || e);
+    return { billable: null, nonBillable: null };
+  }
 }
 
 /**

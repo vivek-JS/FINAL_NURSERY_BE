@@ -6,6 +6,7 @@ import Tray from "../models/tray.model.js";
 import mongoose from "mongoose";
 import moment from "moment";
 import PlantOutward from "../models/plantOutward.model.js";
+import { notifyPrimaryShed } from "../services/primaryShedNotice.service.js";
 import Sowing from "../models/sowing.model.js";
 import DispatchBatch from "../models/dispatchBatch.model.js";
 import {
@@ -37,6 +38,7 @@ import {
 import {
   syncSecondaryInwardSlotStockAdd,
   subtractSecondaryInwardSlotStock,
+  planDualStockOutflow,
   resolveBookingSlotIdForSecondaryBatch,
   relocateSecondaryInwardSlotOnBypass,
   enrichSecondaryInwardDetail,
@@ -57,17 +59,20 @@ import {
 import Order from "../models/order.model.js";
 import Dispatch from "../models/dispatch.model.js";
 import { updateOrderWithLedgerSync } from "./dispatch.controller.js";
-import { ensureOfficialDcSetFields } from "../services/officialDeliveryChallan.service.js";
+import { assignDispatchChallanFields } from "../services/ensureOrderDcForChallan.service.js";
 import { hasPendingLinkedAgriLoadForOrder } from "../services/linkedAgriLoadGuard.service.js";
 import {
   previewSecondaryVehicleLoad,
   executeSecondaryVehicleLoad,
+  resolveSecondaryVehicleLoadPath,
   groupPolyhouseStockByBatch,
   DISPATCH_SHED_ALLOWED_STATUSES,
   findDispatchActiveByIdOrTransport,
   unionDispatchOrderObjectIds,
 } from "../services/secondaryVehicleLoad.service.js";
 import { listSecondaryVehicleDispatches } from "../services/secondaryVehicleDispatchesList.service.js";
+import { listDispatchDayCounts } from "../services/dispatchDayCounts.service.js";
+import { isDispatchEmployee } from "../services/dispatchAssignment.service.js";
 import { getDispatchDaySummary as dispatchDaySummaryForDay } from "../services/dispatchDaySummary.service.js";
 import {
   listSowBatchOptionsForDispatch,
@@ -89,11 +94,12 @@ import {
   isPlantSowingAllowed,
 } from "../services/secondarySowReadyDispatch.service.js";
 import { appendVehicleLoadPhotos } from "../services/vehicleLoadPhotos.service.js";
+import { scheduleAdminLoadWhatsApp } from "../utility/adminLoadWhatsApp.js";
 import { parseVehicleLoadRequestBody } from "../middleware/vehicleLoadPhotos.middleware.js";
 import PlantCms from "../models/plantCms.model.js";
 
 const BATCH_SELECT_FIELDS =
-  "batchNumber dateAdded primaryPlantReadyDays secondaryPlantReadyDays isActive plantCmsId plantSubtypeId";
+  "batchNumber dateAdded primaryPlantReadyDays secondaryPlantReadyDays secondaryR2PlantReadyDays secondaryR3PlantReadyDays isActive plantCmsId plantSubtypeId";
 
 const BATCH_POPULATE = {
   path: "batchId",
@@ -875,6 +881,8 @@ const addLabEntry = catchAsync(async (req, res, next) => {
     if (!updatedPlantOutward) {
       return next(new AppError("Failed to update plant outward", 400));
     }
+
+    notifyPrimaryShed("lab-outward").catch(() => {});
 
     const response = generateResponse(
       "Success",
@@ -4111,7 +4119,7 @@ async function finalizeSecondaryLagwadCreatedRows({
       newValue: {
         size: row.size,
         expectedReadyDate: rowExpectedReady,
-        pollyhouse: String(pollyhouse).trim(),
+        pollyhouse: String(row.pollyhouse || pollyhouse || "").trim(),
       },
       session,
     });
@@ -4458,20 +4466,54 @@ function istCalendarDayUtc(value) {
  * Direct lagwad: record secondary inward + slot sync without primary outward stock.
  * Bypasses Accept / primary-outward pool for field ops prod-lite flow.
  */
+/** One lagwad line per shed. A missing `sheds` array keeps the single-shed body. */
+function directLagwadShedJobs(body) {
+  const topReady = body?.readyDaysBySize;
+  const topDispatch = body?.dateOfDispatch;
+  const raw = Array.isArray(body?.sheds) ? body.sheds.filter(Boolean) : [];
+  const lines = raw.length
+    ? raw
+    : [
+        {
+          pollyhouse: body?.pollyhouse,
+          sizeSplit: body?.sizeSplit,
+          numberOfTrays: body?.numberOfTrays,
+          readyDaysBySize: topReady,
+          dateOfDispatch: topDispatch,
+        },
+      ];
+  return lines.map((line) => {
+    const rows = ["R1", "R2", "R3"]
+      .map((size) => ({
+        size,
+        plants: safeNonNegativeInt(line?.sizeSplit?.[size], 0),
+      }))
+      .filter((r) => r.plants > 0);
+    const readyDaysBySize =
+      line?.readyDaysBySize && typeof line.readyDaysBySize === "object"
+        ? line.readyDaysBySize
+        : topReady;
+    return {
+      pollyhouse: String(line?.pollyhouse ?? "").trim(),
+      rows,
+      plants: rows.reduce((s, r) => s + r.plants, 0),
+      traysOverride: safeNonNegativeInt(line?.numberOfTrays, 0),
+      readyDaysBySize,
+      dateOfDispatch: line?.dateOfDispatch || topDispatch,
+    };
+  });
+}
+
 const secondaryDirectLagwad = catchAsync(async (req, res, next) => {
   const { batchId: batchParam } = req.params;
   const {
-    sizeSplit,
     cavity: cavityRaw,
-    numberOfTrays: traysOverrideRaw,
     secondaryInwardDate: secondaryInwardDateRaw,
-    dateOfDispatch,
     pollyhouse,
     laboursLadies,
     laboursGents,
     laboursEngaged: laboursRaw,
     remarks,
-    readyDaysBySize,
     plantCmsId,
     plantSubtypeId,
     secondaryPlantReadyDays,
@@ -4500,28 +4542,21 @@ const secondaryDirectLagwad = catchAsync(async (req, res, next) => {
     return `${base} · ${importTag}`;
   })();
 
-  const sizeRows = ["R1", "R2", "R3"]
-    .map((size) => ({
-      size,
-      plants: safeNonNegativeInt(sizeSplit?.[size], 0),
-    }))
-    .filter((r) => r.plants > 0);
-
-  const totalPlants = sizeRows.reduce((s, r) => s + r.plants, 0);
+  const shedJobs = directLagwadShedJobs(req.body ?? {});
+  const totalPlants = shedJobs.reduce((s, j) => s + j.plants, 0);
 
   if (totalPlants < 1) {
     return next(new AppError("At least 1 plant required in size split", 400));
   }
-  if (
-    !secondaryInwardDate ||
-    !dateOfDispatch ||
-    !pollyhouse ||
-    String(pollyhouse).trim() === "" ||
-    laboursEngaged < 1
-  ) {
+  if (!secondaryInwardDate || laboursEngaged < 1) {
+    return next(
+      new AppError("secondaryInwardDate and labours (≥1) are required", 400)
+    );
+  }
+  if (shedJobs.some((j) => !j.pollyhouse || j.plants < 1 || !j.dateOfDispatch)) {
     return next(
       new AppError(
-        "secondaryInwardDate, dateOfDispatch, pollyhouse, and labours (≥1) are required",
+        "Each shed needs pollyhouse, plants, and dateOfDispatch",
         400
       )
     );
@@ -4533,8 +4568,12 @@ const secondaryDirectLagwad = catchAsync(async (req, res, next) => {
   try {
     let resolvedBatch = await resolveDispatchBatchRef(batchParam, session);
     if (!resolvedBatch && createBatchIfMissing) {
-      const readyFromSizes = ["R1", "R2", "R3"]
-        .map((sz) => safeNonNegativeInt(readyDaysBySize?.[sz], 0))
+      const readyFromSizes = shedJobs
+        .flatMap((j) =>
+          ["R1", "R2", "R3"].map((sz) =>
+            safeNonNegativeInt(j.readyDaysBySize?.[sz], 0)
+          )
+        )
         .filter((n) => n > 0);
       const readyDays =
         safeNonNegativeInt(secondaryPlantReadyDays, 0) ||
@@ -4577,55 +4616,59 @@ const secondaryDirectLagwad = catchAsync(async (req, res, next) => {
 
     const created = [];
     const performedBy = req.user?._id || req.user?.id;
-    const traysOverride = safeNonNegativeInt(traysOverrideRaw, 0);
 
-    for (const sr of sizeRows) {
-      const sizeDays = Math.min(365, safeNonNegativeInt(readyDaysBySize?.[sr.size], 0));
-      const inwardDay = moment(secondaryInwardDate).startOf("day");
-      const rowExpectedReady =
-        sizeDays > 0 && inwardDay.isValid()
-          ? inwardDay.clone().add(sizeDays, "days").toDate()
-          : expectedReadyDateForSecondarySize(
-              secondaryInwardDate,
-              sr.size,
-              batchDocForReady
-            );
-      const rowDispatchDate =
-        rowExpectedReady ??
-        (dateOfDispatch ? moment(dateOfDispatch).toDate() : null);
+    for (const job of shedJobs) {
+      for (const sr of job.rows) {
+        const sizeDays = Math.min(
+          365,
+          safeNonNegativeInt(job.readyDaysBySize?.[sr.size], 0)
+        );
+        const sizeDaysUsed =
+          sizeDays > 0 ? sizeDays : secondaryReadyDaysForSize(sr.size, batchDocForReady);
+        const inwardDay = moment(secondaryInwardDate).startOf("day");
+        const rowExpectedReady =
+          sizeDaysUsed > 0 && inwardDay.isValid()
+            ? inwardDay.clone().add(sizeDaysUsed, "days").toDate()
+            : null;
+        const rowDispatchDate =
+          rowExpectedReady ??
+          (job.dateOfDispatch ? moment(job.dateOfDispatch).toDate() : null);
 
-      const traysNum =
-        traysOverride >= 1 && sizeRows.length === 1
-          ? traysOverride
-          : Math.max(1, Math.ceil(sr.plants / cavityNum));
-      const bottlesNum = traysNum;
+        const traysNum =
+          job.traysOverride >= 1 && job.rows.length === 1
+            ? job.traysOverride
+            : Math.max(1, Math.ceil(sr.plants / cavityNum));
+        const bottlesNum = traysNum;
 
-      const secondaryInwardEntry = {
-        secondaryInwardDate,
-        numberOfBottles: bottlesNum,
-        size: sr.size,
-        cavity: cavityNum,
-        numberOfTrays: traysNum,
-        totalQuantity: sr.plants,
-        availableQuantity: sr.plants,
-        pollyhouse: String(pollyhouse).trim(),
-        laboursEngaged,
-        transferStatus: "available",
-        dateOfDispatch: rowDispatchDate ?? dateOfDispatch,
-        remarks: remarksStr || `Direct lagwad · ${sr.size}`,
-        ...(importTag ? { importSource: importTag } : {}),
-        ...(rowExpectedReady ? { expectedReadyDate: rowExpectedReady } : {}),
-      };
+        const secondaryInwardEntry = {
+          secondaryInwardDate,
+          numberOfBottles: bottlesNum,
+          size: sr.size,
+          cavity: cavityNum,
+          numberOfTrays: traysNum,
+          totalQuantity: sr.plants,
+          availableQuantity: sr.plants,
+          pollyhouse: job.pollyhouse,
+          laboursEngaged,
+          transferStatus: "available",
+          dateOfDispatch: rowDispatchDate ?? job.dateOfDispatch,
+          remarks: remarksStr || `Direct lagwad · ${sr.size}`,
+          ...(importTag ? { importSource: importTag } : {}),
+          ...(sizeDaysUsed > 0 ? { readyDays: sizeDaysUsed } : {}),
+          ...(rowExpectedReady ? { expectedReadyDate: rowExpectedReady } : {}),
+        };
 
-      plantOutward.secondaryInward.push(secondaryInwardEntry);
-      const pushed =
-        plantOutward.secondaryInward[plantOutward.secondaryInward.length - 1];
-      created.push({
-        size: sr.size,
-        plants: sr.plants,
-        secondaryInwardId: String(pushed._id),
-        expectedReadyDate: rowExpectedReady,
-      });
+        plantOutward.secondaryInward.push(secondaryInwardEntry);
+        const pushed =
+          plantOutward.secondaryInward[plantOutward.secondaryInward.length - 1];
+        created.push({
+          size: sr.size,
+          plants: sr.plants,
+          pollyhouse: job.pollyhouse,
+          secondaryInwardId: String(pushed._id),
+          expectedReadyDate: rowExpectedReady,
+        });
+      }
     }
 
     await plantOutward.save({ session, validateModifiedOnly: true });
@@ -4636,7 +4679,7 @@ const secondaryDirectLagwad = catchAsync(async (req, res, next) => {
       plantOutward,
       batchDocForReady,
       expectedReadyDate: null,
-      pollyhouse,
+      pollyhouse: shedJobs[0]?.pollyhouse || pollyhouse,
       performedBy,
       created,
     });
@@ -4647,6 +4690,10 @@ const secondaryDirectLagwad = catchAsync(async (req, res, next) => {
       generateResponse("Success", "Direct secondary lagwad recorded", {
         batchId: String(batchId),
         totalPlants,
+        sheds: shedJobs.map((j) => ({
+          pollyhouse: j.pollyhouse,
+          plants: j.plants,
+        })),
         created,
         standalone: true,
       })
@@ -4924,39 +4971,14 @@ const secondaryInwardToSecondaryOutward = catchAsync(async (req, res, next) => {
       ...(photoList.length > 0 ? { evidencePhotoUrls: photoList } : {}),
     };
 
-    const newSecondaryInwardStatus =
-      secondaryInward.availableQuantity - calculatedTotalQuantity === 0
-        ? "fully_transferred"
-        : "partially_transferred";
-
-    const updatedDoc = await PlantOutward.findOneAndUpdate(
-      { batchId, "secondaryInward._id": secondaryInwardId },
-      {
-        $push: {
-          secondaryOutward: secondaryOutwardEntry,
-          "secondaryInward.$.transferHistory": transferHistory,
-        },
-        $set: {
-          "secondaryInward.$.transferStatus": newSecondaryInwardStatus,
-          "secondaryInward.$.availableQuantity":
-            secondaryInward.availableQuantity - calculatedTotalQuantity,
-        },
-      },
-      { new: true, session, runValidators: true }
-    );
-
-    const outArr = updatedDoc?.secondaryOutward || [];
-    const newSo = outArr[outArr.length - 1];
-    if (!newSo?._id) {
-      throw new AppError("Could not resolve new secondary outward id for availability ledger", 500);
-    }
-
     const outPerformedBy = req.user?._id || req.user?.id;
     const performedByOid = mongoose.isValidObjectId(String(outPerformedBy))
       ? outPerformedBy
       : undefined;
 
     let syncApplied = 0;
+    let loadSourceSlotId = siPlain?.linkedBookingSlotId || null;
+    let syncedBeforeBurn = Math.max(0, Number(siPlain.slotStockSyncedPlants) || 0);
     try {
       const syncResult = await syncSecondaryInwardSlotStockAdd({
         session,
@@ -4970,24 +4992,79 @@ const secondaryInwardToSecondaryOutward = catchAsync(async (req, res, next) => {
         performedBy: performedByOid,
       });
       syncApplied = syncResult?.applied ?? 0;
-      const siForSubtract = {
-        ...siPlain,
-        linkedBookingSlotId:
-          syncResult?.slotId || siPlain.linkedBookingSlotId || null,
-        slotStockSyncedPlants:
-          (Number(siPlain.slotStockSyncedPlants) || 0) + syncApplied,
-      };
-      await subtractSecondaryInwardSlotStock({
+      loadSourceSlotId =
+        syncResult?.slotId || siPlain.linkedBookingSlotId || loadSourceSlotId;
+      syncedBeforeBurn += syncApplied;
+    } catch (syncErr) {
+      console.error(
+        "[secondaryShedSlotStock] outward sync FAILED:",
+        syncErr?.message || syncErr
+      );
+      throw syncErr;
+    }
+
+    const dual = planDualStockOutflow({
+      availableQuantity: secondaryInward.availableQuantity,
+      slotStockSyncedPlants: syncedBeforeBurn,
+      quantity: calculatedTotalQuantity,
+    });
+    const newSecondaryInwardStatus =
+      dual.newAvail === 0 ? "fully_transferred" : "partially_transferred";
+
+    const updatedDoc = await PlantOutward.findOneAndUpdate(
+      { batchId, "secondaryInward._id": secondaryInwardId },
+      {
+        $push: {
+          secondaryOutward: secondaryOutwardEntry,
+          "secondaryInward.$.transferHistory": transferHistory,
+        },
+        $set: {
+          "secondaryInward.$.transferStatus": newSecondaryInwardStatus,
+          "secondaryInward.$.availableQuantity": dual.newAvail,
+          "secondaryInward.$.slotStockSyncedPlants": dual.newSynced,
+        },
+      },
+      { new: true, session, runValidators: true }
+    );
+
+    const outArr = updatedDoc?.secondaryOutward || [];
+    const newSo = outArr[outArr.length - 1];
+    if (!newSo?._id) {
+      throw new AppError("Could not resolve new secondary outward id for availability ledger", 500);
+    }
+
+    try {
+      const subResult = await subtractSecondaryInwardSlotStock({
         session,
         batchId,
         secondaryInwardId,
         batchLean: batchDoc,
-        siPlain: siForSubtract,
+        siPlain: {
+          ...siPlain,
+          linkedBookingSlotId: loadSourceSlotId || null,
+          slotStockSyncedPlants: dual.newSynced,
+          availableQuantity: dual.newAvail,
+        },
         quantity: calculatedTotalQuantity,
         performedBy: performedByOid,
+        syncedAlreadyApplied: true,
       });
+      if (
+        loadSourceSlotId &&
+        subResult?.skipped &&
+        subResult.skipped !== "no_actual_ready"
+      ) {
+        throw new AppError(
+          `Slot ready deduct skipped (${subResult.skipped}) for slot ${loadSourceSlotId}`,
+          500
+        );
+      }
     } catch (slotErr) {
-      console.warn("[secondaryShedSlotStock] outward sync:", slotErr?.message || slotErr);
+      console.error(
+        "[secondaryShedSlotStock] outward subtract FAILED:",
+        slotErr?.message || slotErr
+      );
+      throw slotErr;
     }
 
     await recordSecondaryOutwardOnLedger(session, {
@@ -5031,7 +5108,11 @@ const secondaryInwardToSecondaryOutward = catchAsync(async (req, res, next) => {
         newOrderStatus = "DISPATCH_PROCESS";
       }
       if (canAssignDc) {
-        const ensured = await ensureOfficialDcSetFields(linkedOrderDoc, session);
+        const ensured = await assignDispatchChallanFields(
+          linkedOrderDoc,
+          linkedDispatchDoc,
+          session
+        );
         officialSet = ensured.setFields;
         officialPrimary = ensured.primaryLabel;
       }
@@ -5561,6 +5642,19 @@ const getSecondaryInwardById = catchAsync(async (req, res, next) => {
 
 /** PENDING / IN_TRANSIT / LOADED vehicle dispatches for secondary shed fulfillment UI (paginated). */
 const getSecondaryVehicleDispatches = catchAsync(async (req, res) => {
+  const assignedToUserId = isDispatchEmployee(req.user) ? req.user._id : "";
+  if (String(req.query.days || "") === "1") {
+    const days = await listDispatchDayCounts({
+      search: req.query.search,
+      status: req.query.status,
+      from: req.query.from,
+      to: req.query.to,
+      assignedToUserId,
+    });
+    return res
+      .status(200)
+      .json(generateResponse("Success", "Dispatch days", days, undefined));
+  }
   const payload = await listSecondaryVehicleDispatches({
     page: req.query.page,
     limit: req.query.limit,
@@ -5569,6 +5663,7 @@ const getSecondaryVehicleDispatches = catchAsync(async (req, res) => {
     date: req.query.date,
     from: req.query.from,
     to: req.query.to,
+    assignedToUserId,
   });
   res
     .status(200)
@@ -6259,21 +6354,32 @@ const postSecondaryVehicleLoad = catchAsync(async (req, res, next) => {
 
   const sowSels = Array.isArray(sowReadySelections) ? sowReadySelections : [];
   const batchSels = Array.isArray(sowBatchSelections) ? sowBatchSelections : [];
-  const isSowReady =
-    source === "SOW_READY" ||
-    batchSels.length > 0 ||
-    sowSels.some((s) => s?.slotId && Number(s?.plants) > 0);
+  const pendingFiles = Array.isArray(req.files) ? req.files : [];
+  const deferFlag = body?.deferAdminWhatsApp;
+  const deferAdminWhatsApp =
+    pendingFiles.length > 0 ||
+    deferFlag === true ||
+    deferFlag === 1 ||
+    deferFlag === "1" ||
+    deferFlag === "true";
+  const loadPath = resolveSecondaryVehicleLoadPath({
+    source,
+    sowBatchSelections: batchSels,
+    sowReadySelections: sowSels,
+    inwardSelections,
+  });
 
   let result;
-  if (batchSels.length > 0) {
+  if (loadPath === "sow_batch") {
     result = await executeSowBatchVehicleLoad({
       dispatchId,
       plantRowIndex,
       sowBatchSelections: batchSels,
       remarks,
       performedBy,
+      deferAdminWhatsApp,
     });
-  } else if (isSowReady) {
+  } else if (loadPath === "sow_ready") {
     result = await executeSowReadyVehicleLoad({
       dispatchId,
       plantRowIndex,
@@ -6295,14 +6401,15 @@ const postSecondaryVehicleLoad = catchAsync(async (req, res, next) => {
       remarks,
       performedBy,
       directShedLoad:
-        Boolean(directShedLoad) || source === "SHED_DISPATCH",
+        loadPath === "shed" &&
+        (Boolean(directShedLoad) || source === "SHED_DISPATCH" || source === "SOW_READY"),
       collectSuggestionsFn: collectSecondaryInwardSuggestionsForPlantSubtype,
       collectSuggestionsByIdsFn: collectSecondaryInwardSuggestionsByIds,
+      deferAdminWhatsApp,
     });
   }
 
   // Photos must not block the load response — upload after 200.
-  const pendingFiles = Array.isArray(req.files) ? req.files : [];
   if (pendingFiles.length) {
     const photoDispatchId = dispatchId;
     const photoPlants = result?.totalLoaded;
@@ -6315,9 +6422,23 @@ const postSecondaryVehicleLoad = catchAsync(async (req, res, next) => {
         plantsLoaded: photoPlants,
         remarks: photoRemarks,
         performedBy: photoBy,
-      }).catch((err) =>
-        console.error("[vehicleLoad] deferred photos failed:", err?.message || err)
-      );
+      })
+        .then(() =>
+          Dispatch.findById(photoDispatchId)
+            .select("transportId vehicleNumber driverName")
+            .lean()
+        )
+        .then((doc) => {
+          if (!doc) return;
+          scheduleAdminLoadWhatsApp(doc, {
+            plants: photoPlants,
+            detail: photoRemarks,
+            photos: pendingFiles,
+          });
+        })
+        .catch((err) =>
+          console.error("[vehicleLoad] deferred photos failed:", err?.message || err)
+        );
     });
   }
 

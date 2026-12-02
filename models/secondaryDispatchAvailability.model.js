@@ -5,7 +5,7 @@ const fifoLineSchema = new Schema(
     secondaryInwardId: { type: Schema.Types.ObjectId, required: true },
     plantOutwardId: { type: Schema.Types.ObjectId, required: true },
     secondaryInwardDate: { type: Date, required: true },
-    remainingPlants: { type: Number, required: true, min: 0 },
+    remainingPlants: { type: Number, required: true },
     initialPlants: { type: Number, required: true, min: 1 },
     size: { type: String, enum: ["R1", "R2", "R3"], required: false },
   },
@@ -17,8 +17,8 @@ const availabilityTrailSchema = new Schema(
     action: { type: String, required: true },
     activityName: { type: String, required: true },
     quantity: { type: Number, required: true, min: 0 },
-    previousTotalAvailable: { type: Number, required: true, min: 0 },
-    newTotalAvailable: { type: Number, required: true, min: 0 },
+    previousTotalAvailable: { type: Number, required: true },
+    newTotalAvailable: { type: Number, required: true },
     reason: { type: String, default: "" },
     plantOutwardId: { type: Schema.Types.ObjectId },
     secondaryInwardId: { type: Schema.Types.ObjectId },
@@ -43,7 +43,7 @@ const secondaryDispatchAvailabilitySchema = new Schema(
       ref: "PlantOutward",
       required: true,
     },
-    totalAvailablePlants: { type: Number, default: 0, min: 0 },
+    totalAvailablePlants: { type: Number, default: 0 },
     fifoLines: { type: [fifoLineSchema], default: [] },
     availabilityTrail: { type: [availabilityTrailSchema], default: [] },
   },
@@ -52,7 +52,7 @@ const secondaryDispatchAvailabilitySchema = new Schema(
 
 secondaryDispatchAvailabilitySchema.methods.recalcTotal = function recalcTotal() {
   this.totalAvailablePlants = (this.fifoLines || []).reduce(
-    (sum, line) => sum + Math.max(0, Number(line.remainingPlants) || 0),
+    (sum, line) => sum + (Number(line.remainingPlants) || 0),
     0,
   );
   return this.totalAvailablePlants;

@@ -2,7 +2,18 @@ import generateResponse from "../utility/responseFormat.js";
 import catchAsync from "../utility/catchAsync.js";
 import AppError from "../utility/appError.js";
 import Dispatch from "../models/dispatch.model.js";
-import { buildDispatchCreatedAtFilter } from "../utility/dispatchListQuery.js";
+import {
+  buildDispatchCreatedAtFilter,
+  CLOSED_TRANSPORT_STATUSES,
+  constrainDispatchIds,
+} from "../utility/dispatchListQuery.js";
+import {
+  DISPATCH_LIST_SELECT,
+  DISPATCH_LIST_SUMMARY_SELECT,
+  ensureDispatchListIndexes,
+  filterDispatchIdsWithOpenDue,
+  hydrateDispatchesForList,
+} from "../services/dispatchListHydrate.service.js";
 import Order from "../models/order.model.js";
 import Farmer from "../models/farmer.model.js";
 import AgriSalesOrder from "../models/agriSalesOrder.model.js";
@@ -12,8 +23,11 @@ import mongoose from "mongoose";
 import PlantCms from "../models/plantCms.model.js";
 import Tray from "../models/tray.model.js";
 import { calculateDispatchCrates } from "../services/dispatchTargetBuilder.service.js";
+import { crateTotalsMatchBilledQuantity } from "../utility/packCratesFromOrder.js";
 import Vehicle from "../models/vehicleModel.model.js";
 import VehicleDriver from "../models/vehicleDriver.model.js";
+import VehicleOwner from "../models/vehicleOwner.model.js";
+import DriverPayment from "../models/driverPayment.model.js";
 import Trip from "../models/trip.model.js";
 import { allocateTripNumber } from "../utility/tripNumber.js";
 import { saveTentative, finalizeSlip } from "../services/freightSlip.service.js";
@@ -29,6 +43,7 @@ import {
   canDispatchBeyondRemaining,
   dispatchExtraQtyForRequest,
 } from "../utility/dispatchOrderStatus.util.js";
+import { voidDcWhenDispatchLeavesOrder } from "../services/voidDeliveryChallan.service.js";
 import {
   syncFarmerPlantLedgerForOrderUpdate,
   roundMoney,
@@ -45,7 +60,7 @@ import {
   sumCollectedFromNewPaymentSubdocs,
 } from "../utils/dispatchCompleteOrderPayments.js";
 import { normalizeFreightInput, resolveFarmerFreightShare } from "../utils/orderFreight.js";
-import { ensureOfficialDcSetFields } from "../services/officialDeliveryChallan.service.js";
+import { assignDispatchChallanFields } from "../services/ensureOrderDcForChallan.service.js";
 import {
   ensureOfficialInvoiceSetFields,
   normalizeInvoiceNumberOverrides,
@@ -77,6 +92,7 @@ import {
   emitPlantOrderUpdateEvents,
 } from "../utils/orderEventDualWrite.js";
 import { rebuildDispatchTargets } from "../services/dispatchTargetBuilder.service.js";
+import { applyCreateDispatchOrderUpdates } from "../services/createDispatchOrderBulkUpdate.service.js";
 import { syncDispatchTransportStatusAfterShedChange } from "../services/secondaryVehicleLoad.service.js";
 import {
   schedulePendingDispatchWhatsAppForVehicle,
@@ -291,55 +307,78 @@ const validateQuantities = (plantsDetails) => {
       continue;
     }
 
-    // Office / AT_SHED_LOAD dispatch — validate crates (ignore empty/zero pickup stubs)
-    if (plantQty > 0) {
+    // Office dispatch — crate plantCount includes free plants on full crates.
+    // plant.quantity stays the billed order qty.
+    if (plantQty > 0 && !crateTotalsMatchBilledQuantity(plantQty, crates)) {
       const cratePlantTotal = sumCratePlantCount(crates);
-      if (cratePlantTotal !== plantQty) {
-        throw new AppError(
-          `Crate plant total (${cratePlantTotal}) doesn't match plant quantity (${plantQty}) for ${plant.name}`,
-          400
-        );
-      }
+      throw new AppError(
+        `Crate plant total (${cratePlantTotal}) doesn't match plant quantity (${plantQty}) for ${plant.name}`,
+        400
+      );
     }
   }
 };
 
-// Generate unique transport ID with max attempts to prevent infinite recursion
-const generateTransportId = async (attempts = 0) => {
-  const maxAttempts = 10;
-  
-  if (attempts >= maxAttempts) {
-    throw new AppError('Unable to generate unique transport ID after multiple attempts', 500);
-  }
-  
-  // Get the maximum transportId and increment
-  // Get all dispatches and find the max numeric transportId
-  const dispatches = await Dispatch.find({ transportId: { $exists: true, $ne: null } })
-    .select('transportId')
+/** Highest numeric transportId. Used only when the newest row is not numeric. */
+const maxNumericTransportId = async () => {
+  const [row] = await Dispatch.aggregate([
+    {
+      $group: {
+        _id: null,
+        maxId: {
+          $max: {
+            $convert: {
+              input: "$transportId",
+              to: "long",
+              onError: 0,
+              onNull: 0,
+            },
+          },
+        },
+      },
+    },
+  ]);
+  const maxId = Number(row?.maxId);
+  return Number.isFinite(maxId) && maxId > 0 ? maxId : 0;
+};
+
+/**
+ * Next transportId from recent dispatches (indexed createdAt), not a full collection load.
+ * Instant rows use INSTANT-* ids, so the single newest row is often not numeric.
+ * Unique index on transportId rejects a race; a few exists() probes walk past collisions.
+ */
+const generateTransportId = async () => {
+  const recent = await Dispatch.find({ isDeleted: false })
+    .sort({ createdAt: -1 })
+    .select("transportId")
+    .limit(40)
     .lean();
-  
-  let maxId = 0;
-  if (dispatches.length > 0) {
-    const numericIds = dispatches
-      .map(d => parseInt(d.transportId, 10))
-      .filter(id => !isNaN(id));
-    
-    if (numericIds.length > 0) {
-      maxId = Math.max(...numericIds);
-    }
+
+  let base = 0;
+  for (const row of recent) {
+    const id = String(row?.transportId || "").trim();
+    if (!/^\d+$/.test(id)) continue;
+    const n = Number(id);
+    if (n > base) base = n;
   }
-  
-  const newTransportId = (maxId + 1).toString();
-  
-  // Double-check that this ID doesn't exist (race condition handling)
-  const exists = await Dispatch.findOne({ transportId: newTransportId });
-  
-  if (exists) {
-    // If it exists, recursively try next number
-    return generateTransportId(attempts + 1);
+  if (!base) {
+    base = await maxNumericTransportId();
   }
-  
-  return newTransportId;
+
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const candidate = String(base + 1 + attempt);
+    const taken = await Dispatch.exists({ transportId: candidate });
+    if (!taken) return candidate;
+  }
+
+  base = await maxNumericTransportId();
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const candidate = String(base + 1 + attempt);
+    const taken = await Dispatch.exists({ transportId: candidate });
+    if (!taken) return candidate;
+  }
+
+  throw new AppError("Unable to generate unique transport ID after multiple attempts", 500);
 };
 
 /** Defer DISPATCHED + DC while linked Ram Agri inputs are still PENDING_LOAD. */
@@ -409,8 +448,9 @@ const markLinkedAgriLoadedForDispatch = async ({
 };
 
 const createDispatch = catchAsync(async (req, res, next) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
+  const startedAt = Date.now();
+  let session = null;
+  let committed = false;
 
   req._orderEditAlertQueue = [];
   const voiceFeedbackOrderIds = [];
@@ -443,156 +483,134 @@ const createDispatch = catchAsync(async (req, res, next) => {
     delete dispatchRequest.freightSlip;
     delete dispatchRequest.freightSlipId;
 
-    if (
+    const groupIdOk =
       readyDispatchGroupId &&
-      mongoose.isValidObjectId(String(readyDispatchGroupId))
-    ) {
-      const fleetGroup = await ReadyDispatchGroup.findById(readyDispatchGroupId).lean();
-      if (fleetGroup) {
-        if (!dispatchRequest.vehicleId && fleetGroup.vehicleId) {
-          dispatchRequest.vehicleId = fleetGroup.vehicleId;
-        }
-        if (!dispatchRequest.driverId && fleetGroup.driverId) {
-          dispatchRequest.driverId = fleetGroup.driverId;
-        }
-        if (!dispatchRequest.ownerId && fleetGroup.ownerId) {
-          dispatchRequest.ownerId = fleetGroup.ownerId;
-        }
-        dispatchRequest.vehicleName =
-          dispatchRequest.vehicleName || fleetGroup.vehicleName || "";
-        dispatchRequest.vehicleNumber =
-          dispatchRequest.vehicleNumber || fleetGroup.vehicleNumber || "";
-        dispatchRequest.driverName =
-          dispatchRequest.driverName || fleetGroup.driverName || "";
-        dispatchRequest.driverMobile =
-          dispatchRequest.driverMobile || fleetGroup.driverMobile || "";
-        dispatchRequest.routeId =
-          dispatchRequest.routeId || fleetGroup.routeId || "";
-        dispatchRequest.routeNotes =
-          dispatchRequest.routeNotes || fleetGroup.routeNotes || "";
-        dispatchRequest.driverRemark =
-          dispatchRequest.driverRemark || fleetGroup.driverRemark || "";
-        dispatchRequest.vehicleRemark =
-          dispatchRequest.vehicleRemark || fleetGroup.vehicleRemark || "";
-        if (!dispatchRequest.name?.trim()) {
-          dispatchRequest.name =
-            fleetGroup.notes?.trim() || fleetGroup.groupCode || "";
-        }
+      mongoose.isValidObjectId(String(readyDispatchGroupId));
+
+    // Reads that do not need the transaction. Transport id used to load every dispatch row.
+    const [fleetGroup, pendingLinkedAgriOrders, transportId] = await Promise.all([
+      groupIdOk
+        ? ReadyDispatchGroup.findById(readyDispatchGroupId).lean()
+        : Promise.resolve(null),
+      getPendingLinkedAgriLoads(dispatchRequest.orderIds),
+      generateTransportId(),
+    ]);
+
+    if (fleetGroup) {
+      if (!dispatchRequest.vehicleId && fleetGroup.vehicleId) {
+        dispatchRequest.vehicleId = fleetGroup.vehicleId;
+      }
+      if (!dispatchRequest.driverId && fleetGroup.driverId) {
+        dispatchRequest.driverId = fleetGroup.driverId;
+      }
+      if (!dispatchRequest.ownerId && fleetGroup.ownerId) {
+        dispatchRequest.ownerId = fleetGroup.ownerId;
+      }
+      dispatchRequest.vehicleName =
+        dispatchRequest.vehicleName || fleetGroup.vehicleName || "";
+      dispatchRequest.vehicleNumber =
+        dispatchRequest.vehicleNumber || fleetGroup.vehicleNumber || "";
+      dispatchRequest.driverName =
+        dispatchRequest.driverName || fleetGroup.driverName || "";
+      dispatchRequest.driverMobile =
+        dispatchRequest.driverMobile || fleetGroup.driverMobile || "";
+      dispatchRequest.routeId =
+        dispatchRequest.routeId || fleetGroup.routeId || "";
+      dispatchRequest.routeNotes =
+        dispatchRequest.routeNotes || fleetGroup.routeNotes || "";
+      dispatchRequest.driverRemark =
+        dispatchRequest.driverRemark || fleetGroup.driverRemark || "";
+      dispatchRequest.vehicleRemark =
+        dispatchRequest.vehicleRemark || fleetGroup.vehicleRemark || "";
+      if (!dispatchRequest.name?.trim()) {
+        dispatchRequest.name =
+          fleetGroup.notes?.trim() || fleetGroup.groupCode || "";
       }
     }
 
-    // ── Auto-populate driverName / vehicleName from CMS when IDs are provided ──
-    if (dispatchRequest.vehicleId && mongoose.isValidObjectId(String(dispatchRequest.vehicleId))) {
-      const vehicle = await Vehicle.findById(dispatchRequest.vehicleId).lean();
-      if (vehicle) {
-        dispatchRequest.vehicleName = dispatchRequest.vehicleName || vehicle.name || "";
-        dispatchRequest.vehicleNumber = dispatchRequest.vehicleNumber || vehicle.number || "";
-        if (!dispatchRequest.ownerId && vehicle.ownerId) {
-          dispatchRequest.ownerId = vehicle.ownerId;
-        }
-        if (!dispatchRequest.driverName) {
-          dispatchRequest.driverName = vehicle.driverName || "";
-          dispatchRequest.driverMobile = dispatchRequest.driverMobile || vehicle.driverMobile || "";
-        }
+    const [vehicle, driver] = await Promise.all([
+      dispatchRequest.vehicleId &&
+      mongoose.isValidObjectId(String(dispatchRequest.vehicleId))
+        ? Vehicle.findById(dispatchRequest.vehicleId)
+            .select("name number ownerId driverName driverMobile")
+            .lean()
+        : Promise.resolve(null),
+      dispatchRequest.driverId &&
+      mongoose.isValidObjectId(String(dispatchRequest.driverId))
+        ? VehicleDriver.findById(dispatchRequest.driverId)
+            .select("name mobile")
+            .lean()
+        : Promise.resolve(null),
+    ]);
+
+    if (vehicle) {
+      dispatchRequest.vehicleName = dispatchRequest.vehicleName || vehicle.name || "";
+      dispatchRequest.vehicleNumber = dispatchRequest.vehicleNumber || vehicle.number || "";
+      if (!dispatchRequest.ownerId && vehicle.ownerId) {
+        dispatchRequest.ownerId = vehicle.ownerId;
+      }
+      if (!dispatchRequest.driverName) {
+        dispatchRequest.driverName = vehicle.driverName || "";
+        dispatchRequest.driverMobile = dispatchRequest.driverMobile || vehicle.driverMobile || "";
       }
     }
-    if (dispatchRequest.driverId && mongoose.isValidObjectId(String(dispatchRequest.driverId))) {
-      const driver = await VehicleDriver.findById(dispatchRequest.driverId).lean();
-      if (driver) {
-        dispatchRequest.driverName = dispatchRequest.driverName || driver.name || "";
-        dispatchRequest.driverMobile = dispatchRequest.driverMobile || driver.mobile || "";
-      }
+    if (driver) {
+      dispatchRequest.driverName = dispatchRequest.driverName || driver.name || "";
+      dispatchRequest.driverMobile = dispatchRequest.driverMobile || driver.mobile || "";
     }
-    // ──────────────────────────────────────────────────────────────────────────
+
+    dispatchRequest.transportId = transportId;
+
+    session = await mongoose.startSession();
+    session.startTransaction();
+
+    const requestedDetails = Array.isArray(dispatchRequest.orderDispatchDetails)
+      ? dispatchRequest.orderDispatchDetails
+      : [];
+    const orderIdStrings = [
+      ...new Set(
+        [...(dispatchRequest.orderIds || []), ...requestedDetails.map((d) => d.orderId)]
+          .filter(Boolean)
+          .map(String)
+      ),
+    ];
+    const loadedOrders = orderIdStrings.length
+      ? await Order.find({ _id: { $in: orderIdStrings } })
+          .populate({
+            path: "plantName",
+            select: "name subtypes.name freePlantsPerCrate",
+          })
+          .session(session)
+          .lean()
+      : [];
 
     // BE recalculates crate/plant targets; office shade assignments kept from client.
-    await rebuildDispatchTargets({ dispatchRequest, session });
+    await rebuildDispatchTargets({
+      dispatchRequest,
+      session,
+      orders: loadedOrders,
+    });
     validateQuantities(dispatchRequest.plantsDetails);
-    const pendingLinkedAgriOrders = await getPendingLinkedAgriLoads(dispatchRequest.orderIds);
-    const pendingLinkedNurseryOrderIds = new Set(
-      pendingLinkedAgriOrders
-        .map((o) => String(o?.linkedNurseryOrderId || "").trim())
-        .filter(Boolean)
-    );
-    dispatchRequest.transportId = await generateTransportId();
 
     const dispatch = await Dispatch.create([dispatchRequest], { session });
 
     const splitDetails = Array.isArray(dispatchRequest.orderDispatchDetails)
       ? dispatchRequest.orderDispatchDetails
       : [];
+    const orderById = new Map(loadedOrders.map((order) => [String(order._id), order]));
 
-    const ordersForSplit = [];
-    for (const od of splitDetails) {
-      ordersForSplit.push(await Order.findById(od.orderId).session(session));
-    }
-
-    // Handle partial/split dispatches if orderDispatchDetails is provided
+    // One bulkWrite for every order. Same qty, status, and history as the per-order path.
     if (splitDetails.length > 0) {
-      // Update each order individually with dispatch details
-      for (let i = 0; i < splitDetails.length; i++) {
-        const orderDispatch = splitDetails[i];
-        const order = ordersForSplit[i];
-
-        if (!order) {
-          throw new AppError(`Order not found: ${orderDispatch.orderId}`, 404);
-        }
-
-        // Validate dispatch quantity
-        const { currentRemaining } = assertDispatchQuantityAllowed(
-          order,
-          orderDispatch.dispatchQuantity,
-          req
-        );
-
-        const dispatchQty = Number(orderDispatch.dispatchQuantity) || 0;
-        let extraPlants = 0;
-        if (canDispatchBeyondRemaining(req) && dispatchQty > currentRemaining) {
-          extraPlants = dispatchQty - currentRemaining;
-        }
-
-        // Update remainingPlants (may go negative for dispatch manager overflow)
-        const newRemainingPlants = currentRemaining - dispatchQty;
-        
-        // Reserve qty at create; official DISPATCHED + DC after secondary shed load.
-        let newStatus = orderStatusFromRemaining(order, newRemainingPlants);
-
-        const dispatchHistoryEntry = {
-          date: new Date(),
-          quantity: orderDispatch.dispatchQuantity,
-          dispatchId: dispatch[0]._id,
-          remainingAfterDispatch: newRemainingPlants,
-          processedBy: req.user ? req.user._id : null,
-          driverName: dispatchRequest.driverName || "",
-          vehicleName: dispatchRequest.vehicleName || "",
-        };
-
-        const setFields = {
-          remainingPlants: newRemainingPlants,
-          orderStatus: newStatus,
-          currentDispatchId: dispatch[0]._id,
-          ...(expectedNurseryGlobal ? { expectedNursery: expectedNurseryGlobal } : {}),
-        };
-        if (extraPlants > 0) {
-          setFields.additionalPlants = Number(order.additionalPlants || 0) + extraPlants;
-        }
-
-        // Update the order
-        const updatedOrder = await updateOrderWithLedgerSync({
-          orderId: orderDispatch.orderId,
-          existingDoc: order,
-          updateOperation: {
-            $set: setFields,
-            $push: {
-              dispatchHistory: dispatchHistoryEntry,
-            },
-          },
-          session,
-          userId: req.user?._id,
-          req,
-          contextLabel: "create_dispatch_split_update",
-        });
-      }
+      await applyCreateDispatchOrderUpdates({
+        rows: splitDetails,
+        orderById,
+        dispatchId: dispatch[0]._id,
+        expectedNursery: expectedNurseryGlobal,
+        driverName: dispatchRequest.driverName || "",
+        vehicleName: dispatchRequest.vehicleName || "",
+        req,
+        session,
+      });
     } else {
       // Legacy behavior: update all orders to DISPATCH_PROCESS (filter fixes previous status)
       await Order.updateMany(
@@ -654,6 +672,7 @@ const createDispatch = catchAsync(async (req, res, next) => {
     }
 
     await session.commitTransaction();
+    committed = true;
     fireOrderEditWhatsAppAlerts(
       req._orderEditAlertQueue,
       req.user?.name || req.user?.email || "Unknown"
@@ -678,25 +697,6 @@ const createDispatch = catchAsync(async (req, res, next) => {
     (async () => {
       try {
         const { sendLinkedAgriAlert } = await import("../services/whatsappAlertService.js");
-
-        // Resolve farmer / customer names from the dispatched order IDs
-        const allOrderIds = dispatchRequest.orderIds || [];
-        const farmerNames = [];
-        for (const oid of allOrderIds) {
-          try {
-            const o = await Order.findById(oid)
-              .populate("farmer", "name")
-              .populate("salesPerson", "name")
-              .lean();
-            if (!o) continue;
-            const name =
-              o?.farmer?.name ||
-              o?.orderFor?.name ||
-              o?.salesPerson?.name ||
-              String(oid);
-            if (name) farmerNames.push(name);
-          } catch (_) { /* skip individual lookup failure */ }
-        }
 
         const dispatchDocForAlert = dispatch[0]?.toObject ? dispatch[0].toObject() : dispatch[0];
         const resolvedVehicleName =
@@ -746,6 +746,7 @@ const createDispatch = catchAsync(async (req, res, next) => {
     );
     const responsePayload = {
       ...dispatchDoc,
+      createDurationMs: Date.now() - startedAt,
       ...(freightSlip ? { freightSlipId: freightSlip._id, freightSlip } : {}),
       linkedAgriLoadWarning:
         stillPendingLinkedAgri
@@ -763,12 +764,15 @@ const createDispatch = catchAsync(async (req, res, next) => {
             },
     };
 
-    try {
-      const { notifyDispatchCreated } = await import("../utility/dispatchFleetNotify.js");
-      notifyDispatchCreated(dispatchDoc, freightSlip);
-    } catch (e) {
-      console.error("dispatch notify createDispatch:", e?.message || e);
-    }
+    import("../utility/dispatchFleetNotify.js")
+      .then(({ notifyDispatchCreated }) => notifyDispatchCreated(dispatchDoc, freightSlip))
+      .catch((e) => console.error("dispatch notify createDispatch:", e?.message || e));
+
+    console.log("[createDispatch]", {
+      ms: responsePayload.createDurationMs,
+      orders: (dispatchRequest.orderIds || []).length,
+      transportId: dispatchRequest.transportId,
+    });
 
     res.status(201).json(
       generateResponse(
@@ -778,10 +782,16 @@ const createDispatch = catchAsync(async (req, res, next) => {
       )
     );
   } catch (error) {
-    await session.abortTransaction();
+    if (session && !committed) {
+      try {
+        await session.abortTransaction();
+      } catch (abortErr) {
+        console.error("createDispatch abort:", abortErr?.message || abortErr);
+      }
+    }
     next(error);
   } finally {
-    session.endSession();
+    if (session) session.endSession();
   }
 });
 
@@ -819,6 +829,14 @@ const applyDispatchCancelOrderRevert = async ({
     session,
     userId
   );
+  await voidDcWhenDispatchLeavesOrder({
+    order,
+    nextStatus: setFields.orderStatus,
+    dispatchId: dispatchOid,
+    userId,
+    session,
+    reason: contextLabel ? `dispatch:${contextLabel}` : "dispatch:cancel",
+  });
   setFields.currentDispatchId = nextCurrent ?? null;
 
   const updateOperation = { $set: setFields };
@@ -935,6 +953,69 @@ const findDispatchDocumentFlexible = async (idParam, session = null) => {
 };
 
 // Update dispatch controller — keeps Order docs in sync (remaining, history, status, ledger).
+/** Keep slip, trip, order history, and an unpaid driver bill on the new driver/vehicle. */
+async function syncDispatchFleetIdentity(updated, session) {
+  const dispatchOid = updated._id;
+  const driverName = updated.driverName || "";
+  const driverMobile = updated.driverMobile || "";
+  const vehicleName = updated.vehicleName || "";
+  const vehicleNumber = updated.vehicleNumber || "";
+  const vehicleId = updated.vehicleId || null;
+  const driverId = updated.driverId || null;
+  const ownerId = updated.ownerId || null;
+
+  await FreightSlip.updateMany(
+    { dispatchId: dispatchOid },
+    { $set: { driverName, driverMobile, vehicleName, vehicleNumber } },
+    { session }
+  );
+
+  const tripSet = {
+    driverName,
+    driverContact: driverMobile,
+    vehicleName,
+    vehicleNumber,
+  };
+  if (vehicleId) tripSet.vehicleId = vehicleId;
+  await Trip.updateMany({ dispatchId: dispatchOid }, { $set: tripSet }, { session });
+
+  const orderIds = (updated.orderIds || [])
+    .map((id) => (id && id._id ? id._id : id))
+    .filter(Boolean);
+  if (orderIds.length) {
+    await Order.updateMany(
+      { _id: { $in: orderIds } },
+      {
+        $set: {
+          "dispatchHistory.$[leg].driverName": driverName,
+          "dispatchHistory.$[leg].vehicleName": vehicleName,
+        },
+      },
+      { arrayFilters: [{ "leg.dispatchId": dispatchOid }], session }
+    );
+  }
+
+  const payment = await DriverPayment.findOne({ dispatchId: dispatchOid }).session(session);
+  const paid = Number(payment?.paidAmount) || 0;
+  const hasReceipts = Array.isArray(payment?.payments) && payment.payments.length > 0;
+  if (!payment || paid > 0 || hasReceipts) return;
+
+  let ownerName = "";
+  if (ownerId) {
+    const owner = await VehicleOwner.findById(ownerId).select("name").session(session).lean();
+    ownerName = owner?.name || "";
+  }
+  payment.vehicleId = vehicleId;
+  payment.vehicleName = vehicleName;
+  payment.vehicleNumber = vehicleNumber;
+  payment.ownerId = ownerId;
+  payment.ownerName = ownerName;
+  payment.driverId = driverId;
+  payment.driverName = driverName;
+  payment.driverMobile = driverMobile;
+  await payment.save({ session });
+}
+
 const updateDispatch = catchAsync(async (req, res, next) => {
   const { id } = req.params;
 
@@ -1186,7 +1267,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       let officialSet = {};
       let legInvoice = "";
       if (agriDcGuard.canAssignDc) {
-        const ensured = await ensureOfficialDcSetFields(order, session);
+        const ensured = await assignDispatchChallanFields(order, existing, session);
         officialSet = ensured.setFields;
         officialPrimary = ensured.primaryLabel;
       }
@@ -1298,7 +1379,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       let officialPrimary = null;
       let officialSet = {};
       if (agriDcGuard.canAssignDc) {
-        const ensured = await ensureOfficialDcSetFields(order, session);
+        const ensured = await assignDispatchChallanFields(order, existing, session);
         officialSet = ensured.setFields;
         officialPrimary = ensured.primaryLabel;
       }
@@ -1446,6 +1527,22 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       validateQuantities(rebuiltPlantsDetails);
     }
 
+    if (
+      raw.driverName !== undefined ||
+      raw.driverMobile !== undefined ||
+      raw.vehicleName !== undefined
+    ) {
+      nextOrderDispatchDetails = nextOrderDispatchDetails.map((row) => {
+        const plain = typeof row?.toObject === "function" ? row.toObject() : { ...row };
+        return {
+          ...plain,
+          ...(raw.driverName !== undefined ? { driverName: raw.driverName } : {}),
+          ...(raw.driverMobile !== undefined ? { driverMobile: raw.driverMobile } : {}),
+          ...(raw.vehicleName !== undefined ? { vehicleName: raw.vehicleName } : {}),
+        };
+      });
+    }
+
     const setPayload = {
       orderIds: effectiveNewIds.map((s) => new mongoose.Types.ObjectId(s)),
       orderDispatchDetails: nextOrderDispatchDetails,
@@ -1496,6 +1593,15 @@ const updateDispatch = catchAsync(async (req, res, next) => {
     }
 
     await syncAllOrdersVehicleLoadedFlag({ session, dispatchDoc: updated });
+    const fleetTouched =
+      raw.driverId !== undefined ||
+      raw.vehicleId !== undefined ||
+      raw.ownerId !== undefined ||
+      raw.driverName !== undefined ||
+      raw.vehicleName !== undefined;
+    if (fleetTouched) {
+      await syncDispatchFleetIdentity(updated, session);
+    }
     const removedOrderIds = oldOrderIds.filter((oid) => !newIdSet.has(String(oid)));
     if (removedOrderIds.length) {
       await Order.updateMany(
@@ -2073,7 +2179,7 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
     );
 
     const newRemainingPlants = Math.max(0, currentRemaining - qty);
-    const newStatus =
+    let newStatus =
       newRemainingPlants === 0
         ? "DISPATCHED"
         : newRemainingPlants < currentRemaining
@@ -2124,7 +2230,7 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
     });
     newStatus = agriDcGuard.orderStatus;
     if (agriDcGuard.canAssignDc) {
-      const ensured = await ensureOfficialDcSetFields(order, session);
+      const ensured = await assignDispatchChallanFields(order, dispatch, session);
       officialSet = ensured.setFields;
       officialPrimary = ensured.primaryLabel;
     }
@@ -2221,8 +2327,8 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
   }
 });
 
-/** Non-deleted dispatches (field may be absent on older rows). */
-const DISPATCH_NOT_DELETED = { isDeleted: { $ne: true }, isInstantPickup: { $ne: true } };
+/** Non-deleted dispatches (field may be absent on older rows). Includes instant pickups for Complete Orders. */
+const DISPATCH_NOT_DELETED = { isDeleted: { $ne: true } };
 
 /** Match dispatches by vehicle/driver fields or by farmer/order on any linked order. */
 async function resolveDispatchIdsForSearch(searchTrim) {
@@ -2321,14 +2427,17 @@ async function resolveDispatchIdsForSearch(searchTrim) {
   return [...idSet].map((id) => new mongoose.Types.ObjectId(id));
 }
 
-async function attachAgriLoadFlagsToDispatches(dispatches) {
-  const allOrderIds = [];
-  for (const d of dispatches) {
-    for (const o of d.orderIds || []) {
-      if (o?._id) allOrderIds.push(o._id);
+async function attachAgriLoadFlagsToDispatches(dispatches, pendingOrPromise) {
+  let pendingAgri = pendingOrPromise ? await pendingOrPromise : null;
+  if (!pendingAgri) {
+    const allOrderIds = [];
+    for (const d of dispatches) {
+      for (const o of d.orderIds || []) {
+        if (o?._id) allOrderIds.push(o._id);
+      }
     }
+    pendingAgri = await getPendingLinkedAgriLoads(allOrderIds);
   }
-  const pendingAgri = await getPendingLinkedAgriLoads(allOrderIds);
   const byNursery = new Map();
   for (const row of pendingAgri) {
     const nid = String(row.linkedNurseryOrderId || "");
@@ -2360,13 +2469,28 @@ const getDispatches = catchAsync(async (req, res, next) => {
       req.query.page != null ||
       req.query.limit != null ||
       String(req.query.paged || "") === "1";
+    const summaryList = ["1", "true"].includes(String(req.query.summary || "").toLowerCase());
+    const listSelect = summaryList ? DISPATCH_LIST_SUMMARY_SELECT : DISPATCH_LIST_SELECT;
 
     const searchTrim = String(req.query.search || "").trim();
-    const listFilter = { isDeleted: false, isInstantPickup: { $ne: true } };
+    const listFilter = { isDeleted: false };
     const createdAtFilter = buildDispatchCreatedAtFilter(req.query);
     if (createdAtFilter) listFilter.createdAt = createdAtFilter;
+    const excludeCompleted = ["1", "true"].includes(
+      String(req.query.excludeCompleted || "").toLowerCase()
+    );
+    // Dispatch-manager queue (open vehicles). Instant handovers are not a vehicle trip.
+    const excludeInstant =
+      ["1", "true"].includes(String(req.query.excludeInstant || "").toLowerCase()) ||
+      excludeCompleted;
+    const loadingTab = String(req.query.transportStatus || "").toUpperCase() === "PENDING";
     if (req.query.transportStatus) {
       listFilter.transportStatus = String(req.query.transportStatus);
+    } else if (excludeCompleted) {
+      listFilter.transportStatus = { $nin: CLOSED_TRANSPORT_STATUSES };
+    }
+    if (excludeInstant) {
+      listFilter.isInstantPickup = { $ne: true };
     }
     if (searchTrim) {
       const searchIds = await resolveDispatchIdsForSearch(searchTrim);
@@ -2390,479 +2514,107 @@ const getDispatches = catchAsync(async (req, res, next) => {
       listFilter._id = { $in: searchIds };
     }
 
-    let pagination = null;
-    let idSortHint = null;
-    let matchStage = { isDeleted: false, isInstantPickup: { $ne: true } };
-    if (createdAtFilter) matchStage.createdAt = createdAtFilter;
-
-    if (hasPaging) {
-      const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-      const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
-      const total = await Dispatch.countDocuments(listFilter);
-      const pages = Math.max(1, Math.ceil(total / limit) || 1);
-      pagination = { total, page, limit, pages };
-      const slice = await Dispatch.find(listFilter)
-        .sort({ createdAt: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .select("_id")
-        .lean();
-      const ids = slice.map((d) => d._id);
-      idSortHint = ids.map((x) => String(x));
-      if (!ids.length) {
-        return res
-          .status(200)
-          .json(
-            generateResponse("Success", "Dispatches fetched successfully", [], undefined, {
-              pagination,
-            })
-          );
-      }
-      matchStage = { isDeleted: false, _id: { $in: ids } };
-    }
-
-    // Perform the initial aggregation pipeline (optionally scoped to a page of dispatch ids)
-    const dispatches = await Dispatch.aggregate([
-      {
-        $match: matchStage,
-      },
-      // Initial sort by createdAt
-      {
-        $sort: { createdAt: -1 },
-      },
-      // Convert createdAt to date if not already
-      {
-        $addFields: {
-          createdAt: { $toDate: "$createdAt" },
-        },
-      },
-      // Expand the orderIds array
-      {
-        $unwind: "$orderIds",
-      },
-      // Lookup each order
-      {
-        $lookup: {
-          from: "orders",
-          localField: "orderIds",
-          foreignField: "_id",
-          as: "orderDetails",
-        },
-      },
-      // Unwind the looked up order
-      {
-        $unwind: "$orderDetails",
-      },
-      // Lookup all related data for the order
-      {
-        $lookup: {
-          from: "farmers",
-          localField: "orderDetails.farmer",
-          foreignField: "_id",
-          as: "farmerDetails",
-        },
-      },
-      {
-        $lookup: {
-          from: "users",
-          localField: "orderDetails.dealer",
-          foreignField: "_id",
-          as: "dealerDetails",
-        },
-      },
-      {
-        $lookup: {
-          from: "users",
-          localField: "orderDetails.salesPerson",
-          foreignField: "_id",
-          as: "salesPersonDetails",
-        },
-      },
-      {
-        $lookup: {
-          from: "plantcms",
-          localField: "orderDetails.plantName",
-          foreignField: "_id",
-          as: "plantDetails",
-        },
-      },
-      {
-        $lookup: {
-          from: "plantslots",
-          let: { bookingSlotId: "$orderDetails.bookingSlot" },
-          pipeline: [
-            { $unwind: "$subtypeSlots" },
-            { $unwind: "$subtypeSlots.slots" },
-            {
-              $match: {
-                $expr: { $eq: ["$subtypeSlots.slots._id", "$$bookingSlotId"] },
-              },
-            },
-            {
-              $project: {
-                _id: 0,
-                slotId: "$subtypeSlots.slots._id",
-                startDay: "$subtypeSlots.slots.startDay",
-                endDay: "$subtypeSlots.slots.endDay",
-                subtypeId: "$subtypeSlots.subtypeId",
-                month: "$subtypeSlots.slots.month",
-              },
-            },
-          ],
-          as: "bookingSlotDetails",
-        },
-      },
-      // Group back all the data while preserving original dates
-      {
-        $group: {
-          _id: "$_id",
-          name: { $first: "$name" },
-          transportId: { $first: "$transportId" },
-          driverName: { $first: "$driverName" },
-          vehicleName: { $first: "$vehicleName" },
-          plantsDetails: { $first: "$plantsDetails" },
-          orderDispatchDetails: { $first: "$orderDispatchDetails" },
-          returnedPlants: { $first: "$returnedPlants" },
-          damagedPlants: { $first: "$damagedPlants" },
-          transportStatus: { $first: "$transportStatus" },
-          deliveryChallanPdfUrl: { $first: "$deliveryChallanPdfUrl" },
-          deliveryChallanPdfGeneratedAt: { $first: "$deliveryChallanPdfGeneratedAt" },
-          completeInvoicePdfUrl: { $first: "$completeInvoicePdfUrl" },
-          completeInvoicePdfGeneratedAt: { $first: "$completeInvoicePdfGeneratedAt" },
-          createdAt: { $first: "$createdAt" }, // Keep as Date object
-          updatedAt: { $first: "$updatedAt" }, // Keep as Date object
-          orderIds: {
-            $push: {
-              _id: "$orderDetails._id",
-              order: "$orderDetails.orderId",
-              deliveryChallanInvoiceNumber: "$orderDetails.deliveryChallanInvoiceNumber",
-              officialDeliveryChallanNumber:
-                "$orderDetails.officialDeliveryChallanNumber",
-              officialNonBillableDeliveryChallanNumber: {
-                $ifNull: ["$orderDetails.officialNonBillableDeliveryChallanNumber", ""],
-              },
-              quantity: "$orderDetails.numberOfPlants",
-              remainingPlants: "$orderDetails.remainingPlants",
-              deliveryDate: "$orderDetails.deliveryDate", // Delivery date from order
-              rate: "$orderDetails.rate",
-              dealerOrder: "$orderDetails.dealerOrder",
-              payment: "$orderDetails.payment",
-              orderStatus: "$orderDetails.orderStatus",
-              paymentCompleted: "$orderDetails.paymentCompleted",
-              returnedPlants: "$orderDetails.returnedPlants",
-              damagedPlants: "$orderDetails.damagedPlants",
-              returnReason: "$orderDetails.returnReason",
-              quotaSource: "$orderDetails.quotaSource",
-              additionalPlants: "$orderDetails.additionalPlants",
-              numberOfPlants: "$orderDetails.numberOfPlants",
-              plantLineItems: { $ifNull: ["$orderDetails.plantLineItems", []] },
-              plantNameId: "$orderDetails.plantName",
-              plantSubtypeId: "$orderDetails.plantSubtype",
-              deliveryChallanInvoiceNumber: "$orderDetails.deliveryChallanInvoiceNumber",
-              officialDeliveryChallanNumber: "$orderDetails.officialDeliveryChallanNumber",
-              officialNonBillableDeliveryChallanNumber: {
-                $ifNull: ["$orderDetails.officialNonBillableDeliveryChallanNumber", ""],
-              },
-              deliveryChallanPdfUrl: { $ifNull: ["$orderDetails.deliveryChallanPdfUrl", ""] },
-              deliveryChallanPdfGeneratedAt: "$orderDetails.deliveryChallanPdfGeneratedAt",
-              deliveryChallanPdfHistory: { $ifNull: ["$orderDetails.deliveryChallanPdfHistory", []] },
-              plantDetails: {
-                name: { $arrayElemAt: ["$plantDetails.name", 0] },
-                variety: { $arrayElemAt: ["$plantDetails.variety", 0] },
-                type: { $arrayElemAt: ["$plantDetails.type", 0] },
-                subtype: { $arrayElemAt: ["$plantDetails.subtype", 0] },
-              },
-              farmerName: { $arrayElemAt: ["$farmerDetails.name", 0] },
-              contact: { $arrayElemAt: ["$farmerDetails.mobileNumber", 0] },
-              details: {
-                farmer: {
-                  name: { $arrayElemAt: ["$farmerDetails.name", 0] },
-                  mobileNumber: {
-                    $arrayElemAt: ["$farmerDetails.mobileNumber", 0],
-                  },
-                  village: { $arrayElemAt: ["$farmerDetails.village", 0] },
-                  talukaName: {
-                    $ifNull: [
-                      { $arrayElemAt: ["$farmerDetails.talukaName", 0] },
-                      { $arrayElemAt: ["$farmerDetails.taluka", 0] },
-                    ],
-                  },
-                  districtName: {
-                    $ifNull: [
-                      { $arrayElemAt: ["$farmerDetails.districtName", 0] },
-                      { $arrayElemAt: ["$farmerDetails.district", 0] },
-                    ],
-                  },
-                  stateName: {
-                    $ifNull: [
-                      { $arrayElemAt: ["$farmerDetails.stateName", 0] },
-                      { $arrayElemAt: ["$farmerDetails.state", 0] },
-                    ],
-                  },
-                  aadharNumber: { $arrayElemAt: ["$farmerDetails.aadharNumber", 0] },
-                  aadhaarNumber: { $arrayElemAt: ["$farmerDetails.aadhaarNumber", 0] },
-                },
-                contact: { $arrayElemAt: ["$farmerDetails.mobileNumber", 0] },
-                orderNotes: "$orderDetails.notes",
-                dealerOrder: "$orderDetails.dealerOrder",
-                plantLineItems: { $ifNull: ["$orderDetails.plantLineItems", []] },
-                dealer: {
-                  name: { $arrayElemAt: ["$dealerDetails.name", 0] },
-                  phoneNumber: { $arrayElemAt: ["$dealerDetails.phoneNumber", 0] },
-                  location: { $arrayElemAt: ["$dealerDetails.location", 0] },
-                  jobTitle: { $arrayElemAt: ["$dealerDetails.jobTitle", 0] },
-                },
-                payment: "$orderDetails.payment",
-                quotaSource: "$orderDetails.quotaSource",
-                orderid: "$orderDetails._id",
-                returnedPlants: "$orderDetails.returnedPlants",
-                damagedPlants: "$orderDetails.damagedPlants",
-                salesPerson: {
-                  name: { $arrayElemAt: ["$salesPersonDetails.name", 0] },
-                  phoneNumber: {
-                    $arrayElemAt: ["$salesPersonDetails.phoneNumber", 0],
-                  },
-                },
-                dispatchHistory: "$orderDetails.dispatchHistory",
-                deliveryChallanInvoiceNumber:
-                  "$orderDetails.deliveryChallanInvoiceNumber",
-                officialDeliveryChallanNumber:
-                  "$orderDetails.officialDeliveryChallanNumber",
-                officialNonBillableDeliveryChallanNumber: {
-                  $ifNull: ["$orderDetails.officialNonBillableDeliveryChallanNumber", ""],
-                },
-                bookingSlot: {
-                  startDay: {
-                    $arrayElemAt: ["$bookingSlotDetails.startDay", 0],
-                  },
-                  endDay: { $arrayElemAt: ["$bookingSlotDetails.endDay", 0] },
-                  month: { $arrayElemAt: ["$bookingSlotDetails.month", 0] },
-                  subtypeId: {
-                    $arrayElemAt: ["$bookingSlotDetails.subtypeId", 0],
-                  },
-                  _id: { $arrayElemAt: ["$bookingSlotDetails.slotId", 0] },
-                },
-              },
-            },
-          },
-        },
-      },
-      // Final sort to maintain order after grouping
-      {
-        $sort: { createdAt: -1 },
-      },
-    ]);
-
-    // Get all cavity IDs from all dispatches
-    const allCavityIds = [];
-    for (const dispatch of dispatches) {
-      for (const plant of dispatch.plantsDetails || []) {
-        // Get cavity IDs from pickup details
-        if (Array.isArray(plant.pickupDetails)) {
-          plant.pickupDetails.forEach((pickup) => {
-            if (pickup.cavity) {
-              allCavityIds.push(pickup.cavity);
-            }
-          });
-        }
-
-        // Get cavity IDs from crates
-        if (Array.isArray(plant.crates)) {
-          plant.crates.forEach((crate) => {
-            if (crate.cavity) {
-              allCavityIds.push(crate.cavity);
-            }
-          });
-        }
-      }
-    }
-
-    // Get unique cavity IDs
-    const uniqueCavityIds = [
-      ...new Set(allCavityIds.map((id) => id.toString())),
-    ];
-
-    // Fetch all trays in one go
-    const trays = await Tray.find({
-      _id: {
-        $in: uniqueCavityIds.map((id) => new mongoose.Types.ObjectId(id)),
-      },
-    }).lean();
-
-    // Create a lookup map
-    const trayMap = trays.reduce((map, tray) => {
-      map[tray._id.toString()] = tray;
-      return map;
-    }, {});
-
-    const plantNameIds = [
-      ...new Set(
-        dispatches.flatMap((d) =>
-          (d.orderIds || [])
-            .map((o) => o.plantNameId)
-            .filter(Boolean)
-            .map((id) => String(id))
-        )
-      ),
-    ];
-    const plantCmsById = new Map();
-    if (plantNameIds.length) {
-      const cmsRows = await PlantCms.find({
-        _id: { $in: plantNameIds.map((id) => new mongoose.Types.ObjectId(id)) },
-      })
-        .select("name subtypes")
-        .lean();
-      for (const row of cmsRows) {
-        plantCmsById.set(String(row._id), row);
-      }
-    }
-
-    const enrichListOrderPlantFields = (order) => {
-      const line0 = Array.isArray(order.plantLineItems) ? order.plantLineItems[0] : null;
-      const plantNameId = order.plantNameId || line0?.plantName;
-      const plantSubtypeId = order.plantSubtypeId || line0?.plantSubtype;
-      const cms = plantNameId ? plantCmsById.get(String(plantNameId)) : null;
-      const subtypeDoc = cms?.subtypes?.find(
-        (st) => String(st._id) === String(plantSubtypeId)
-      );
-      const plantName =
-        cms?.name ||
-        line0?.plantNameSnapshot ||
-        order.plantDetails?.name ||
-        "";
-      const subtypeName =
-        subtypeDoc?.name || line0?.plantSubtypeSnapshot || "";
-      return {
-        ...order,
-        plantType: plantNameId
-          ? { _id: plantNameId, name: plantName }
-          : plantName
-            ? { name: plantName }
-            : order.plantType,
-        plantSubtype: plantSubtypeId
-          ? { _id: plantSubtypeId, name: subtypeName }
-          : subtypeName
-            ? { name: subtypeName }
-            : order.plantSubtype,
-        plantDetails: {
-          ...(order.plantDetails || {}),
-          name: plantName || order.plantDetails?.name,
-          subtypeName,
-        },
-        details: {
-          ...(order.details || {}),
-          plantID: plantNameId || order.details?.plantID,
-          plantSubtypeID: plantSubtypeId || order.details?.plantSubtypeID,
-          plant: plantName ? { name: plantName } : order.details?.plant,
-          plantSubtype: subtypeName
-            ? { name: subtypeName }
-            : order.details?.plantSubtype,
-        },
-      };
-    };
-
-    // Transform dispatches with tray information
-    const transformedDispatches = dispatches.map((dispatch) => {
-      // Process plant details with cavity information
-      const plantDetailsWithCavity = dispatch.plantsDetails.map((plant) => {
-        // Calculate cavity count
-        const uniqueCavities = new Set();
-        if (Array.isArray(plant.pickupDetails)) {
-          plant.pickupDetails.forEach((pickup) => {
-            if (pickup.cavity) {
-              uniqueCavities.add(pickup.cavity.toString());
-            }
-          });
-        }
-
-        // Process pickup details
-        const pickupDetailsWithCavity = Array.isArray(plant.pickupDetails)
-          ? plant.pickupDetails.map((pickup) => {
-              const cavityId = pickup.cavity ? pickup.cavity.toString() : null;
-              const tray = cavityId ? trayMap[cavityId] : null;
-
-              return {
-                ...pickup,
-                cavity: cavityId,
-                cavityName: tray ? tray.name : pickup.cavityName || "",
-                numberPerCrate: tray ? tray.numberPerCrate : null,
-                cavitySize: tray ? tray.cavity : null,
-              };
-            })
-          : [];
-
-        // Process crates
-        const cratesWithCavity = Array.isArray(plant.crates)
-          ? plant.crates.map((crate) => {
-              const cavityId = crate.cavity ? crate.cavity.toString() : null;
-              const tray = cavityId ? trayMap[cavityId] : null;
-
-              return {
-                ...crate,
-                cavity: cavityId,
-                cavityName: tray ? tray.name : crate.cavityName || "",
-                numberPerCrate: tray ? tray.numberPerCrate : null,
-                cavitySize: tray ? tray.cavity : null,
-              };
-            })
-          : [];
-
-        return {
-          ...plant,
-          cavityCount: uniqueCavities.size,
-          pickupDetails: pickupDetailsWithCavity,
-          crates: cratesWithCavity,
-        };
+    // Loading lists stay open work only. A finalized trip can still be PENDING.
+    if (excludeCompleted || loadingTab) {
+      const doneIds = await Trip.distinct("dispatchId", {
+        status: "delivered",
+        dispatchId: { $exists: true, $ne: null },
       });
+      if (doneIds.length) constrainDispatchIds(listFilter, { $nin: doneIds });
+    }
 
-      return {
-        ...dispatch,
-        plantsDetails: plantDetailsWithCavity,
-        orderDispatchDetails: dispatch.orderDispatchDetails || [], // Include dispatch details
-        deliveryChallanPdfUrl: dispatch.deliveryChallanPdfUrl || "",
-        completeInvoicePdfUrl: dispatch.completeInvoicePdfUrl || "",
-        deliveryChallanPdfGeneratedAt: dispatch.deliveryChallanPdfGeneratedAt
-          ? new Date(dispatch.deliveryChallanPdfGeneratedAt).toISOString()
-          : null,
-        completeInvoicePdfGeneratedAt: dispatch.completeInvoicePdfGeneratedAt
-          ? new Date(dispatch.completeInvoicePdfGeneratedAt).toISOString()
-          : null,
-        // Format dates for display
-        createdAt: dispatch.createdAt.toISOString(),
-        updatedAt: dispatch.updatedAt.toISOString(),
-        orderIds: dispatch.orderIds.map((order) => {
-          const enriched = enrichListOrderPlantFields(order);
-          return {
-          ...enriched,
-          deliveryDate: enriched.deliveryDate?.toISOString(),
-          total: `₹ ${enriched.rate * enriched.quantity}`,
-          "Paid Amt": `₹ ${
-            enriched.payment?.reduce((sum, p) => sum + (p.paidAmount || 0), 0) || 0
-          }`,
-          "remaining Amt": `₹ ${
-            enriched.rate * enriched.quantity -
-            (enriched.payment?.reduce((sum, p) => sum + (p.paidAmount || 0), 0) ||
-              0)
-          }`,
-          Delivery: enriched.details?.bookingSlot
-            ? `${enriched.details.bookingSlot.startDay} - ${
-                enriched.details.bookingSlot.endDay
-              } ${enriched.details.bookingSlot.month}, ${new Date().getFullYear()}`
-            : "",
+    const paymentPending = ["1", "true"].includes(
+      String(req.query.paymentPending || "").toLowerCase()
+    );
+
+    ensureDispatchListIndexes();
+
+    let pagination = null;
+    let docs = [];
+    if (paymentPending) {
+      const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+      const limit = hasPaging
+        ? Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20))
+        : 0;
+      const candidates = await Dispatch.find(listFilter)
+        .sort({ createdAt: -1 })
+        .select(
+          "_id orderIds orderDispatchDetails.orderId orderDispatchDetails.dispatchQuantity"
+        )
+        .lean();
+      const dueIds = await filterDispatchIdsWithOpenDue(candidates);
+      const pageIds = hasPaging ? dueIds.slice((page - 1) * limit, page * limit) : dueIds;
+      if (hasPaging) {
+        pagination = {
+          total: dueIds.length,
+          page,
+          limit,
+          pages: Math.max(1, Math.ceil(dueIds.length / limit) || 1),
         };
-        }),
-      };
-    });
-
-    let ordered = transformedDispatches;
-    if (idSortHint?.length) {
-      const rank = new Map(idSortHint.map((id, i) => [id, i]));
-      ordered = [...transformedDispatches].sort(
+      }
+      if (!pageIds.length) {
+        return res.status(200).json(
+          generateResponse(
+            "Success",
+            "Dispatches fetched successfully",
+            [],
+            undefined,
+            pagination || undefined
+          )
+        );
+      }
+      const pageDocs = await Dispatch.find({ _id: { $in: pageIds } })
+        .select(listSelect)
+        .lean();
+      const rank = new Map(pageIds.map((id, index) => [String(id), index]));
+      docs = pageDocs.sort(
         (a, b) => (rank.get(String(a._id)) ?? 0) - (rank.get(String(b._id)) ?? 0)
       );
+    } else if (hasPaging) {
+      const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+      const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
+      const [total, pageDocs] = await Promise.all([
+        Dispatch.countDocuments(listFilter),
+        Dispatch.find(listFilter)
+          .sort({ createdAt: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .select(listSelect)
+          .lean(),
+      ]);
+      pagination = {
+        total,
+        page,
+        limit,
+        pages: Math.max(1, Math.ceil(total / limit) || 1),
+      };
+      docs = pageDocs;
+      if (!docs.length) {
+        return res.status(200).json(
+          generateResponse(
+            "Success",
+            "Dispatches fetched successfully",
+            [],
+            undefined,
+            pagination
+          )
+        );
+      }
+    } else {
+      docs = await Dispatch.find(listFilter)
+        .sort({ createdAt: -1 })
+        .select(listSelect)
+        .lean();
     }
 
-    ordered = await attachAgriLoadFlagsToDispatches(ordered);
+    const pageOrderIds = [];
+    for (const doc of docs) {
+      for (const id of doc.orderIds || []) pageOrderIds.push(id);
+    }
+    const agriPromise = getPendingLinkedAgriLoads(pageOrderIds);
+    const hydrated = await hydrateDispatchesForList(docs, { summary: summaryList });
+    const ordered = await attachAgriLoadFlagsToDispatches(hydrated, agriPromise);
+
 
     res.status(200).json(
       generateResponse(
@@ -2870,7 +2622,7 @@ const getDispatches = catchAsync(async (req, res, next) => {
         "Dispatches fetched successfully",
         ordered,
         undefined,
-        pagination || undefined
+        pagination ? { ...pagination, pagination } : undefined
       )
     );
   } catch (error) {
@@ -2907,7 +2659,7 @@ const getDispatch = catchAsync(async (req, res, next) => {
           },
           {
             path: "plantName",
-            select: "name variety type subtypes",
+            select: "name variety type subtypes sowingAllowed",
           },
           {
             path: "cavity",
@@ -2967,8 +2719,16 @@ const getDispatch = catchAsync(async (req, res, next) => {
       name: dispatch.name,
       transportId: dispatch.transportId,
       driverName: dispatch.driverName,
+      driverMobile: dispatch.driverMobile || "",
       vehicleName: dispatch.vehicleName,
       vehicleNumber: dispatch.vehicleNumber || "",
+      ownerId: dispatch.ownerId || null,
+      driverId: dispatch.driverId || null,
+      vehicleId: dispatch.vehicleId || null,
+      routeNotes: dispatch.routeNotes || "",
+      driverRemark: dispatch.driverRemark || "",
+      vehicleRemark: dispatch.vehicleRemark || "",
+      isInstantPickup: Boolean(dispatch.isInstantPickup),
       isDeleted: dispatch.isDeleted || false,
       returnedPlants: dispatch.returnedPlants || 0,
       damagedPlants: dispatch.damagedPlants || 0,
@@ -3169,7 +2929,7 @@ async function loadDispatchLeanForPdfGeneration(dispatchObjectId) {
         },
         {
           path: "plantName",
-          select: "name variety type subtypes",
+          select: "name variety type subtypes sowingAllowed",
         },
         {
           path: "cavity",
@@ -3478,6 +3238,14 @@ const removeTransport = async (req, res) => {
             : {
                 orderStatus: "FARM_READY",
               };
+        await voidDcWhenDispatchLeavesOrder({
+          order: o,
+          nextStatus: patch.orderStatus,
+          dispatchId: dispatch._id,
+          userId: req.user?._id,
+          session,
+          reason: "dispatch:remove_transport_legacy_bulk",
+        });
         await updateOrderWithLedgerSync({
           orderId: oid,
           existingDoc: o,

@@ -124,6 +124,7 @@ function isCancelLikeOrderStatus(status) {
 import { createRateChangeRequest } from "./rateChangeRequest.controller.js";
 import {
   EXCESS_COVER_WINDOW_DAYS,
+  EXCESS_COVER_PAST_DAYS,
   ExcessCoverError,
   coverOrderFromBatches,
   normalizePicks,
@@ -133,6 +134,11 @@ import {
   slotStartDateById,
   validateCoverPicks,
 } from "../services/orderExcessBatchCover.service.js";
+import {
+  coverOrderFromEntries,
+  validateEntryCoverPicks,
+} from "../modules/sowingEntries/coverFromEntries.service.js";
+import { normalizeEntryPicks } from "../modules/sowingEntries/coverFromEntriesMath.js";
 
 const DISPATCH_DAY_KEY_TO_OFFSET = {
   TODAY: 0,
@@ -562,10 +568,23 @@ const createOne = (Model, modelName) =>
       const sowingCoverDecision = String(orderData.sowingCoverDecision || "")
         .trim()
         .toUpperCase();
-      const sowingCoverPicks = normalizePicks(orderData.sowingCoverPicks);
+      const entryCoverPicks = normalizeEntryPicks(orderData.sowingCoverPicks);
+      const slotCoverPicks = normalizePicks(orderData.sowingCoverPicks);
+      const coverUsesEntries = entryCoverPicks.length > 0;
+      const sowingCoverPicks = coverUsesEntries ? entryCoverPicks : slotCoverPicks;
+      const sowingCoverWindowDays = Math.max(
+        1,
+        Math.floor(Number(orderData.sowingCoverWindowDays) || EXCESS_COVER_WINDOW_DAYS)
+      );
+      const sowingCoverPastWindowDays = Math.max(
+        0,
+        Math.floor(Number(orderData.sowingCoverPastWindowDays) || EXCESS_COVER_PAST_DAYS)
+      );
       const sowingCoverOffered = Math.max(0, Math.floor(Number(orderData.sowingCoverOffered) || 0));
       delete orderData.sowingCoverDecision;
       delete orderData.sowingCoverPicks;
+      delete orderData.sowingCoverWindowDays;
+      delete orderData.sowingCoverPastWindowDays;
       delete orderData.sowingCoverOffered;
       delete orderData.sowingCoverSources;
       delete orderData.sowingCoverReversedAt;
@@ -633,13 +652,26 @@ const createOne = (Model, modelName) =>
           });
         }
         try {
-          await validateCoverPicks({
-            plantId: orderData.plantName,
-            subtypeId: orderData.plantSubtype,
-            deliveryDate: orderData.deliveryDate,
-            need: numPlants + (Number(orderData.additionalPlants) || 0),
-            picks: sowingCoverPicks,
-          });
+          const coverNeed = numPlants + (Number(orderData.additionalPlants) || 0);
+          if (coverUsesEntries) {
+            await validateEntryCoverPicks({
+              plantId: orderData.plantName,
+              subtypeId: orderData.plantSubtype,
+              deliveryDate: orderData.deliveryDate,
+              need: coverNeed,
+              picks: entryCoverPicks,
+              windowDays: sowingCoverWindowDays,
+              pastWindowDays: sowingCoverPastWindowDays,
+            });
+          } else {
+            await validateCoverPicks({
+              plantId: orderData.plantName,
+              subtypeId: orderData.plantSubtype,
+              deliveryDate: orderData.deliveryDate,
+              need: coverNeed,
+              picks: sowingCoverPicks,
+            });
+          }
         } catch (coverErr) {
           if (coverErr instanceof ExcessCoverError) {
             return res.status(400).json({
@@ -1477,11 +1509,19 @@ const createOne = (Model, modelName) =>
       let sowingCover = null;
       if (createdOrderDoc && sowingCoverDecision === "COVER") {
         try {
-          const coverResult = await coverOrderFromBatches({
-            order: createdOrderDoc._id,
-            picks: sowingCoverPicks,
-            userId: req.user?._id,
-          });
+          const coverResult = coverUsesEntries
+            ? await coverOrderFromEntries({
+                order: createdOrderDoc._id,
+                picks: entryCoverPicks,
+                userId: req.user?._id,
+                windowDays: sowingCoverWindowDays,
+                pastWindowDays: sowingCoverPastWindowDays,
+              })
+            : await coverOrderFromBatches({
+                order: createdOrderDoc._id,
+                picks: sowingCoverPicks,
+                userId: req.user?._id,
+              });
           sowingCover = {
             ok: true,
             message: coverResult.remark,
@@ -1584,19 +1624,10 @@ const createOne = (Model, modelName) =>
         }
 
         const createdOrderId = createdOrderDoc._id;
-        const createdOrderIdStr = String(createdOrderId);
         setTimeout(() => {
           (async () => {
             try {
-              const { sendOrderPlacedAlert } = await import("../services/whatsappAlertService.js");
-              const delivery = await sendOrderPlacedAlert(createdOrderId);
-              if (!delivery?.delivered) {
-                console.warn(
-                  `[WhatsApp Alert] New order ${createdOrderIdStr} alert not delivered:`,
-                  delivery?.reason || delivery?.error || "see results",
-                  delivery?.results || ""
-                );
-              }
+              // Admin "New Order Placed" WhatsApp disabled — keep big-order + farmer WATI only.
               const { evaluateOrderAlertsOnCreate } = await import(
                 "../services/whatsappAlertEngine.service.js"
               );
@@ -2264,7 +2295,11 @@ const updateOne = (Model, modelName, allowedFields) =>
           const tolerance = subtypeChanging
             ? { withinTolerance: false }
             : await ownSowTolerance(existingDoc, newDeliveryForSow, session);
-          if (tolerance.withinTolerance) {
+          const keepOwnSowing =
+            req.body?.keepOwnSowing === true || req.body?.keepOwnSowing === "true";
+          const releaseOwnSowing =
+            req.body?.releaseOwnSowing === true || req.body?.releaseOwnSowing === "true";
+          if ((keepOwnSowing && !releaseOwnSowing) || (tolerance.withinTolerance && !releaseOwnSowing)) {
             console.log(
               `🌱 Order #${existingDoc.orderId} keeps its sowing (ready ${tolerance.readyDate}, ${tolerance.offsetDays}d)`
             );
@@ -2526,6 +2561,15 @@ const updateOne = (Model, modelName, allowedFields) =>
             reason: "INSUFFICIENT_PERMISSION",
             detail:
               "Only OFFICE_ADMIN, SUPER_ADMIN, ACCOUNTANT, or DISPATCH_MANAGER may change the DC invoice label.",
+            value: filteredBody.deliveryChallanInvoiceNumber,
+          });
+          delete filteredBody.deliveryChallanInvoiceNumber;
+        } else if (String(existingDoc.deliveryChallanPdfUrl || "").trim()) {
+          rejectedFields.push({
+            field: "deliveryChallanInvoiceNumber",
+            reason: "DC_ALREADY_GENERATED",
+            detail:
+              "This delivery challan is already generated. It cannot be edited or regenerated.",
             value: filteredBody.deliveryChallanInvoiceNumber,
           });
           delete filteredBody.deliveryChallanInvoiceNumber;
@@ -3257,13 +3301,13 @@ const updateOne = (Model, modelName, allowedFields) =>
         }
       }
 
-      // Order +qty on a loaded vehicle → bump dispatch line/crates immediately so
-      // shed "Load remaining" unlocks, then notify load-more plants.
+      // Order plant count changed on a shed vehicle → update the dispatch line and move it
+      // between pending and loaded. The shed card says how many plants went up or down.
       let dispatchQtySync = null;
       if (
         modelName === "Order" &&
         updatedDoc &&
-        Number(updatedDoc.numberOfPlants) > Number(existingDoc.numberOfPlants)
+        Number(updatedDoc.numberOfPlants) !== Number(existingDoc.numberOfPlants)
       ) {
         try {
           const { syncDispatchAfterOrderQtyIncrease } = await import(
@@ -3303,8 +3347,7 @@ const updateOne = (Model, modelName, allowedFields) =>
       await session.commitTransaction();
       session.endSession();
 
-      // Same gate as updateDispatch: only when shed already loaded plants on this vehicle.
-      if (dispatchQtySync?.qtyDeltas?.length && dispatchQtySync.hadShedLoad) {
+      if (dispatchQtySync?.hadShedLoad && dispatchQtySync?.qtyDeltas?.length) {
         try {
           const { notifyDispatchLoadEdited } = await import(
             "../utility/dispatchFleetNotify.js"
@@ -3323,21 +3366,39 @@ const updateOne = (Model, modelName, allowedFields) =>
       }
 
       let excessCover = null;
-      const excessCoverPicks =
-        modelName === "Order" && updatedDoc ? normalizePicks(req.body?.excessCoverPicks) : [];
+      const entryCoverPicks =
+        modelName === "Order" && updatedDoc ? normalizeEntryPicks(req.body?.excessCoverPicks) : [];
+      const excessCoverPicks = entryCoverPicks.length
+        ? entryCoverPicks
+        : modelName === "Order" && updatedDoc
+          ? normalizePicks(req.body?.excessCoverPicks)
+          : [];
       if (excessCoverPicks.length) {
         const rawCoverWindow = Math.floor(
           Number(req.body?.excessCoverWindowDays) || EXCESS_COVER_WINDOW_DAYS
         );
+        const rawCoverPast = Math.floor(
+          Number(req.body?.excessCoverPastWindowDays) || EXCESS_COVER_PAST_DAYS
+        );
         const rawCoverNeed = Math.floor(Number(req.body?.excessCoverNeed) || 0);
         try {
-          const cover = await coverOrderFromBatches({
-            order: updatedDoc._id,
-            picks: excessCoverPicks,
-            userId: req.user?._id,
-            windowDays: Math.max(1, rawCoverWindow),
-            additionalNeed: rawCoverNeed > 0 ? rawCoverNeed : null,
-          });
+          const cover = entryCoverPicks.length
+            ? await coverOrderFromEntries({
+                order: updatedDoc._id,
+                picks: entryCoverPicks,
+                userId: req.user?._id,
+                windowDays: Math.max(1, rawCoverWindow),
+                pastWindowDays: Math.max(0, rawCoverPast),
+                additionalNeed: rawCoverNeed > 0 ? rawCoverNeed : null,
+              })
+            : await coverOrderFromBatches({
+                order: updatedDoc._id,
+                picks: excessCoverPicks,
+                userId: req.user?._id,
+                windowDays: Math.max(1, rawCoverWindow),
+                pastWindowDays: Math.max(0, rawCoverPast),
+                additionalNeed: rawCoverNeed > 0 ? rawCoverNeed : null,
+              });
           excessCover = {
             success: true,
             plants: cover.need,
@@ -3874,7 +3935,7 @@ const getAll = (Model, modelName) =>
     }
     // GET /order/getOrders: when searching, relax date/slot/location filters so matches aren't
     // over-constrained — but keep tab-scoping params (ready_for_dispatch, status, dispatched)
-    // so mobile dispatch tabs (Queue / Ready / Dispatched / Completed) still filter correctly.
+    // and sales/dealer attribution so "All sales & dealers" still applies with search.
     if (modelName === "Order" && req.query) {
       const searchTrimmed =
         req.query.search != null ? String(req.query.search).trim() : "";
@@ -3889,8 +3950,6 @@ const getAll = (Model, modelName) =>
           "monthName",
           "startDay",
           "endDay",
-          "salesPerson",
-          "dealer",
           "village",
           "district",
           "taluka",
@@ -4502,11 +4561,20 @@ const getAll = (Model, modelName) =>
         }
       }
 
-      // Apply salesPerson filter if present (for admin users)
-      if (salesPerson) {
-        pipeline.push({
-          $match: { salesPerson: new mongoose.Types.ObjectId(salesPerson) },
-        });
+      // Apply salesPerson filter if present (for admin users).
+      // Skip when a DEALER is already scoped by role $or above — an extra salesPerson-only
+      // match would hide orders linked only via order.dealer.
+      if (salesPerson && mongoose.Types.ObjectId.isValid(salesPerson)) {
+        const salesOid = new mongoose.Types.ObjectId(salesPerson);
+        const dealerSelfSalesPerson =
+          req.user?.jobTitle === "DEALER" &&
+          req.user?._id &&
+          String(salesOid) === String(req.user._id);
+        if (!dealerSelfSalesPerson) {
+          pipeline.push({
+            $match: { salesPerson: salesOid },
+          });
+        }
       }
 
       // `orderDealer` — dealer orders where order.dealer is this user (admin MIS).
@@ -4517,9 +4585,9 @@ const getAll = (Model, modelName) =>
             dealer: new mongoose.Types.ObjectId(orderDealer),
           },
         });
-      } else if (dealer) {
-        // `dealer` query param: id from dealer/agency picker — applied as salesperson filter (`salesPerson` only).
-        // DEALER role sending dealer=<self> is skipped — role-based $or (dealer|salesPerson) already applies.
+      } else if (dealer && mongoose.Types.ObjectId.isValid(dealer)) {
+        // Admin / dispatch "dealer" picker: match orders attributed as salesPerson OR dealer.
+        // DEALER role sending dealer=<self> is skipped — role-based $or already applies.
         const dealerOid = new mongoose.Types.ObjectId(dealer);
         const dealerSelfOnly =
           req.user?.jobTitle === "DEALER" &&
@@ -4527,7 +4595,9 @@ const getAll = (Model, modelName) =>
           String(dealerOid) === String(req.user._id);
         if (!dealerSelfOnly) {
           pipeline.push({
-            $match: { salesPerson: dealerOid },
+            $match: {
+              $or: [{ salesPerson: dealerOid }, { dealer: dealerOid }],
+            },
           });
         }
       }
@@ -4695,7 +4765,8 @@ const getAll = (Model, modelName) =>
       }
     }
 
-    // Unsown tab: accepted sowing-plant orders that are not yet sowingDone.
+    // Unsown tab: ACCEPTED sowing-plant orders that are not yet sowingDone.
+    // PENDING never belongs here (not accepted → not need-sow).
     // Lookup stays before pagination so the tab count matches the list.
     if (String(unsown) === "true") {
       pipeline.push(
@@ -4712,6 +4783,7 @@ const getAll = (Model, modelName) =>
         },
         {
           $match: {
+            orderStatus: { $in: ["ACCEPTED", "ASSIGNED"] },
             $expr: { $ne: [{ $ifNull: ["$sowingDone", false] }, true] },
             dealerOrder: { $ne: true },
             "_unsownPlant.sowingAllowed": true,

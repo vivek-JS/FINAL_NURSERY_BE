@@ -194,7 +194,7 @@ const primaryOutwardSchema = new Schema({
   numberOfBottles: {
     type: Number,
     required: true,
-    min: 1,
+    min: 0,
   },
   size: {
     type: String,
@@ -209,7 +209,7 @@ const primaryOutwardSchema = new Schema({
   numberOfTrays: {
     type: Number,
     required: true,
-    min: 1,
+    min: 0,
   },
   totalQuantity: {
     type: Number,
@@ -259,6 +259,10 @@ const primaryOutwardSchema = new Schema({
     type: String,
     trim: true,
     default: "",
+  },
+  /** Set when this line was created by the primary ledger send. Bottles stay 0. */
+  ledgerSowId: {
+    type: Schema.Types.ObjectId,
   },
   /** Secondary shed acknowledged this line (Accept tab) before recording secondary inward. */
   secondaryAcknowledgedAt: {
@@ -347,7 +351,12 @@ const secondaryInwardSchema = new Schema({
     type: Date,
     required: true
   },
-  /** Materialized: secondaryInwardDate + batch secondaryPlantReadyDays (server source of truth). */
+  /** Days copied from the batch at save time. Later CMS edits do not move this row. */
+  readyDays: {
+    type: Number,
+    min: 1,
+  },
+  /** Materialized: secondaryInwardDate + ready days locked when the row was saved. */
   expectedReadyDate: {
     type: Date,
     default: null,

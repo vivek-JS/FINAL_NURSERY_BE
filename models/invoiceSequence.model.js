@@ -31,8 +31,9 @@ const InvoiceSequence = model("InvoiceSequence", invoiceSequenceSchema);
 /** @deprecated Legacy global fallback — no longer used for allocation */
 export const DELIVERY_CHALLAN_SEQUENCE_KEY = "delivery_challan";
 
-/** Global billable / non-billable DC sequences */
+/** Shared Delivery Challan sequence (billable and non-billable). */
 export const DC_BILLABLE_SEQUENCE_KEY = "dc_billable";
+/** @deprecated Non-billable DC numbers now use DC_BILLABLE_SEQUENCE_KEY. */
 export const DC_NON_BILLABLE_SEQUENCE_KEY = "dc_non_billable";
 
 /** Global billable / non-billable tax-invoice sequences */

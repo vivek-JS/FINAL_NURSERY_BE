@@ -59,10 +59,31 @@ import {
 } from "../controllers/plantOutward.controller.js";
 import { postSecondaryVehicleReturn } from "../controllers/secondaryVehicleReturn.controller.js";
 import {
+  approveWhatsAppPendingLagwad,
+  getWhatsAppPendingLagwads,
+  parseLagwadMessageToPending,
+  rejectWhatsAppPendingLagwad,
+} from "../controllers/whatsappLagwadPending.controller.js";
+import {
+  postAssignVehicleDispatch,
+  requireOwnAssignedDispatch,
+} from "../controllers/dispatchAssignment.controller.js";
+import {
   postSecondaryDestroyRemaining,
   postSecondaryInwardDestroy,
 } from "../controllers/secondaryInwardDestroy.controller.js";
-import { optionalVehicleLoadPhotosUpload } from "../middleware/vehicleLoadPhotos.middleware.js";
+import { optionalVehicleLoadPhotosUpload, vehicleLoadPhotosUpload } from "../middleware/vehicleLoadPhotos.middleware.js";
+import {
+  getPrimaryBoard,
+  postPrimaryReceive,
+  postPrimarySend,
+  postPrimarySow,
+} from "../controllers/primaryBatchLedger.controller.js";
+import { requirePrimaryJob } from "../utility/primaryShedNotice.js";
+import {
+  postShootDispatchWhatsApp,
+  postVehicleLoadPhotos,
+} from "../controllers/vehicleLoadShare.controller.js";
 
 const router = express.Router();
 
@@ -106,6 +127,11 @@ router.post(
   "/secondaryInward-to-secondaryOutward/:batchId",
   secondaryInwardToSecondaryOutward
 );
+router.get("/primary/board", requirePrimaryJob, getPrimaryBoard);
+router.post("/primary/receive", requirePrimaryJob, postPrimaryReceive);
+router.post("/primary/sow", requirePrimaryJob, postPrimarySow);
+router.post("/primary/send", requirePrimaryJob, postPrimarySend);
+
 /** Namespaced aliases (same handlers) — primary vs secondary mobile flows */
 router.post("/primary/lab-to-primary-inward/:batchId", labToPrimaryInward);
 router.post("/primary/primary-inward-fifo-preview", primaryInwardFifoPreviewGlobal);
@@ -130,6 +156,10 @@ router.post(
   secondaryBatchLagwadFromPrimaryOutward
 );
 router.post("/secondary/:batchId/direct-lagwad", secondaryDirectLagwad);
+router.get("/whatsapp-lagwad-pending", getWhatsAppPendingLagwads);
+router.post("/whatsapp-lagwad-pending/parse-message", parseLagwadMessageToPending);
+router.post("/whatsapp-lagwad-pending/:id/approve", approveWhatsAppPendingLagwad);
+router.post("/whatsapp-lagwad-pending/:id/reject", rejectWhatsAppPendingLagwad);
 router.post(
   "/secondary/acknowledge-primary-outward/:batchId/:primaryOutwardId",
   acknowledgePrimaryOutwardForSecondary
@@ -150,39 +180,66 @@ router.get("/secondary/vehicle-dispatches", getSecondaryVehicleDispatches);
 router.get("/secondary/dispatch-day-summary", getDispatchDaySummary);
 router.get(
   "/secondary/vehicle-dispatch/:dispatchId/allocation-suggestions",
+  requireOwnAssignedDispatch,
   getVehicleDispatchAllocationSuggestions
 );
 router.get(
   "/secondary/vehicle-dispatch/:dispatchId/sow-ready-entries",
+  requireOwnAssignedDispatch,
   getSowReadyEntries
 );
 router.get("/secondary/sow-ready-entries", getSowReadyEntries);
 router.get(
   "/secondary/vehicle-dispatch/:dispatchId/sow-batch-options",
+  requireOwnAssignedDispatch,
   getSowBatchOptions
 );
 router.post(
   "/secondary/vehicle-dispatch/:dispatchId/sow-load-preview",
+  requireOwnAssignedDispatch,
   postSowLoadPreview
 );
 router.post(
   "/secondary/vehicle-dispatch/:dispatchId/load-preview",
+  requireOwnAssignedDispatch,
   previewSecondaryVehicleLoadHandler
 );
 router.post(
   "/secondary/vehicle-dispatch/:dispatchId/load",
+  requireOwnAssignedDispatch,
   optionalVehicleLoadPhotosUpload,
   postSecondaryVehicleLoad
 );
 router.get(
   "/secondary/vehicle-dispatch/:dispatchId/loaded-lines",
+  requireOwnAssignedDispatch,
   getSecondaryVehicleLoadedLines
 );
 router.post(
+  "/secondary/vehicle-dispatch/:dispatchId/load-photos",
+  requireOwnAssignedDispatch,
+  vehicleLoadPhotosUpload.array("photos", 10),
+  postVehicleLoadPhotos
+);
+router.post(
+  "/secondary/vehicle-dispatch/:dispatchId/shoot-dispatch-whatsapp",
+  requireOwnAssignedDispatch,
+  postShootDispatchWhatsApp
+);
+router.post(
   "/secondary/vehicle-dispatch/:dispatchId/unload",
+  requireOwnAssignedDispatch,
   postSecondaryVehicleUnload
 );
-router.post("/secondary/vehicle-dispatch/:dispatchId/return", postSecondaryVehicleReturn);
+router.post(
+  "/secondary/vehicle-dispatch/:dispatchId/return",
+  requireOwnAssignedDispatch,
+  postSecondaryVehicleReturn
+);
+router.post(
+  "/secondary/vehicle-dispatch/:dispatchId/assign",
+  postAssignVehicleDispatch
+);
 router.get("/secondary/dispatch-stock-lines", getDispatchStockLines);
 router.get("/secondary/polyhouse-stock", getSecondaryPolyhouseStock);
 router.get("/secondary/stock-summary", getSecondaryStockSummary);

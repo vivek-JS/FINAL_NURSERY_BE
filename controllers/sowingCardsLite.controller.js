@@ -9,6 +9,7 @@ import RaisingSeedIntake from "../models/raisingSeedIntake.model.js";
 import { resolveSowingPlantsPerPacket } from "../utility/sowingPlantsPerPacket.js";
 import { enrichSeedProductsFromRamAgriLinks } from "../services/sowingSeedProductResolve.service.js";
 import {
+  incompleteLeftoverOrders,
   leftoverBookingSlotIdSet,
   leftoverLiveOrders,
 } from "../services/sowingLeftoverDue.service.js";
@@ -24,7 +25,14 @@ import {
   orderAlreadyCovered,
   orderPlantRemaining,
   orderPlantTotal,
+  sowingStillNeedsMatch,
 } from "../services/orderSowCover.plan.js";
+import {
+  bookingSlotIdsStillNeedingSow,
+  dropOrdersGivenWithoutSowing,
+  gapFromUnsownOrders,
+} from "../services/sowingCardsNeedSow.service.js";
+import { orderSowBy, todayIstMs } from "../utility/orderSowBy.js";
 
 const ACTIVE_ORDER_STATUSES = NEED_SOW_ORDER_STATUSES;
 
@@ -116,7 +124,7 @@ export const getTodaySowingCardsLite = async (req, res) => {
     );
     const y = now.getFullYear();
     // Current + next year only (overdue in past years rarely needs new packet requests)
-    const years = [y, y + 1];
+    const years = [y - 1, y, y + 1];
 
     const plants = await PlantCms.find({ sowingAllowed: true })
       .select(
@@ -150,9 +158,10 @@ export const getTodaySowingCardsLite = async (req, res) => {
     const plantIds = plants.map((p) => p._id);
     const plantMap = new Map(plants.map((p) => [String(p._id), p]));
 
-    // Parallel: products, slots, pending requests. Raising stock is scoped to
-    // eligible order ids after the horizon slots are known.
-    const [baseProducts, rawSlots, pendingRequests, leftoverSlotIds] = await Promise.all([
+    // Orders still needing sow (not sown, or partial with plants left) pick the
+    // slots. The stored totalBookedPlants counter is not the gate.
+    const [baseProducts, pendingRequests, leftoverSlotIds, needSowSlotIds] =
+      await Promise.all([
       Product.find({
         plantId: { $in: plantIds },
         category: { $regex: /^seeds$/i },
@@ -160,14 +169,36 @@ export const getTodaySowingCardsLite = async (req, res) => {
       })
         .select("_id plantId subtypeId name code conversionFactor tentativePlantsPerPacket")
         .lean(),
-      PlantSlot.aggregate([
+      SowingRequest.find({
+        status: { $in: ["pending", "processing", "issued"] },
+        plantId: { $in: plantIds },
+        sowingCompleted: { $ne: true },
+      })
+        .select(
+          "plantId subtypeId productId requestNumber packetsRequested packetsIssued packetsUsed packetsReturned raisingPacketsUsed raisingPacketsReturned packetsFromCompany packetsFromRaising seedSource conversionFactor tentativePlantsPerPacket status sowingInProgress issuedDate sowingCompleted linkedOrderIds isExcessiveSowing"
+        )
+        .lean(),
+      leftoverBookingSlotIdSet({ plantIds }),
+      bookingSlotIdsStillNeedingSow(plantIds),
+    ]);
+
+    const slotIdByKey = new Map(needSowSlotIds.map((id) => [String(id), id]));
+    for (const id of leftoverSlotIds) {
+      const key = String(id || "");
+      if (!key || slotIdByKey.has(key) || !mongoose.Types.ObjectId.isValid(key)) continue;
+      slotIdByKey.set(key, new mongoose.Types.ObjectId(key));
+    }
+    const slotIds = [...slotIdByKey.values()];
+
+    const rawSlots = slotIds.length
+      ? await PlantSlot.aggregate([
         {
           $match: {
             plantId: { $in: plantIds },
             year: { $in: years },
+            "subtypeSlots.slots._id": { $in: slotIds },
           },
         },
-        // Drop empty subtype slots before unwind — biggest win
         {
           $project: {
             plantId: 1,
@@ -182,27 +213,7 @@ export const getTodaySowingCardsLite = async (req, res) => {
                     $filter: {
                       input: "$$st.slots",
                       as: "s",
-                      cond: {
-                        $and: [
-                          { $gt: [{ $ifNull: ["$$s.totalBookedPlants", 0] }, 0] },
-                          {
-                            $gt: [
-                              {
-                                $subtract: [
-                                  { $ifNull: ["$$s.totalBookedPlants", 0] },
-                                  {
-                                    $add: [
-                                      { $ifNull: ["$$s.primarySowed", 0] },
-                                      { $ifNull: ["$$s.officeSowed", 0] },
-                                    ],
-                                  },
-                                ],
-                              },
-                              0,
-                            ],
-                          },
-                        ],
-                      },
+                      cond: { $in: ["$$s._id", slotIds] },
                     },
                   },
                 },
@@ -243,20 +254,8 @@ export const getTodaySowingCardsLite = async (req, res) => {
             plantReadyDays: "$subtypeSlots.slots.plantReadyDays",
           },
         },
-        // Hard cap — Request Packets UI doesn't need tens of thousands of slot rows
-        { $limit: 2500 },
-      ]).option({ allowDiskUse: true }),
-      SowingRequest.find({
-        status: { $in: ["pending", "processing", "issued"] },
-        plantId: { $in: plantIds },
-        sowingCompleted: { $ne: true },
-      })
-        .select(
-          "plantId subtypeId productId requestNumber packetsRequested packetsIssued packetsUsed packetsReturned raisingPacketsUsed raisingPacketsReturned packetsFromCompany packetsFromRaising seedSource conversionFactor tentativePlantsPerPacket status sowingInProgress issuedDate sowingCompleted linkedOrderIds isExcessiveSowing"
-        )
-        .lean(),
-      leftoverBookingSlotIdSet({ plantIds }),
-    ]);
+      ]).option({ allowDiskUse: true })
+      : [];
 
     const products = await enrichSeedProductsFromRamAgriLinks(baseProducts, plantIds);
 
@@ -361,10 +360,8 @@ export const getTodaySowingCardsLite = async (req, res) => {
       if (startMs == null) continue;
       const sowByMs = startMs - readyDays * 86400000;
       let daysUntilSow = Math.floor((sowByMs - todayUtc) / 86400000);
-      const leftoverDue = leftoverSlotIds.has(String(slot.slotId));
-      if (leftoverDue) daysUntilSow = Math.min(daysUntilSow, 0);
-      // Include overdue + today + upcoming through +horizon
-      if (daysUntilSow > horizon && !leftoverDue) continue;
+      // Uncovered plants stay on the card. The booking slot date must not hide them.
+      if (daysUntilSow > horizon) daysUntilSow = 0;
       dueCandidates.push({
         ...slot,
         readyDays,
@@ -383,44 +380,41 @@ export const getTodaySowingCardsLite = async (req, res) => {
       .map((s) => s.slotId)
       .filter(Boolean);
 
-    // Live booked per slot — partial sow counts only the still-unsown remainder.
-    // sownOrderPlants = fully done qty + already-covered partial, so free excess on the
-    // slot is not double-counted against the remaining gap.
+    // Live booked per slot = still-unsown order remainders (matches Not sown).
     const liveBookedBySlot = new Map();
     if (candidateSlotIds.length) {
       const liveOrders = await Order.find({
         bookingSlot: { $in: candidateSlotIds },
         orderStatus: { $in: ACTIVE_ORDER_STATUSES },
-        $or: [
-          { quotaSource: { $exists: false } },
-          { quotaSource: null },
-          { quotaSource: { $ne: "dealer" } },
+        dealerOrder: { $ne: true },
+        productMappingId: null,
+        $and: [
+          sowingStillNeedsMatch(),
+          {
+            $or: [
+              { quotaSource: { $exists: false } },
+              { quotaSource: null },
+              { quotaSource: { $ne: "dealer" } },
+            ],
+          },
         ],
       })
         .select(
-          "bookingSlot numberOfPlants additionalPlants sowingDone sowingCoverSources sowingPartialCover"
+          "bookingSlot numberOfPlants additionalPlants sowingDone sowingCoverSources sowingPartialCover isSplit parentOrderId instantDispatch orderType statusChanges"
         )
         .lean();
-      for (const order of liveOrders) {
+      const sowOrders = await dropOrdersGivenWithoutSowing(Order, liveOrders);
+      for (const order of sowOrders) {
         const slotKey = String(order.bookingSlot || "");
         if (!slotKey) continue;
+        const remaining = orderPlantRemaining(order);
+        if (remaining <= 0) continue;
         const entry = liveBookedBySlot.get(slotKey) || {
           booked: 0,
-          sownOrderPlants: 0,
           orderCount: 0,
         };
-        const qty = orderPlantTotal(order);
-        if (order.sowingDone) {
-          entry.sownOrderPlants += qty;
-        } else {
-          const covered = orderAlreadyCovered(order);
-          const remaining = orderPlantRemaining(order);
-          entry.sownOrderPlants += covered;
-          if (remaining > 0) {
-            entry.booked += remaining;
-            entry.orderCount += 1;
-          }
-        }
+        entry.booked += remaining;
+        entry.orderCount += 1;
         liveBookedBySlot.set(slotKey, entry);
       }
     }
@@ -430,23 +424,21 @@ export const getTodaySowingCardsLite = async (req, res) => {
     for (const slot of dueCandidates) {
       const live = liveBookedBySlot.get(String(slot.slotId)) || {
         booked: 0,
-        sownOrderPlants: 0,
         orderCount: 0,
       };
+      // Card gap is the unsown order. Slot sow and excess stock do not reduce it.
       const booked = live.booked;
       if (booked <= 0) continue; // drop stale stored-booked ghost slots
 
       const sowed =
         (Number(slot.primarySowed) || 0) + (Number(slot.officeSowed) || 0);
-      const excessSowed = Math.max(0, sowed - (Number(live.sownOrderPlants) || 0));
-      const rawGap = Math.max(0, booked - excessSowed);
+      const rawGap = gapFromUnsownOrders(booked);
       const bufferPct = slot.bufferPct || 0;
       // Match full sowing.controller: buffer on remaining gap, not on total booked
       const plantsToSowWithBuffer =
         rawGap > 0 && bufferPct > 0
           ? Math.round(rawGap * (1 + bufferPct / 100))
           : rawGap;
-      if (plantsToSowWithBuffer <= 0) continue;
 
       const key = `${slot.plantId}-${slot.subtypeId}`;
       if (!cardMap.has(key)) {
@@ -465,6 +457,7 @@ export const getTodaySowingCardsLite = async (req, res) => {
           totalGap: 0,
           totalPlantsToSowWithBuffer: 0,
           totalPlantsToSowRaw: 0,
+          totalOrderRemaining: 0,
           totalBookedPlants: 0,
           dueGap: 0,
           todayGap: 0,
@@ -483,6 +476,7 @@ export const getTodaySowingCardsLite = async (req, res) => {
         month: slot.month,
         year: slot.year,
         bookedPlants: booked,
+        orderRemaining: booked,
         sowedPlants: sowed,
         rawGap,
         plantsToSowWithBuffer,
@@ -497,6 +491,7 @@ export const getTodaySowingCardsLite = async (req, res) => {
       card.totalGap += plantsToSowWithBuffer;
       card.totalPlantsToSowWithBuffer += plantsToSowWithBuffer;
       card.totalPlantsToSowRaw += rawGap;
+      card.totalOrderRemaining += booked;
       card.totalBookedPlants += booked;
       if (dus < 0) card.dueGap += plantsToSowWithBuffer;
       else if (dus === 0) card.todayGap += plantsToSowWithBuffer;
@@ -525,7 +520,9 @@ export const getTodaySowingCardsLite = async (req, res) => {
           $match: {
             bookingSlot: { $in: allSlotIds },
             orderStatus: { $in: ACTIVE_ORDER_STATUSES },
-            sowingDone: { $ne: true },
+            dealerOrder: { $ne: true },
+            productMappingId: null,
+            ...sowingStillNeedsMatch(),
           },
         },
         {
@@ -691,7 +688,7 @@ export const getTodaySowingCardsLite = async (req, res) => {
 
     const subtypeCards = Array.from(cardMap.values()).map((card) => {
       const key = `${card.plantId}-${card.subtypeId}`;
-      const plants = card.totalPlantsToSowWithBuffer;
+      const plants = Number(card.totalPlantsToSowWithBuffer) || 0;
       const productList = productsByKey.get(key) || [];
       const pendingList = requestMap.get(key) || [];
       const pendingByProduct = new Map(
@@ -821,6 +818,7 @@ export const getTodaySowingCardsLite = async (req, res) => {
         totalGap: card.totalGap,
         totalPlantsToSowWithBuffer: plants,
         totalPlantsToSowRaw: Number(card.totalPlantsToSowRaw) || 0,
+        totalOrderRemaining: Number(card.totalOrderRemaining) || 0,
         totalBookedPlants: card.totalBookedPlants,
         dueGap: Number(card.dueGap) || 0,
         todayGap: Number(card.todayGap) || 0,
@@ -883,9 +881,11 @@ export const getTodaySowingCardsLite = async (req, res) => {
         progressKeys.add(key);
       }
 
-      // Request list: still something to request, or unsown orders left beside an in-progress sow.
-      const stillUnsown = (Number(c.totalPlantsToSowRaw) || 0) > 0;
-      if (hasOpenPacking || (c.sowingInProgress && stillUnsown)) {
+      // Request list: open order remainders (same truth as Not sown), or packets still to buy.
+      const stillUnsown =
+        (Number(c.totalOrderRemaining) || 0) > 0 ||
+        (Number(c.totalPlantsToSowRaw) || 0) > 0;
+      if (stillUnsown || hasOpenPacking) {
         requestCards.push({ ...c, cardKind: "request" });
       } else if (c.requestPending && !c.sowingInProgress) {
         requestCards.push({ ...c, cardKind: "pending" });
@@ -1033,8 +1033,15 @@ export const getOrderWiseSowing = async (req, res) => {
         .filter((s) => mongoose.Types.ObjectId.isValid(s))
         .map((s) => new mongoose.Types.ObjectId(s));
     }
-    const leftoverOrders = await leftoverLiveOrders({ plantId, subtypeId });
-    const leftoverOidSet = new Set(leftoverOrders.map((o) => String(o._id)));
+    const [leftoverOrders, incompleteOrders] = await Promise.all([
+      leftoverLiveOrders({ plantId, subtypeId }),
+      incompleteLeftoverOrders({ plantId, subtypeId }),
+    ]);
+    const leftoverOidSet = new Set([
+      ...leftoverOrders.map((o) => String(o._id)),
+      ...incompleteOrders.map((o) => String(o._id)),
+    ]);
+    // Yesterday: slots of status-matched leftovers stay in the drawer.
     if (slotIdList.length && leftoverOrders.length) {
       const extra = leftoverOrders
         .map((o) => o.bookingSlot)
@@ -1066,21 +1073,22 @@ export const getOrderWiseSowing = async (req, res) => {
     if (orderIdList.length) {
       query._id = { $in: orderIdList };
     } else {
+      query.dealerOrder = { $ne: true };
+      query.productMappingId = null;
+      query.instantDispatch = { $ne: true };
+      // Accepted only. Slot is not the gate — sow-by horizon keeps future orders out.
       query.orderStatus = { $in: ACTIVE_ORDER_STATUSES };
-      query.sowingDone = { $ne: true };
-      if (slotIdList.length) {
-        query.bookingSlot = { $in: slotIdList };
-      }
+      query.$and = [sowingStillNeedsMatch()];
     }
 
     const [orders, products, raisings, activeOrderReqs, plantDoc] = await Promise.all([
       Order.find(query)
         .select(
-          "orderId name farmer bookingSlot numberOfPlants additionalPlants sowingPlan createdAt orderBookingDate orderStatus sowingDone sowingDoneAt sowingPartialCover sowingCoverSources leftoverFromIncomplete deliveryDate"
+          "orderId name farmer bookingSlot numberOfPlants additionalPlants sowingPlan createdAt orderBookingDate orderStatus sowingDone sowingDoneAt sowingPartialCover sowingCoverSources leftoverFromIncomplete deliveryDate isSplit parentOrderId instantDispatch orderType statusChanges"
         )
         .populate("farmer", "name mobileNumber")
         .sort({ deliveryDate: 1, createdAt: 1 })
-        .limit(orderIdList.length ? Math.min(200, orderIdList.length) : 80)
+        .limit(orderIdList.length ? Math.min(500, orderIdList.length) : slotIdList.length ? 500 : 200)
         .lean(),
       Product.find({
         plantId,
@@ -1114,6 +1122,8 @@ export const getOrderWiseSowing = async (req, res) => {
         .lean(),
     ]);
 
+    const sowOrders = await dropOrdersGivenWithoutSowing(Order, orders);
+
     const subtypeReadyDays =
       Number(
         plantDoc?.subtypes?.find((st) => String(st._id) === String(subtypeId))
@@ -1123,7 +1133,7 @@ export const getOrderWiseSowing = async (req, res) => {
     // Slot startDay + plantReadyDays for sow-by calculation
     const bookingSlotIds = [
       ...new Set(
-        orders
+        sowOrders
           .map((o) => o.bookingSlot)
           .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
           .map((id) => String(id))
@@ -1155,12 +1165,7 @@ export const getOrderWiseSowing = async (req, res) => {
       }
     }
 
-    const now = new Date();
-    const todayUtc = Date.UTC(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate()
-    );
+    const todayMs = todayIstMs();
 
     const orderRequestLookup = buildOrderRequestLookup(activeOrderReqs);
 
@@ -1185,7 +1190,7 @@ export const getOrderWiseSowing = async (req, res) => {
     };
     });
 
-    const rows = orders.map((o) => {
+    const rows = sowOrders.map((o) => {
       const booked = orderPlantTotal(o);
       const held = orderAlreadyCovered(o);
       const plants = orderPlantRemaining(o);
@@ -1207,36 +1212,16 @@ export const getOrderWiseSowing = async (req, res) => {
       const slotMeta = slotMetaById.get(String(o.bookingSlot)) || null;
       const readyDays =
         Number(slotMeta?.plantReadyDays) || subtypeReadyDays || 0;
-      // Prefer slot startDay for sow-by — same as cards-lite horizon.
-      // Using deliveryDate first pushed daysUntilSow past days=0 while the
-      // slot card still showed a gap → empty order-wise drawer.
-      let windowMs = null;
-      if (slotMeta?.startDay) {
-        windowMs = slotStartMs(
-          slotMeta.startDay,
-          slotMeta.month,
-          slotMeta.year
-        );
-      }
-      if (windowMs == null && o.deliveryDate) {
-        const d = new Date(o.deliveryDate);
-        if (!Number.isNaN(d.getTime())) {
-          windowMs = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-        }
-      }
-      let daysUntilSow = null;
-      let sowByDate = null;
-      if (windowMs != null) {
-        const sowByMs = windowMs - readyDays * 86400000;
-        daysUntilSow = Math.floor((sowByMs - todayUtc) / 86400000);
-        if (readyDays > 0) {
-          const sd = new Date(sowByMs);
-          const dd = String(sd.getUTCDate()).padStart(2, "0");
-          const mm = String(sd.getUTCMonth() + 1).padStart(2, "0");
-          const yyyy = sd.getUTCFullYear();
-          sowByDate = `${dd}-${mm}-${yyyy}`;
-        }
-      }
+      // This order's delivery day. A shared slot start made every linked
+      // order show the same sow-by and the same WhatsApp window.
+      const sow = orderSowBy({
+        deliveryDate: o.deliveryDate,
+        slotStartDay: slotMeta?.startDay,
+        readyDays,
+        todayMs,
+      });
+      const daysUntilSow = sow.daysUntilSow;
+      const sowByDate = sow.sowByDate;
 
       let priority = 2;
       if (alreadyRequested) {
@@ -1258,6 +1243,7 @@ export const getOrderWiseSowing = async (req, res) => {
         orderBookingDate: o.orderBookingDate || null,
         bookingDate: o.orderBookingDate || o.createdAt || null,
         slotStartDay: slotMeta?.startDay || null,
+        slotEndDay: slotMeta?.endDay || null,
         plantReadyDays: readyDays,
         sowByDate,
         daysUntilSow,
@@ -1288,20 +1274,22 @@ export const getOrderWiseSowing = async (req, res) => {
         coveredPlants: held,
         bookedPlants: booked,
         leftoverPlants: plants,
-        leftoverFromIncomplete: leftoverOidSet.has(String(o._id)),
-        partiallyCovered: held > 0 && !o.sowingDone,
-        statusLabel: o.sowingDone
-          ? "Sowed"
-          : o.orderStatus === "DISPATCHED"
-            ? "Dispatched"
-            : o.orderStatus === "COMPLETED"
-              ? "Completed"
-          : leftoverOidSet.has(String(o._id)) || held > 0
-            ? "Partial sow"
-            : NEED_SOW_ORDER_STATUS_SET.has(o.orderStatus)
-              ? "Need sow"
-              : o.orderStatus || "Need sow",
-        sowingDone: Boolean(o.sowingDone),
+        leftoverFromIncomplete:
+          Boolean(o.leftoverFromIncomplete) || leftoverOidSet.has(String(o._id)),
+        partiallyCovered: plants > 0 && held > 0,
+        statusLabel:
+          booked > 0 && plants < 1 && held >= booked
+            ? "Sowed"
+            : plants > 0 && held > 0
+              ? "Partial sow"
+              : o.orderStatus === "DISPATCHED"
+                ? "Dispatched"
+                : o.orderStatus === "COMPLETED"
+                  ? "Completed"
+                  : NEED_SOW_ORDER_STATUS_SET.has(o.orderStatus)
+                    ? "Need sow"
+                    : o.orderStatus || "Need sow",
+        sowingDone: booked > 0 && plants < 1 && held >= booked,
         sowingDoneAt: o.sowingDoneAt || null,
         createdAt: o.createdAt,
         orderStatus: o.orderStatus,
@@ -1324,12 +1312,10 @@ export const getOrderWiseSowing = async (req, res) => {
       orderIdList.length > 0
         ? rows
         : rows.filter((r) => {
-            if (!NEED_SOW_ORDER_STATUS_SET.has(r.orderStatus)) return false;
-            // Already on a pending/issued request → not in new-request picks.
-            if (r.alreadyRequested) return false;
-            if (leftoverOidSet.has(String(r.orderId))) return true;
-            if (r.daysUntilSow == null) return slotIdList.length > 0;
-            return Number(r.daysUntilSow) <= horizon;
+            if (!(Number(r.leftoverPlants) > 0)) return false;
+            if (r.orderStatus !== "ACCEPTED") return false;
+            // Not covered yet. Slot date does not decide whether it is listed.
+            return true;
           });
 
     const openOrders = horizonFiltered.filter(

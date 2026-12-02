@@ -3219,7 +3219,9 @@ export const getSowingAlerts = async (req, res) => {
           pipeline: [
             {
               $match: {
-                orderStatus: { $nin: ["CANCELLED", "REJECTED"] },
+                // Need-sow only (ACCEPTED). PENDING never counts as still to sow.
+                orderStatus: { $in: NEED_SOW_ORDER_STATUSES },
+                sowingDone: { $ne: true },
               },
             },
             {
@@ -3232,6 +3234,8 @@ export const getSowingAlerts = async (req, res) => {
             {
               $project: {
                 numberOfPlants: 1,
+                additionalPlants: 1,
+                quotaSource: 1,
               },
             },
           ],
@@ -3274,7 +3278,13 @@ export const getSowingAlerts = async (req, res) => {
                 }
               },
               initialValue: 0,
-              in: { $add: ["$$value", { $ifNull: ["$$this.numberOfPlants", 0] }] },
+              in: {
+                $add: [
+                  "$$value",
+                  { $ifNull: ["$$this.numberOfPlants", 0] },
+                  { $ifNull: ["$$this.additionalPlants", 0] },
+                ],
+              },
             },
           },
           // Use only dynamic ordersBooked (no fallback to stored value)
@@ -3729,7 +3739,8 @@ export const getSowingAlertsByStart = async (req, res) => {
                 $expr: {
                   $and: [
                     { $eq: ["$bookingSlot", "$$slotId"] },
-                    { $nin: ["$orderStatus", ["CANCELLED", "REJECTED"]] },
+                    { $in: ["$orderStatus", NEED_SOW_ORDER_STATUSES] },
+                    { $ne: ["$sowingDone", true] },
                     {
                       $or: [
                         { $ne: ["$quotaSource", "dealer"] },
@@ -3743,6 +3754,7 @@ export const getSowingAlertsByStart = async (req, res) => {
             {
               $project: {
                 numberOfPlants: 1,
+                additionalPlants: 1,
                 quotaSource: 1,
               },
             },
@@ -3786,7 +3798,13 @@ export const getSowingAlertsByStart = async (req, res) => {
                 }
               },
               initialValue: 0,
-              in: { $add: ["$$value", { $ifNull: ["$$this.numberOfPlants", 0] }] },
+              in: {
+                $add: [
+                  "$$value",
+                  { $ifNull: ["$$this.numberOfPlants", 0] },
+                  { $ifNull: ["$$this.additionalPlants", 0] },
+                ],
+              },
             },
           },
           // Use only dynamic ordersBooked (no fallback to stored value)
@@ -4012,13 +4030,22 @@ export const getTodaySowingSummary = async (req, res) => {
     const ordersSummary = await Order.aggregate([
       {
         $match: {
-          orderStatus: { $nin: ["CANCELLED", "REJECTED"] },
+          // Need-sow only — PENDING never counts as still to sow.
+          orderStatus: { $in: NEED_SOW_ORDER_STATUSES },
+          sowingDone: { $ne: true },
         },
       },
       {
         $group: {
           _id: "$bookingSlot",
-          totalPlants: { $sum: { $ifNull: ["$numberOfPlants", 0] } },
+          totalPlants: {
+            $sum: {
+              $add: [
+                { $ifNull: ["$numberOfPlants", 0] },
+                { $ifNull: ["$additionalPlants", 0] },
+              ],
+            },
+          },
         },
       },
     ]);

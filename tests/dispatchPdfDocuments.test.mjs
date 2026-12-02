@@ -67,6 +67,14 @@ test("resolveChallanInvoiceLabelForPdf prefers official then manual then history
     ),
     "M-1"
   );
+  assert.equal(
+    resolveChallanInvoiceLabelForPdf(
+      { officialDeliveryChallanNumber: "R3577" },
+      dispatchId,
+      { billable: false }
+    ),
+    "R3577"
+  );
 });
 
 test("mapDispatchToChallanPages produces per-order props", () => {
@@ -75,6 +83,53 @@ test("mapDispatchToChallanPages produces per-order props", () => {
   assert.equal(pages[0].dispatchQty, 100);
   assert.equal(pages[0].farmerName, "Farmer A");
   assert.match(pages[0].plantName, /Papaya/i);
+});
+
+test("delivery challan counts only accepted (COLLECTED) payments", () => {
+  const dispatch = {
+    ...sampleDispatch,
+    orderIds: [
+      {
+        ...sampleDispatch.orderIds[0],
+        payment: [
+          { paidAmount: 500, modeOfPayment: "Cash", paymentStatus: "COLLECTED" },
+          { paidAmount: 200, modeOfPayment: "UPI", paymentStatus: "PENDING" },
+          { paidAmount: 50, modeOfPayment: "Cash", paymentStatus: "REJECTED" },
+          { paidAmount: 80, modeOfPayment: "UPI", paymentStatus: "BANK_VERIFIED" },
+        ],
+      },
+    ],
+  };
+  const [page] = mapDispatchToChallanPages(dispatch);
+  assert.equal(page.paymentEntries.length, 1);
+  assert.equal(page.paymentEntries[0].paidAmount, 500);
+  assert.equal(page.totalPaid, 500);
+  assert.equal(page.remaining, page.dispatchTotal - 500);
+});
+
+test("instant pickup challan prints pending and accepted payments", () => {
+  const dispatch = {
+    ...sampleDispatch,
+    isInstantPickup: true,
+    orderIds: [
+      {
+        ...sampleDispatch.orderIds[0],
+        instantDispatch: true,
+        payment: [
+          { paidAmount: 400, modeOfPayment: "Cash", paymentStatus: "PENDING" },
+          { paidAmount: 100, modeOfPayment: "UPI", paymentStatus: "ACCEPTED" },
+          { paidAmount: 25, modeOfPayment: "NEFT", paymentStatus: "REJECTED" },
+        ],
+      },
+    ],
+  };
+  const [page] = mapDispatchToChallanPages(dispatch);
+  assert.equal(page.village, "Jalgaon -> V1");
+  assert.deepEqual(
+    page.paymentEntries.map((row) => row.paidAmount),
+    [400, 100]
+  );
+  assert.equal(page.totalPaid, 500);
 });
 
 test("mapDispatchToRamInvoicePages produces invoice fields", () => {

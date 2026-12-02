@@ -650,6 +650,12 @@ export async function syncDealerLedgerOrderStatusTransition(
   const nextStatus = updatedDoc?.orderStatus;
   if (!prevStatus || !nextStatus || prevStatus === nextStatus) return;
 
+  const wasTerminal = isTerminalPlantOrderStatus(prevStatus);
+  const isTerminal = isTerminalPlantOrderStatus(nextStatus);
+  // Dispatch create/update moves ACCEPTED → DISPATCH_PROCESS / DISPATCHED.
+  // Ledger rows are only written when entering or leaving a terminal status.
+  if (!wasTerminal && !isTerminal) return;
+
   const dealerId = await resolveFundingDealerId(updatedDoc);
   if (!dealerId) return;
 
@@ -671,9 +677,6 @@ export async function syncDealerLedgerOrderStatusTransition(
   const entryDate = Number.isFinite(transitionAt) ? new Date(transitionAt) : new Date();
   const { customerName } = await resolveFarmerIdentity(updatedDoc);
   const orderRef = String(updatedDoc.orderId ?? "");
-
-  const wasTerminal = isTerminalPlantOrderStatus(prevStatus);
-  const isTerminal = isTerminalPlantOrderStatus(nextStatus);
 
   if (isTerminal && !wasTerminal) {
     const bookingQ = DealerLedgerEntry.findOne({ orderId: oid, refType: "ORDER_BOOKING" });

@@ -2,8 +2,12 @@ import "dotenv/config";
 import mongoose from "mongoose";
 import server from "./app.js";
 import { authenticateToken, authorizeRoles } from "./middlewares/auth.middleware.js";
+import { noCacheApiResponse } from "./middlewares/noCacheApi.middleware.js";
 import driverPaymentRouter from "./routes/driverPayment.route.js";
+import whatsappConnectionRoute from "./routes/whatsappConnection.route.js";
+import telecallerRoute from "./routes/telecaller.route.js";
 import { getOutstandingBalances } from "./controllers/orderOutstandingBalances.controller.js";
+import { attachShedLiveSocket } from "./services/shedLive.ws.js";
 import { attachVoiceFeedbackWebSocket } from "./services/voiceFeedback/voiceBridge.ws.js";
 import { warmUpFaceModels } from "./services/faceRecognition.service.js";
 import {
@@ -18,6 +22,18 @@ server.get(
   authenticateToken,
   authorizeRoles(["ACCOUNTANT", "SUPER_ADMIN", "SUPERADMIN", "ADMIN"]),
   getOutstandingBalances
+);
+
+/** Dosage schedules + telecaller calls. Router applies its own JWT check. */
+server.use("/api/v1/telecaller", telecallerRoute);
+
+/** Bound here so app.js deploy overwrites cannot drop QR connection APIs. */
+server.use(
+  "/api/v1/whatsapp-connection",
+  authenticateToken,
+  authorizeRoles(["SUPER_ADMIN", "SUPERADMIN"]),
+  noCacheApiResponse,
+  whatsappConnectionRoute
 );
 
 /**
@@ -88,7 +104,9 @@ mongoose
         console.log(`  - /api/v1/inventory/ram-agri-customer-ledger/parties`);
         try {
           attachVoiceFeedbackWebSocket(httpServer);
+          attachShedLiveSocket(httpServer);
           console.log("Voice feedback WebSocket (Exotel / tests): ws + same host path /api/v1/voice-feedback/media");
+          console.log("Shed live notices: ws + same host path /api/v1/shed/live");
         } catch (e) {
           console.error("Voice feedback WebSocket attach failed:", e?.message || e);
         }

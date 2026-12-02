@@ -21,6 +21,42 @@ export function isInstantOrderRequest(body = {}) {
 
 const oid = (v) => (v ? String(v?._id ?? v) : "");
 
+/**
+ * One full crate is tray cells × trays packed in that crate.
+ * numberPerCrate is trays per crate (often 1), not plants per crate.
+ */
+export function splitTrayCrates(plants, cavitySize, numberPerCrate) {
+  const quantity = Math.max(0, Math.floor(Number(plants) || 0));
+  const cavity = Math.max(0, Math.floor(Number(cavitySize) || 0));
+  const per = Math.max(0, Math.floor(Number(numberPerCrate) || 0));
+  if (quantity < 1 || cavity < 1 || per < 1) {
+    return {
+      crateCount: 0,
+      crateDetails: [],
+      cavitySize: cavity,
+      numberPerCrate: per,
+    };
+  }
+  const plantsPerCrate = cavity * per;
+  const numberOfTrays = Math.floor(quantity / cavity);
+  const fullCrates = Math.floor(numberOfTrays / per);
+  const plantsInFull = fullCrates * plantsPerCrate;
+  const partial = Math.max(0, quantity - plantsInFull);
+  const crateDetails = [];
+  if (fullCrates > 0) {
+    crateDetails.push({ crateCount: fullCrates, plantCount: plantsInFull });
+  }
+  if (partial > 0) {
+    crateDetails.push({ crateCount: 1, plantCount: partial });
+  }
+  return {
+    crateCount: fullCrates + (partial > 0 ? 1 : 0),
+    crateDetails,
+    cavitySize: cavity,
+    numberPerCrate: per,
+  };
+}
+
 /** One entry per plant/subtype the farmer takes (multi-line instant orders have several). */
 export function instantOrderPlantLines(order) {
   const lines = Array.isArray(order?.plantLineItems) ? order.plantLineItems : [];
@@ -57,7 +93,11 @@ export function instantOrderPlantLines(order) {
 export function buildInstantPickupDispatch(order, { lines, trayById, fallbackTray }) {
   const plantsDetails = lines.map((l) => {
     const tray = trayById.get(l.cavity) || fallbackTray;
-    const perCrate = Number(tray?.numberPerCrate) || Number(tray?.cavity) || DEFAULT_TRAY_CAVITY;
+    const split = splitTrayCrates(
+      l.plants,
+      Number(tray?.cavity) || DEFAULT_TRAY_CAVITY,
+      Number(tray?.numberPerCrate) || 1
+    );
     const name = [l.plantName, l.subtypeName].filter(Boolean).join(" -> ") || "Plant";
     return {
       name,
@@ -71,8 +111,9 @@ export function buildInstantPickupDispatch(order, { lines, trayById, fallbackTra
         {
           cavity: String(tray._id),
           cavityName: tray.name || `${tray.cavity} Cavity`,
-          crateCount: Math.ceil(l.plants / perCrate),
+          crateCount: split.crateCount,
           plantCount: l.plants,
+          crateDetails: split.crateDetails,
         },
       ],
     };
@@ -106,11 +147,22 @@ export function buildInstantPickupDispatch(order, { lines, trayById, fallbackTra
   };
 }
 
+async function linkOrderCurrentDispatch(orderId, dispatchId) {
+  if (!orderId || !dispatchId) return;
+  await Order.updateOne(
+    { _id: orderId, $or: [{ currentDispatchId: null }, { currentDispatchId: { $exists: false } }] },
+    { $set: { currentDispatchId: dispatchId } }
+  );
+}
+
 /** Idempotent: one pickup dispatch per instant order. Returns the dispatch (or null when nothing to give). */
 export async function ensureInstantPickupDispatch(order) {
   if (!order?._id) return null;
   const existing = await Dispatch.findOne({ isInstantPickup: true, orderIds: order._id }).lean();
-  if (existing) return existing;
+  if (existing) {
+    await linkOrderCurrentDispatch(order._id, existing._id);
+    return existing;
+  }
 
   const lines = instantOrderPlantLines(order);
   if (!lines.length) return null;
@@ -143,10 +195,14 @@ export async function ensureInstantPickupDispatch(order) {
 
   const doc = buildInstantPickupDispatch(order, { lines, trayById, fallbackTray });
   try {
-    return (await Dispatch.create(doc)).toObject();
+    const created = (await Dispatch.create(doc)).toObject();
+    await linkOrderCurrentDispatch(order._id, created._id);
+    return created;
   } catch (e) {
     if (e?.code === 11000) {
-      return Dispatch.findOne({ transportId: doc.transportId }).lean();
+      const raced = await Dispatch.findOne({ transportId: doc.transportId }).lean();
+      if (raced?._id) await linkOrderCurrentDispatch(order._id, raced._id);
+      return raced;
     }
     throw e;
   }

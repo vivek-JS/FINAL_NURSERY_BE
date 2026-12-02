@@ -1,4 +1,5 @@
 import User from "../models/user.model.js";
+import { sendFcmNotification } from "./fcmPush.js";
 import { persistInboxOnce } from "./notificationInbox.js";
 import { sendCustomNotification } from "./pushNotification.js";
 
@@ -24,7 +25,7 @@ async function tripManagers() {
       { canManageTrips: true },
     ],
   })
-    .select("_id expoPushToken name")
+    .select("_id expoPushToken fcmToken name")
     .lean();
 }
 
@@ -36,7 +37,7 @@ async function shedLoadRecipients() {
       { jobTitle: { $in: SHED_LOAD_ROLES } },
     ],
   })
-    .select("_id expoPushToken name role jobTitle")
+    .select("_id expoPushToken fcmToken name role jobTitle")
     .lean();
 }
 
@@ -50,10 +51,25 @@ async function notifyUsers(users, { title, body, type, data, dedupeKey }) {
       data,
       dedupeKey,
     });
+    const pushData = { type, ...data, dedupeKey };
+    let sent = false;
+    if (type !== "freight_slip" && user.fcmToken) {
+      try {
+        sent = await sendFcmNotification({ token: user.fcmToken, title, body, data: pushData });
+      } catch (err) {
+        console.error("[dispatchFleetNotify] fcm failed:", err?.message || err);
+      }
+    }
     if (user.expoPushToken) {
-      await sendCustomNotification(user.expoPushToken, title, body, { type, ...data, dedupeKey });
-    } else {
-      console.log("[dispatchFleetNotify] inbox only (no Expo token)", String(user._id), user.name || "");
+      try {
+        await sendCustomNotification(user.expoPushToken, title, body, pushData);
+        sent = true;
+      } catch (err) {
+        console.error("[dispatchFleetNotify] expo failed:", err?.message || err);
+      }
+    }
+    if (!sent) {
+      console.log("[dispatchFleetNotify] inbox only (no phone token)", String(user._id), user.name || "");
     }
   }
 }
@@ -84,8 +100,10 @@ export function notifyDispatchCreated(dispatch, slip) {
       const tid = dispatch.transportId || "";
       const where = vehicleLine(dispatch);
       await notifyTripManagers({
-        title: "नवीन डिस्पॅच · New dispatch",
-        body: `#${tid}${where ? ` · ${where}` : ""}${slip ? "" : " · freight slip pending"}`,
+        title: slip ? "नवीन डिस्पॅच · New dispatch" : "नवीन डिस्पॅच",
+        body: slip
+          ? `#${tid}${where ? ` · ${where}` : ""}`
+          : `Driver slip बनवा${tid ? ` · #${tid}` : ""}${where ? ` · ${where}` : ""}`,
         type: "dispatch",
         data: {
           dispatchId: String(dispatch._id),
@@ -164,9 +182,24 @@ export function notifyVehicleLoadMore(dispatch, { plantsAdded = 0, loadedTotal =
   })();
 }
 
+function plantChangePhrase(qtyDeltas) {
+  let up = 0;
+  let down = 0;
+  for (const row of qtyDeltas || []) {
+    const n = Math.round(Number(row?.delta) || 0);
+    if (n > 0) up += n;
+    else if (n < 0) down += Math.abs(n);
+  }
+  const fmt = (n) => n.toLocaleString("en-IN");
+  if (up > 0 && down > 0) return `${fmt(up)} रोपे वाढवा · ${fmt(down)} रोपे कमी करा`;
+  if (up > 0) return `${fmt(up)} रोपे वाढवा`;
+  if (down > 0) return `${fmt(down)} रोपे कमी करा`;
+  return "";
+}
+
 /**
- * Office changed dispatch qty / orders after the vehicle already had shed load —
- * shed must load (or adjust) more crates.
+ * Office changed the plant count on a vehicle the shed already has.
+ * The full-screen card says how many plants to add or remove.
  */
 export function notifyDispatchLoadEdited(
   dispatch,
@@ -177,34 +210,20 @@ export function notifyDispatchLoadEdited(
       if (!dispatch?._id) return;
       const tid = dispatch.transportId || "";
       const where = vehicleLine(dispatch);
+      const phrase = plantChangePhrase(qtyDeltas);
+      const title = phrase || "लोड संपादित";
       const by = changedBy ? ` · ${changedBy}` : "";
-      const parts = (qtyDeltas || [])
-        .filter((d) => d && Number(d.delta) !== 0)
-        .slice(0, 4)
-        .map((d) => {
-          const code = d.orderCode || d.orderId || "order";
-          const sign = Number(d.delta) > 0 ? "+" : "";
-          return `#${code} ${sign}${Number(d.delta).toLocaleString("en-IN")}`;
-        });
-      const plantsExtra = (qtyDeltas || []).reduce(
-        (s, d) => s + Math.max(0, Number(d.delta) || 0),
-        0
-      );
-      const detail = parts.length ? ` · ${parts.join(", ")}` : "";
-      const plantsBit =
-        plantsExtra > 0
-          ? ` · +${plantsExtra.toLocaleString("en-IN")} plants`
-          : "";
       const stamp = editedAt ? new Date(editedAt).getTime() : Date.now();
+      const net = (qtyDeltas || []).reduce((s, d) => s + (Number(d?.delta) || 0), 0);
       await notifyTripManagersAndShed({
-        title: "अधिक रोपे लोड करा · Load more plants",
-        body: `#${tid}${where ? ` · ${where}` : ""}${detail}${plantsBit} — open Loaded tab → Load remaining${by}`,
+        title,
+        body: [`#${tid}`, where, phrase].filter(Boolean).join(" · ") + by,
         type: "dispatch",
         data: {
           dispatchId: String(dispatch._id),
           transportId: String(tid),
           kind: "load_edited",
-          plantsExtra,
+          plantsDelta: String(net),
         },
         dedupeKey: `dispatch:${dispatch._id}:load-edited:${stamp}`,
       });
