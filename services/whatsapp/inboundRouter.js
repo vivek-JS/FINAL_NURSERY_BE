@@ -19,17 +19,23 @@ async function routeInbound(raw) {
   }
   if (msg.fromMe || msg.isStatus) return;
 
-  // Group chats: route to Lagwad, Village Attendance, or Sowing slip handlers only.
+  // Group chats: rope-return (hardening) → Lagwad → Village Attendance → Sowing.
   if (String(msg.chatJid || "").endsWith("@g.us")) {
     const [
+      { handleHardeningLoadInboundMessage },
       { handleLagwadSlipInboundMessage },
       { handleVillageAttendanceInboundMessage },
       { handleSowingSlipInboundMessage },
     ] = await Promise.all([
+      import("../whatsappHardeningLoadInbound.service.js"),
       import("../whatsappLagwadInbound.service.js"),
       import("../whatsappVillageAttendanceInbound.service.js"),
       import("../whatsappSowingInbound.service.js"),
     ]);
+    const hardening = await handleHardeningLoadInboundMessage(msg).catch(
+      logError("Hardening load/return inbound")
+    );
+    if (hardening?.handled) return;
     const lagwad = await handleLagwadSlipInboundMessage(msg).catch(logError("Lagwad slip inbound"));
     if (lagwad?.handled) return;
     const att = await handleVillageAttendanceInboundMessage(msg).catch(logError("Village attendance inbound"));
@@ -42,11 +48,13 @@ async function routeInbound(raw) {
     { handleCampaignInboundMessage },
     { handleSowingSlipInboundMessage },
     { handleAgriLoadInboundMessage },
+    { handleHardeningLoadInboundMessage },
     { handleWebJsInboundMessage },
   ] = await Promise.all([
     import("../whatsappCampaignBridge.service.js"),
     import("../whatsappSowingInbound.service.js"),
     import("../whatsappAgriLoadInbound.service.js"),
+    import("../whatsappHardeningLoadInbound.service.js"),
     import("../whatsappOrderWebInbound.js"),
   ]);
 
@@ -55,6 +63,10 @@ async function routeInbound(raw) {
   if (sowing?.handled) return;
   const agri = await handleAgriLoadInboundMessage(msg);
   if (agri?.handled) return;
+  const hardening = await handleHardeningLoadInboundMessage(msg).catch(
+    logError("Hardening load/return inbound")
+  );
+  if (hardening?.handled) return;
   await handleWebJsInboundMessage(msg);
 }
 

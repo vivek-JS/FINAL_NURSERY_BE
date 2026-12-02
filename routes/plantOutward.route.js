@@ -65,6 +65,12 @@ import {
   rejectWhatsAppPendingLagwad,
 } from "../controllers/whatsappLagwadPending.controller.js";
 import {
+  approveWhatsAppHardeningPending,
+  getWhatsAppHardeningPending,
+  parseHardeningMessageToPending,
+  rejectWhatsAppHardeningPending,
+} from "../controllers/whatsappHardeningLoadPending.controller.js";
+import {
   postAssignVehicleDispatch,
   requireOwnAssignedDispatch,
 } from "../controllers/dispatchAssignment.controller.js";
@@ -160,6 +166,10 @@ router.get("/whatsapp-lagwad-pending", getWhatsAppPendingLagwads);
 router.post("/whatsapp-lagwad-pending/parse-message", parseLagwadMessageToPending);
 router.post("/whatsapp-lagwad-pending/:id/approve", approveWhatsAppPendingLagwad);
 router.post("/whatsapp-lagwad-pending/:id/reject", rejectWhatsAppPendingLagwad);
+router.get("/whatsapp-hardening-pending", getWhatsAppHardeningPending);
+router.post("/whatsapp-hardening-pending/parse-message", parseHardeningMessageToPending);
+router.post("/whatsapp-hardening-pending/:id/approve", approveWhatsAppHardeningPending);
+router.post("/whatsapp-hardening-pending/:id/reject", rejectWhatsAppHardeningPending);
 router.post(
   "/secondary/acknowledge-primary-outward/:batchId/:primaryOutwardId",
   acknowledgePrimaryOutwardForSecondary

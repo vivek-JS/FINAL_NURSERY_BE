@@ -1197,6 +1197,8 @@ const plantSlotSchema = new Schema({
 plantSlotSchema.index({ plantId: 1, year: 1 }); // Compound index for getSlotsByPlantAndSubtype query
 plantSlotSchema.index({ "subtypeSlots.subtypeId": 1 }); // Index for filtering by subtypeId
 plantSlotSchema.index({ "subtypeSlots.slots._id": 1 }); // Index for finding slots by _id
+plantSlotSchema.index({ "subtypeSlots.slots.sowingBatches._id": 1 });
+plantSlotSchema.index({ "subtypeSlots.slots.sowingBatches.sowingRequestId": 1 });
 
 function coerceLegacyOverflowInRaw(raw) {
   if (!raw || typeof raw !== "object") return;

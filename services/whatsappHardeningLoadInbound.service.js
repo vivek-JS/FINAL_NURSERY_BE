@@ -1,0 +1,586 @@
+/**
+ * WhatsApp inbound for hardening campus LOAD (DM) + RETURN (रोपे रिटर्न group or DM test).
+ */
+import {
+  looksLikeHardeningLoadMessage,
+  parseHardeningWhatsappMessage,
+  parseLoadEditReply,
+  parseStockListQuery,
+  parseSowingPickReply,
+} from "./hardeningWhatsappLoadParser.service.js";
+import {
+  applyLoadLinePicks,
+  closeSowingFromWhatsapp,
+  findSowingsNeedingClose,
+  formatActiveSowingsStockReply,
+  listActiveSowingsStock,
+  listLoadedForTransport,
+  processHardeningParsed,
+  unloadForEdit,
+  fmt,
+} from "./whatsappHardeningLoadApply.service.js";
+import { findDispatchActiveByIdOrTransport } from "./secondaryVehicleLoad.service.js";
+import { returnPlantsFromVehicle } from "./secondaryVehicleReturn.service.js";
+import { getAdminNumbersFromEnv } from "./whatsappAlertService.js";
+import { sendWhatsAppText } from "./whatsapp/transport.js";
+import { normalizePhoneForWhitelist } from "../utils/agriLoadLinkSigner.js";
+
+/** chatKey → session object */
+const sessions = new Map();
+/** ack message id → { transportId, kind, chatKey, appliedLines } */
+const ackByMessageId = new Map();
+
+const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
+
+function isEnabled() {
+  if (process.env.WHATSAPP_HARDENING_LOAD_ENABLED === "false") return false;
+  return process.env.WHATSAPP_ALERTS_ENABLED === "true" || process.env.WHATSAPP_HARDENING_LOAD_ENABLED === "true";
+}
+
+function ropeReturnGroupJids() {
+  return String(process.env.WHATSAPP_ROPE_RETURN_GROUP_JID || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function hardeningWhitelist() {
+  const set = new Set();
+  for (const raw of String(process.env.WHATSAPP_HARDENING_LOAD_NUMBERS || "").split(",")) {
+    const d = normalizePhoneForWhitelist(raw);
+    if (d) set.add(d);
+  }
+  for (const admin of getAdminNumbersFromEnv()) {
+    const d = normalizePhoneForWhitelist(String(admin).split("@")[0]);
+    if (d) set.add(d);
+  }
+  return set;
+}
+
+function chatKeyOf(msg) {
+  return String(msg.chatJid || msg.from || "").trim();
+}
+
+function pruneSessions() {
+  const now = Date.now();
+  for (const [k, s] of sessions) {
+    if (now - (s.at || 0) > SESSION_TTL_MS) sessions.delete(k);
+  }
+}
+
+function setSession(chatKey, data) {
+  pruneSessions();
+  sessions.set(chatKey, { ...data, at: Date.now() });
+}
+
+function getSession(chatKey) {
+  pruneSessions();
+  return sessions.get(chatKey) || null;
+}
+
+function clearSession(chatKey) {
+  sessions.delete(chatKey);
+}
+
+async function resolveSenderMobile(msg) {
+  const from = msg?.from || "";
+  const direct = normalizePhoneForWhitelist(from.split("@")[0]);
+  if (direct) return direct;
+  try {
+    const contact = await msg.getContact();
+    return (
+      normalizePhoneForWhitelist(contact?.number) ||
+      normalizePhoneForWhitelist(contact?.id?.user) ||
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function replyChat(msg, text) {
+  const jid = msg.chatJid || msg.from;
+  const body = String(text || "").trim();
+  if (!body || !jid) return null;
+  try {
+    if (typeof msg.reply === "function") {
+      const r = await msg.reply(body);
+      return r?.messageId || r?.key?.id || null;
+    }
+  } catch {
+    /* fall through */
+  }
+  const r = await sendWhatsAppText(jid, body);
+  return r?.messageId || null;
+}
+
+function isRopeReturnGroup(chatJid) {
+  const jid = String(chatJid || "");
+  if (!jid.endsWith("@g.us")) return false;
+  const allowed = ropeReturnGroupJids();
+  if (!allowed.length) return false;
+  return allowed.includes(jid);
+}
+
+/**
+ * Main inbound entry — call from group + DM routers.
+ */
+export async function handleHardeningLoadInboundMessage(msg) {
+  if (!isEnabled()) return { handled: false, reason: "disabled" };
+  if (!msg || msg.fromMe || msg.isStatus) return { handled: false, reason: "ignored" };
+
+  const text = String(msg.body || "").trim();
+  const chatJid = chatKeyOf(msg);
+  const isGroup = chatJid.endsWith("@g.us");
+  const isReturnGroup = isRopeReturnGroup(chatJid);
+
+  // Group: only रोपे रिटर्न (or allowlisted return JIDs)
+  if (isGroup && !isReturnGroup) {
+    return { handled: false, reason: "not_return_group" };
+  }
+
+  const senderPhone = await resolveSenderMobile(msg);
+  if (!isGroup) {
+    const wl = hardeningWhitelist();
+    // If whitelist empty, allow all for easier first test; otherwise enforce
+    if (wl.size > 0 && senderPhone && !wl.has(senderPhone)) {
+      return { handled: false, reason: "not_whitelisted" };
+    }
+  }
+
+  // 1) Active sow-close / pick / confirm sessions
+  const session = getSession(chatJid);
+  if (session && text) {
+    const handledSession = await handleSessionReply(msg, session, text);
+    if (handledSession?.handled) return handledSession;
+  }
+
+  // 2) Reply-to-ack edit (कमी / वाजा / cancel)
+  if (msg.quotedId && ackByMessageId.has(msg.quotedId)) {
+    const edit = parseLoadEditReply(text);
+    if (edit) {
+      const ack = ackByMessageId.get(msg.quotedId);
+      return handleAckEdit(msg, ack, edit);
+    }
+  }
+
+  // Also allow edit if session has lastAck
+  if (session?.type === "hardening_last_ack" && parseLoadEditReply(text)) {
+    return handleAckEdit(msg, session, parseLoadEditReply(text));
+  }
+
+  if (!text) return { handled: false, reason: "empty" };
+
+  // 3) List stock — all active Fresh/Old sowings for a variety (e.g. प्रचंड)
+  const stockQuery = parseStockListQuery(text);
+  if (stockQuery) {
+    const rows = await listActiveSowingsStock(stockQuery);
+    await replyChat(msg, formatActiveSowingsStockReply(stockQuery, rows));
+    return { handled: true, reason: "stock_list", count: rows.length };
+  }
+
+  // 4) LOAD / RETURN parse
+  if (!looksLikeHardeningLoadMessage(text) && !/वापस|return|load|लोड/i.test(text)) {
+    return { handled: false, reason: "not_hardening" };
+  }
+
+  const parsed = parseHardeningWhatsappMessage(text);
+  if (!parsed || parsed.error === "missing_tid") {
+    if (/^(?:load|लोड|return|वापस)/im.test(text)) {
+      await replyChat(msg, "❌ Missing TID / चलन (transport id).\nExample:\nRETURN\nTID: 3695\nविशालगड मध्ये 120 रोपे पपई RB15 वापस");
+      return { handled: true, reason: "missing_tid" };
+    }
+    return { handled: false, reason: "parse_fail" };
+  }
+
+  // On return group, prefer return kind even if header says LOAD by mistake when वापस present
+  if (isReturnGroup && parsed.kind === "load" && /वापस/i.test(text)) {
+    parsed.kind = "return";
+  }
+  if (isGroup && parsed.kind === "load" && !/load|लोड/i.test(text)) {
+    // Group without LOAD header → treat as return if on return group
+    if (isReturnGroup) parsed.kind = "return";
+  }
+
+  const msgId = String(msg.id?._serialized || msg.id?.id || msg.id || "").trim();
+  console.log(
+    `[HardeningWA] ${parsed.kind} TID=${parsed.transportId} lines=${parsed.lines.length} chat=${chatJid}`
+  );
+
+  const result = await processHardeningParsed({
+    parsed,
+    chatJid,
+    senderPhone: senderPhone || msg._data?.notifyName || "",
+    whatsappMessageId: msgId,
+  });
+
+  const sentId = await replyChat(msg, result.reply);
+
+  if (result.sessions?.length) {
+    // Keep first ask session (multi-line asks sequential)
+    const first = result.sessions[0];
+    setSession(chatJid, { ...first, queue: result.sessions.slice(1) });
+  } else if (result.anyApplied) {
+    setSession(chatJid, {
+      type: "hardening_last_ack",
+      transportId: result.transportId,
+      dispatchId: result.dispatchId,
+      kind: result.kind,
+      at: Date.now(),
+    });
+    if (sentId) {
+      ackByMessageId.set(sentId, {
+        transportId: result.transportId,
+        dispatchId: result.dispatchId,
+        kind: result.kind,
+        chatKey: chatJid,
+      });
+      if (ackByMessageId.size > 300) {
+        const first = ackByMessageId.keys().next().value;
+        ackByMessageId.delete(first);
+      }
+    }
+
+    // Sow close Q&A (&lt;10%)
+    if (result.kind === "load" && result.touchedBatchIds?.length) {
+      const needing = await findSowingsNeedingClose(result.touchedBatchIds);
+      if (needing.length) {
+        const sow = needing[0];
+        const ask = [
+          `Hi — ${sow.label}`,
+          `या sowing मध्ये किती रोपे उपलब्ध आहेत?`,
+          `(0 = संपले / जुने)`,
+          `System shows ~${fmt(sow.expected)} left.`,
+        ].join("\n");
+        await replyChat(msg, ask);
+        setSession(chatJid, {
+          type: "hardening_sow_close",
+          entryId: sow.entryId,
+          expected: sow.expected,
+          label: sow.label,
+          rest: needing.slice(1),
+          transportId: result.transportId,
+        });
+      }
+    }
+  }
+
+  return { handled: true, ...result };
+}
+
+async function handleSessionReply(msg, session, text) {
+  const chatJid = chatKeyOf(msg);
+
+  if (session.type === "hardening_sow_pick" || session.type === "hardening_return_pick") {
+    const pick = parseSowingPickReply(text);
+    if (!pick) return { handled: false };
+
+    const cands = session.candidates || [];
+    const dispatchDoc = await findDispatchActiveByIdOrTransport(session.dispatchId || session.transportId);
+    if (!dispatchDoc) {
+      await replyChat(msg, "❌ Transport not found anymore");
+      clearSession(chatJid);
+      return { handled: true };
+    }
+
+    try {
+      if (session.type === "hardening_return_pick") {
+        const chosen = [];
+        if (pick.mode === "single") {
+          const c = cands[pick.index - 1];
+          if (!c) {
+            await replyChat(msg, "❌ Invalid number");
+            return { handled: true };
+          }
+          chosen.push({ ...c, qty: session.line.qty });
+        } else if (pick.mode === "multi") {
+          for (const p of pick.picks) {
+            const c = cands[p.index - 1];
+            if (c) chosen.push({ ...c, qty: p.qty });
+          }
+        }
+        for (const c of chosen) {
+          await returnPlantsFromVehicle({
+            dispatchId: dispatchDoc._id,
+            batchId: c.batchId,
+            sourceOutwardId: c.secondaryOutwardId,
+            orderId: c.orderId || undefined,
+            pollyhouse: session.line.shed,
+            quantity: c.qty,
+            reason: "WhatsApp return pick",
+            source: "APP",
+          });
+        }
+        await replyChat(
+          msg,
+          [
+            "✅ Return done",
+            `TID: ${session.transportId}`,
+            ...chosen.map((c) => `• ${session.line.shed} — ${c.label} — ${fmt(c.qty)} वापस`),
+            "Stock + shed updated.",
+          ].join("\n")
+        );
+      } else {
+        // load sow pick
+        const picks = [];
+        if (pick.mode === "single") {
+          const c = cands[pick.index - 1];
+          if (!c) {
+            await replyChat(msg, "❌ Invalid number");
+            return { handled: true };
+          }
+          const qty = Math.min(session.line.qty, Number(c.availablePlants) || session.line.qty);
+          picks.push({ ...c, qty });
+        } else if (pick.mode === "multi") {
+          for (const p of pick.picks) {
+            const c = cands[p.index - 1];
+            if (c) picks.push({ ...c, qty: p.qty });
+          }
+        } else if (pick.mode === "all") {
+          let left = session.line.qty;
+          for (const c of cands) {
+            if (left < 1) break;
+            const take = Math.min(left, Number(c.availablePlants) || 0);
+            if (take > 0) {
+              picks.push({ ...c, qty: take });
+              left -= take;
+            }
+          }
+        }
+        if (!picks.length) {
+          await replyChat(msg, "❌ Could not build picks");
+          return { handled: true };
+        }
+        const applied = await applyLoadLinePicks({
+          dispatchDoc,
+          plantRowIndex: session.plantRowIndex,
+          picks,
+          line: session.line,
+          orderId: session.orderId,
+        });
+        await replyChat(
+          msg,
+          [
+            "✅ Load done",
+            `TID: ${session.transportId}`,
+            ...applied.applied.map(
+              (a) =>
+                `• ${session.line.shed} — ${session.line.plant} ${session.line.variety || ""} — ${fmt(a.plants)}`
+            ),
+            "Stock minus + outward updated.",
+          ].join("\n")
+        );
+
+        const needing = await findSowingsNeedingClose(applied.touchedBatchIds || []);
+        if (needing.length) {
+          const sow = needing[0];
+          await replyChat(
+            msg,
+            [
+              `Hi — ${sow.label}`,
+              `या sowing मध्ये किती रोपे उपलब्ध आहेत?`,
+              `(0 = संपले / जुने)`,
+              `System shows ~${fmt(sow.expected)} left.`,
+            ].join("\n")
+          );
+          setSession(chatJid, {
+            type: "hardening_sow_close",
+            entryId: sow.entryId,
+            expected: sow.expected,
+            label: sow.label,
+            rest: needing.slice(1),
+            transportId: session.transportId,
+          });
+          return { handled: true };
+        }
+      }
+
+      // Next queued ask
+      const queue = session.queue || [];
+      if (queue.length) {
+        const next = queue[0];
+        setSession(chatJid, { ...next, queue: queue.slice(1) });
+        await replyChat(msg, next.askText);
+      } else {
+        clearSession(chatJid);
+      }
+      return { handled: true };
+    } catch (err) {
+      await replyChat(msg, `❌ ${err?.message || err}`);
+      return { handled: true };
+    }
+  }
+
+  if (session.type === "hardening_sow_close") {
+    const n = Number(String(text).replace(/[^\d]/g, ""));
+    if (!Number.isFinite(n) || String(text).trim() === "") {
+      await replyChat(msg, "Reply with a number (0 = finish / old).");
+      return { handled: true };
+    }
+    if (n === 0) {
+      try {
+        await closeSowingFromWhatsapp(session.entryId, 0);
+        await replyChat(msg, `✅ Sowing marked old / finished.\n${session.label || ""}`);
+      } catch (err) {
+        await replyChat(msg, `❌ ${err?.message || err}`);
+      }
+      await advanceSowCloseQueue(msg, session);
+      return { handled: true };
+    }
+    setSession(chatJid, {
+      type: "hardening_sow_close_confirm",
+      entryId: session.entryId,
+      plantsLeft: n,
+      label: session.label,
+      rest: session.rest || [],
+      transportId: session.transportId,
+    });
+    await replyChat(
+      msg,
+      `${fmt(n)} रोपे Fresh मध्ये ठेवून sowing बंद करायची?\nहोय / नाही`
+    );
+    return { handled: true };
+  }
+
+  if (session.type === "hardening_sow_close_confirm") {
+    const low = text.toLowerCase();
+    if (/^(होय|yes|y|ha|ह्?ो)$/i.test(low) || low === "होय") {
+      try {
+        await closeSowingFromWhatsapp(session.entryId, session.plantsLeft);
+        await replyChat(
+          msg,
+          `✅ ${fmt(session.plantsLeft)} → Fresh, sowing closed.\n${session.label || ""}`
+        );
+      } catch (err) {
+        await replyChat(msg, `❌ ${err?.message || err}`);
+      }
+      await advanceSowCloseQueue(msg, session);
+      return { handled: true };
+    }
+    if (/^(नाही|no|n)$/i.test(low)) {
+      await replyChat(msg, "ठीक — sowing unchanged.");
+      await advanceSowCloseQueue(msg, session);
+      return { handled: true };
+    }
+    await replyChat(msg, "होय / नाही?");
+    return { handled: true };
+  }
+
+  return { handled: false };
+}
+
+async function advanceSowCloseQueue(msg, session) {
+  const chatJid = chatKeyOf(msg);
+  const rest = session.rest || [];
+  if (!rest.length) {
+    clearSession(chatJid);
+    return;
+  }
+  const sow = rest[0];
+  await replyChat(
+    msg,
+    [
+      `Hi — ${sow.label}`,
+      `या sowing मध्ये किती रोपे उपलब्ध आहेत?`,
+      `(0 = संपले / जुने)`,
+      `System shows ~${fmt(sow.expected)} left.`,
+    ].join("\n")
+  );
+  setSession(chatJid, {
+    type: "hardening_sow_close",
+    entryId: sow.entryId,
+    expected: sow.expected,
+    label: sow.label,
+    rest: rest.slice(1),
+    transportId: session.transportId,
+  });
+}
+
+async function handleAckEdit(msg, ack, edit) {
+  const chatJid = chatKeyOf(msg);
+  const transportId = ack.transportId;
+  try {
+    const { dispatchDoc, lines } = await listLoadedForTransport(transportId);
+    if (!dispatchDoc) {
+      await replyChat(msg, `❌ Transport ${transportId} not found`);
+      return { handled: true };
+    }
+
+    if (edit.action === "cancel") {
+      if (!lines.length) {
+        await replyChat(msg, "Nothing loaded to cancel.");
+        return { handled: true };
+      }
+      // Unload all lines (cap safety: one-by-one)
+      for (const line of lines) {
+        await unloadForEdit({
+          dispatchId: dispatchDoc._id,
+          secondaryOutwardId: line.secondaryOutwardId,
+          batchId: line.batchId,
+          plants: line.plants,
+        });
+      }
+      await replyChat(msg, `✅ Cancelled / unloaded WA lines for TID ${transportId}`);
+      clearSession(chatJid);
+      return { handled: true };
+    }
+
+    if (!lines.length) {
+      await replyChat(msg, "No loaded lines to edit.");
+      return { handled: true };
+    }
+
+    let target = lines[0];
+    if (lines.length > 1 && edit.hint) {
+      const hint = edit.hint.toLowerCase();
+      const hit = lines.find(
+        (l) =>
+          String(l.sowingDate || "").includes(hint.replace(/\D/g, "").slice(0, 4)) ||
+          String(l.batchNumber || "").toLowerCase().includes(hint) ||
+          String(l.pollyhouse || "").toLowerCase().includes(hint)
+      );
+      if (hit) target = hit;
+      else if (lines.length > 1) {
+        await replyChat(
+          msg,
+          [
+            "⏳ Which loaded line?",
+            ...lines.map(
+              (l, i) =>
+                `${i + 1}) ${l.pollyhouse || ""} ${l.sowingDate || l.batchNumber || l.secondaryOutwardId} — ${fmt(l.plants)}`
+            ),
+            "Reply with line number first, or include variety/date in edit.",
+          ].join("\n")
+        );
+        return { handled: true, reason: "ambiguous_edit" };
+      }
+    }
+
+    if (edit.action === "reduce") {
+      const qty = Math.min(edit.qty, target.plants);
+      await unloadForEdit({
+        dispatchId: dispatchDoc._id,
+        secondaryOutwardId: target.secondaryOutwardId,
+        batchId: target.batchId,
+        plants: qty,
+      });
+      await replyChat(msg, `✅ ${fmt(qty)} कमी — TID ${transportId}`);
+      return { handled: true };
+    }
+
+    if (edit.action === "increase") {
+      await replyChat(
+        msg,
+        `वाजा (+${fmt(edit.qty)}) — send a new LOAD line for TID ${transportId} with the extra qty (safer than silent re-pick).`
+      );
+      return { handled: true };
+    }
+  } catch (err) {
+    await replyChat(msg, `❌ ${err?.message || err}`);
+    return { handled: true };
+  }
+  return { handled: false };
+}
+
+// Fix mistaken import — apply file doesn't export returnPlantsFromVehicleViaPick
+export { isRopeReturnGroup, hardeningWhitelist };

@@ -9,27 +9,35 @@ function oid(value) {
 
 /** After excess cover or reverse, copy each live slot batch onto its sowing entry. */
 export async function syncSowingEntriesForPicks(picks = [], session = null) {
+  const ids = [];
+  const seen = new Set();
   for (const pick of picks) {
     const batchId = oid(pick?.batchId);
     if (!batchId) continue;
-    const agg = PlantSlot.aggregate([
-      { $match: { "subtypeSlots.slots.sowingBatches._id": batchId } },
-      { $unwind: "$subtypeSlots" },
-      { $unwind: "$subtypeSlots.slots" },
-      { $unwind: "$subtypeSlots.slots.sowingBatches" },
-      { $match: { "subtypeSlots.slots.sowingBatches._id": batchId } },
-      {
-        $project: {
-          slotId: "$subtypeSlots.slots._id",
-          batch: "$subtypeSlots.slots.sowingBatches",
-        },
+    const key = String(batchId);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    ids.push(batchId);
+  }
+  if (!ids.length) return;
+
+  const agg = PlantSlot.aggregate([
+    { $match: { "subtypeSlots.slots.sowingBatches._id": { $in: ids } } },
+    { $unwind: "$subtypeSlots" },
+    { $unwind: "$subtypeSlots.slots" },
+    { $unwind: "$subtypeSlots.slots.sowingBatches" },
+    { $match: { "subtypeSlots.slots.sowingBatches._id": { $in: ids } } },
+    {
+      $project: {
+        slotId: "$subtypeSlots.slots._id",
+        batch: "$subtypeSlots.slots.sowingBatches",
       },
-      { $limit: 1 },
-    ]);
-    if (session) agg.session(session);
-    const rows = await agg;
-    const row = rows[0];
+    },
+  ]);
+  if (session) agg.session(session);
+  const rows = await agg;
+  for (const row of rows) {
     if (!row?.batch) continue;
-    await upsertSowingEntryFromBatch(row.batch, row.slotId || pick.slotId, session);
+    await upsertSowingEntryFromBatch(row.batch, row.slotId, session);
   }
 }

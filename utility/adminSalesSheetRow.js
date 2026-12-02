@@ -34,6 +34,7 @@ export const SALES_SHEET_COLUMNS = [
   { key: "srNo", label: "Sr. No." },
   { key: "orderId", label: "Order ID" },
   { key: "systemDc", label: "DC" },
+  { key: "dispatchDate", label: "Dispatch date" },
   { key: "transportId", label: "Transport ID" },
   { key: "customerName", label: "Customer Name" },
   { key: "mobileNo", label: "Mo. No." },
@@ -43,7 +44,6 @@ export const SALES_SHEET_COLUMNS = [
   { key: "plant", label: "Plant" },
   { key: "variety", label: "Variety" },
   { key: "bookingDate", label: "Booking date" },
-  { key: "dispatchDate", label: "Dispatch date" },
   { key: "dispatchedQty", label: "Dispatched Qty" },
   { key: "media", label: "Media" },
   { key: "retail", label: "Retail" },
@@ -136,11 +136,14 @@ function resolveDispatchDate(order) {
   return leg?.date || leg?.createdAt || null;
 }
 
-/** Official DC issued when the order is dispatched. */
+/** DC issued for this order: official number, else the dispatch-leg number, else the shared label. */
 export function formatSalesSheetGeneratedDc(order) {
+  const leg = pickDispatchLegForBucket(order, order?.bucketEventAt);
   return (
     String(order?.officialDeliveryChallanNumber || "").trim() ||
-    String(order?.officialNonBillableDeliveryChallanNumber || "").trim()
+    String(order?.officialNonBillableDeliveryChallanNumber || "").trim() ||
+    String(order?.dispatch?.invoiceNumber || leg?.invoiceNumber || "").trim() ||
+    String(order?.deliveryChallanInvoiceNumber || "").trim()
   );
 }
 

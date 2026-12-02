@@ -1,0 +1,284 @@
+/**
+ * Parser for hardening campus WhatsApp LOAD + RETURN messages.
+ *
+ * LOAD:
+ *   LOAD
+ *   TID: 3695
+ *   पन्हाळागड मधून 1000 रोपे टरबूज प्रचंड 26/11
+ *
+ * RETURN:
+ *   RETURN
+ *   TID: 3695   (also चलन: / CHALLAN: → transportId)
+ *   विशालगड मध्ये 120 रोपे पपई RB15 मिनीजम्बो वापस
+ */
+
+import { devanagariToAsciiDigits } from "../utility/devanagariNumerals.js";
+
+const TID_LINE_RE =
+  /^\s*(?:tid|transport\s*id|चलन(?:\s*नंबर|\s*number)?|challan(?:\s*(?:no|number|#))?)\s*[-–:=]\s*(.+?)\s*$/i;
+
+const LOAD_HEADER_RE = /^\s*(?:load|लोड)(?=\s|$|:)/im;
+const RETURN_HEADER_RE = /^\s*(?:return|वापस|wapas|रिटर्न)(?=\s|$|:)/im;
+
+const MADHUN_LINE_RE =
+  /^(.+?)\s+मधून\s+([\d,]+)\s*(?:रोपे|रोपं|plants?)?\s+(.+?)(?:\s+(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?)?\s*$/i;
+
+const MADHYE_LINE_RE =
+  /^(.+?)\s+मध्ये\s+([\d,]+)\s*(?:रोपे|रोपं|plants?)?\s+(.+?)(?:\s+(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?)?\s*(?:वापस|return)?\s*$/i;
+
+const PIPE_LINE_RE =
+  /^(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*([\d,]+)(?:\s*\|\s*(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?)?\s*$/;
+
+const TRAILING_DATE_RE = /\s+(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?\s*$/;
+const FRESH_OLD_RE = /\b(fresh|जुने|जुना|old|june)\b/i;
+
+const KAMI_RE = /(?:^|\s)(\d+)\s*(?:कमी(?:\s*करा)?|minus|reduce)(?=\s|$)/i;
+const WAJA_RE = /(?:^|\s)(\d+)\s*(?:वाजा(?:\s*करा)?|वाढ(?:\s*करा)?|plus|add)(?=\s|$)/i;
+const CANCEL_RE = /^\s*(?:cancel|रद्द|unload\s*all)(?=\s|$)/i;
+
+/** Pair list: "1 4000 2 3200" or "1:4000 2:3200" or single "2" */
+const PICK_PAIR_RE = /(\d+)\s*[:=]?\s*(\d+)?/g;
+
+function toInt(s) {
+  const n = parseInt(String(s || "").replace(/,/g, ""), 10);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+function clean(s) {
+  return String(s || "")
+    .replace(/[*_`~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function inferIsoDate(dd, mm, yy) {
+  const d = parseInt(dd, 10);
+  const m = parseInt(mm, 10);
+  let y = yy != null && yy !== "" ? parseInt(yy, 10) : NaN;
+  if (!Number.isFinite(y)) {
+    const now = new Date();
+    const ist = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+    y = ist.getUTCFullYear();
+    // Dec/Jan wrap: if month is far ahead of current, assume previous year
+    if (m - (ist.getUTCMonth() + 1) > 6) y -= 1;
+    if ((ist.getUTCMonth() + 1) - m > 6) y += 1;
+  } else if (y < 100) {
+    y += 2000;
+  }
+  if (d < 1 || d > 31 || m < 1 || m > 12) return null;
+  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+function stripFreshOld(raw) {
+  const t = clean(raw);
+  const m = t.match(FRESH_OLD_RE);
+  if (!m) return { text: t, hint: "" };
+  const hint = /fresh/i.test(m[1]) ? "fresh" : "old";
+  return { text: clean(t.replace(FRESH_OLD_RE, " ")), hint };
+}
+
+/**
+ * Split trailing plant + variety from a blob like "टरबूज प्रचंड" or "पपई RB15 मिनीजम्बो".
+ * First token = plant family; rest = variety.
+ */
+export function splitPlantVariety(blob) {
+  const { text, hint } = stripFreshOld(blob);
+  const parts = text.split(/\s+/).filter(Boolean);
+  if (!parts.length) return { plant: "", variety: "", hint };
+  if (parts.length === 1) return { plant: parts[0], variety: "", hint };
+  return { plant: parts[0], variety: parts.slice(1).join(" "), hint };
+}
+
+function parseMadhunOrMadhye(line, kind) {
+  const ascii = clean(devanagariToAsciiDigits(line));
+  const re = kind === "return" ? MADHYE_LINE_RE : MADHUN_LINE_RE;
+  let m = ascii.match(re);
+  // RETURN lines sometimes use मधून too
+  if (!m && kind === "return") m = ascii.match(MADHUN_LINE_RE);
+  if (!m && kind === "load") {
+    // also accept मध्ये on load
+    m = ascii.match(MADHYE_LINE_RE);
+  }
+  if (!m) return null;
+
+  const shed = clean(m[1]);
+  const qty = toInt(m[2]);
+  let rest = clean(m[3]).replace(/\bवापस\b/gi, "").trim();
+  let dateIso = null;
+  if (m[4] && m[5]) dateIso = inferIsoDate(m[4], m[5], m[6]);
+  else {
+    const dm = rest.match(TRAILING_DATE_RE);
+    if (dm) {
+      dateIso = inferIsoDate(dm[1], dm[2], dm[3]);
+      rest = clean(rest.replace(TRAILING_DATE_RE, ""));
+    }
+  }
+  const { plant, variety, hint } = splitPlantVariety(rest);
+  if (!shed || qty < 1 || !plant) return null;
+  return {
+    rawLine: ascii,
+    shed,
+    qty,
+    plant,
+    variety,
+    dateIso,
+    nameHint: hint,
+  };
+}
+
+function parsePipeLine(line) {
+  const ascii = clean(devanagariToAsciiDigits(line));
+  const m = ascii.match(PIPE_LINE_RE);
+  if (!m) return null;
+  const shed = clean(m[1]);
+  const plant = clean(m[2]);
+  const variety = clean(m[3]);
+  const qty = toInt(m[4]);
+  const dateIso = m[5] && m[6] ? inferIsoDate(m[5], m[6], m[7]) : null;
+  if (!shed || qty < 1 || !plant) return null;
+  const { hint } = stripFreshOld(`${plant} ${variety}`);
+  return { rawLine: ascii, shed, qty, plant, variety, dateIso, nameHint: hint };
+}
+
+export function extractTransportId(text) {
+  const ascii = String(devanagariToAsciiDigits(text) || "");
+  for (const line of ascii.split(/\r?\n/)) {
+    const m = clean(line).match(TID_LINE_RE);
+    if (m) return clean(m[1]).replace(/^#/, "");
+  }
+  return "";
+}
+
+export function detectHardeningKind(text) {
+  const raw = String(text || "");
+  if (RETURN_HEADER_RE.test(raw) || /वापस/i.test(raw) || /wapas/i.test(raw)) return "return";
+  if (LOAD_HEADER_RE.test(raw)) return "load";
+  return null;
+}
+
+export function looksLikeHardeningLoadMessage(text) {
+  const kind = detectHardeningKind(text);
+  if (!kind) return false;
+  return Boolean(extractTransportId(text));
+}
+
+export function looksLikeHardeningReturnMessage(text) {
+  return detectHardeningKind(text) === "return" && Boolean(extractTransportId(text));
+}
+
+/**
+ * @returns {{ kind: 'load'|'return', transportId: string, lines: Array, raw: string } | null}
+ */
+export function parseHardeningWhatsappMessage(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  const kind = detectHardeningKind(raw);
+  if (!kind) return null;
+  const transportId = extractTransportId(raw);
+  if (!transportId) return { kind, transportId: "", lines: [], raw, error: "missing_tid" };
+
+  const lines = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const cleaned = clean(devanagariToAsciiDigits(line));
+    if (!cleaned) continue;
+    if (TID_LINE_RE.test(cleaned)) continue;
+    if (
+      /^(?:load|लोड|return|वापस|wapas|रिटर्न)(?=\s|$|:)/i.test(cleaned) &&
+      !/मध[ूु]न|मध्ये|\|/.test(cleaned)
+    ) {
+      continue;
+    }
+    const pipe = parsePipeLine(cleaned);
+    if (pipe) {
+      lines.push(pipe);
+      continue;
+    }
+    const natural = parseMadhunOrMadhye(cleaned, kind);
+    if (natural) lines.push(natural);
+  }
+
+  return { kind, transportId, lines, raw };
+}
+
+/** Parse sow-pick reply: "2" or "1 4000 2 3200" */
+export function parseSowingPickReply(text) {
+  const ascii = clean(devanagariToAsciiDigits(text));
+  if (!ascii) return null;
+  if (/^(?:सर्व|all|fifo)\b/i.test(ascii)) return { mode: "all" };
+
+  const pairs = [];
+  let m;
+  const re = new RegExp(PICK_PAIR_RE.source, "g");
+  while ((m = re.exec(ascii)) !== null) {
+    const index = parseInt(m[1], 10);
+    const qty = m[2] != null && m[2] !== "" ? toInt(m[2]) : null;
+    if (Number.isFinite(index) && index >= 1) pairs.push({ index, qty });
+  }
+  if (!pairs.length) return null;
+  // Single number alone = pick that index for full needed qty
+  if (pairs.length === 1 && pairs[0].qty == null) {
+    return { mode: "single", index: pairs[0].index };
+  }
+  return {
+    mode: "multi",
+    picks: pairs.map((p) => ({ index: p.index, qty: p.qty || 0 })).filter((p) => p.qty > 0),
+  };
+}
+
+/**
+ * "list stock प्रचंड" / "stock prachand" / "स्टॉक टरबूज प्रचंड"
+ * @returns {{ plant: string, variety: string } | null}
+ */
+export function parseStockListQuery(text) {
+  const ascii = clean(devanagariToAsciiDigits(text));
+  if (!ascii) return null;
+  const m = ascii.match(
+    /^(?:list\s+)?(?:stock|stocks|स्टॉक|स्टोक)\s+(.+)$/i
+  );
+  if (!m) return null;
+  let rest = clean(m[1]).replace(/\b(?:sowing|sowings|active|fresh|old|जुने|रोपे)\b/gi, " ");
+  rest = clean(rest);
+  if (!rest) return null;
+  const { plant, variety } = splitPlantVariety(rest);
+  // "प्रचंड" alone → variety only (plant empty → match any plant with that subtype)
+  if (!variety && plant) {
+    return { plant: "", variety: plant };
+  }
+  return { plant, variety };
+}
+
+export function parseLoadEditReply(text) {
+  const ascii = clean(devanagariToAsciiDigits(text));
+  if (!ascii) return null;
+  if (CANCEL_RE.test(ascii)) return { action: "cancel" };
+
+  let m = ascii.match(KAMI_RE);
+  if (m) {
+    const rest = clean(ascii.replace(KAMI_RE, " "));
+    return { action: "reduce", qty: toInt(m[1]), hint: rest };
+  }
+  m = ascii.match(WAJA_RE);
+  if (m) {
+    const rest = clean(ascii.replace(WAJA_RE, " "));
+    return { action: "increase", qty: toInt(m[1]), hint: rest };
+  }
+  return null;
+}
+
+export function datesMatchLoose(isoOrDmy, lineDateIso) {
+  if (!lineDateIso) return false;
+  const a = String(isoOrDmy || "").trim();
+  if (!a) return false;
+  // Normalize DD/MM/YYYY or YYYY-MM-DD or Date
+  let iso = "";
+  const slash = a.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  if (slash) iso = inferIsoDate(slash[1], slash[2], slash[3]);
+  else if (/^\d{4}-\d{2}-\d{2}/.test(a)) iso = a.slice(0, 10);
+  else {
+    const d = new Date(a);
+    if (!Number.isNaN(d.getTime())) iso = d.toISOString().slice(0, 10);
+  }
+  if (!iso) return false;
+  // Compare MM-DD always; year soft-match
+  return iso.slice(5) === lineDateIso.slice(5) || iso === lineDateIso;
+}

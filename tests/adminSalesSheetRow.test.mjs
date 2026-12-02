@@ -36,7 +36,8 @@ test("sales sheet leads with order id, generated DC, and transport id", () => {
   const keys = SALES_SHEET_COLUMNS.map((c) => c.key);
   assert.equal(keys[1], "orderId");
   assert.equal(keys[2], "systemDc");
-  assert.equal(keys[3], "transportId");
+  assert.equal(keys[3], "dispatchDate");
+  assert.equal(keys[4], "transportId");
   assert.equal(
     SALES_SHEET_COLUMNS.find((c) => c.key === "orderId")?.label,
     "Order ID"
@@ -51,8 +52,7 @@ test("booking date, dispatch date, and dispatched qty replace delivery dates", (
   const keys = SALES_SHEET_COLUMNS.map((c) => c.key);
   const variety = keys.indexOf("variety");
   assert.equal(keys[variety + 1], "bookingDate");
-  assert.equal(keys[variety + 2], "dispatchDate");
-  assert.equal(keys[variety + 3], "dispatchedQty");
+  assert.equal(keys[variety + 2], "dispatchedQty");
   assert.equal(
     SALES_SHEET_COLUMNS.find((c) => c.key === "dispatchedQty")?.label,
     "Dispatched Qty"
@@ -74,6 +74,17 @@ test("row uses generated DC, transport id, booking date, and dispatched qty", ()
     },
   };
   assert.equal(formatSalesSheetGeneratedDc(order), "DC-120");
+  assert.equal(
+    formatSalesSheetGeneratedDc({
+      deliveryChallanInvoiceNumber: "R640",
+      dispatch: { invoiceNumber: "R641" },
+    }),
+    "R641"
+  );
+  assert.equal(
+    formatSalesSheetGeneratedDc({ deliveryChallanInvoiceNumber: "R640" }),
+    "R640"
+  );
   const row = buildSalesSheetRow(order, {
     transportByDispatchId: new Map([["dispatch-1", "T-44"]]),
   });

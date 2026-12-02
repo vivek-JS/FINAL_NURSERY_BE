@@ -160,7 +160,9 @@ export function buildSlotSnapshot(slot) {
     excessivePlants: parseNum(slot.excessiveSowing?.plants),
     plantsSowed: parseNum(slot.plantsSowed),
     totalBookedPlants: parseNum(slot.totalBookedPlants),
-    inProgressCount: Array.isArray(slot.sowingInProgress) ? slot.sowingInProgress.length : 0,
+    inProgressCount: Array.isArray(slot.sowingInProgress)
+      ? slot.sowingInProgress.length
+      : parseNum(slot.sowingInProgressCount),
     actualPlants: parseNum(slot.actualPlants),
     actualReadyPlants: parseNum(slot.actualReadyPlants),
     closingStock: parseNum(slot.closingStock),
@@ -238,24 +240,51 @@ export async function appendTransferSlotTrail({
  * Load a single slot subdocument by slot _id (for post-transfer snapshots).
  */
 export async function findSlotSubdocumentById(slotId, session) {
-  const oid = slotId;
-  let query = PlantSlot.findOne({ "subtypeSlots.slots._id": oid }).lean();
-  if (session) {
-    query = query.session(session);
-  }
-  const doc = await query;
-  if (!doc) return null;
-
-  for (const st of doc.subtypeSlots || []) {
-    const slot = (st.slots || []).find((s) => s._id?.toString() === oid.toString());
-    if (slot) {
-      return {
-        plantSlotId: doc._id,
-        subtypeId: st.subtypeId,
-        plantSlotYear: doc.year,
-        slot,
-      };
-    }
-  }
-  return null;
+  if (!slotId || !mongoose.isValidObjectId(String(slotId))) return null;
+  const oid =
+    slotId instanceof mongoose.Types.ObjectId
+      ? slotId
+      : new mongoose.Types.ObjectId(String(slotId));
+  const agg = PlantSlot.aggregate([
+    { $match: { "subtypeSlots.slots._id": oid } },
+    { $unwind: "$subtypeSlots" },
+    { $unwind: "$subtypeSlots.slots" },
+    { $match: { "subtypeSlots.slots._id": oid } },
+    {
+      $project: {
+        plantSlotId: "$_id",
+        subtypeId: "$subtypeSlots.subtypeId",
+        plantSlotYear: "$year",
+        slot: {
+          _id: "$subtypeSlots.slots._id",
+          startDay: "$subtypeSlots.slots.startDay",
+          endDay: "$subtypeSlots.slots.endDay",
+          primarySowed: "$subtypeSlots.slots.primarySowed",
+          officeSowed: "$subtypeSlots.slots.officeSowed",
+          totalPlants: "$subtypeSlots.slots.totalPlants",
+          availablePlants: "$subtypeSlots.slots.availablePlants",
+          excessiveSowing: "$subtypeSlots.slots.excessiveSowing",
+          plantsSowed: "$subtypeSlots.slots.plantsSowed",
+          totalBookedPlants: "$subtypeSlots.slots.totalBookedPlants",
+          actualPlants: "$subtypeSlots.slots.actualPlants",
+          actualReadyPlants: "$subtypeSlots.slots.actualReadyPlants",
+          closingStock: "$subtypeSlots.slots.closingStock",
+          bufferAmount: "$subtypeSlots.slots.bufferAmount",
+          sowingInProgressCount: {
+            $size: { $ifNull: ["$subtypeSlots.slots.sowingInProgress", []] },
+          },
+        },
+      },
+    },
+    { $limit: 1 },
+  ]);
+  if (session) agg.session(session);
+  const row = (await agg)[0];
+  if (!row?.slot) return null;
+  return {
+    plantSlotId: row.plantSlotId,
+    subtypeId: row.subtypeId,
+    plantSlotYear: row.plantSlotYear,
+    slot: row.slot,
+  };
 }
