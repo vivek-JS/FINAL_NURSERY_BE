@@ -16,14 +16,21 @@ async function routeInbound(raw) {
   const msg = await toInboundMessage(raw, { socket: getActiveSocket(), sendText: sendWhatsAppText });
   if (msg.fromMe || msg.isStatus) return;
 
-  const [{ handleCampaignInboundMessage }, { handleAgriLoadInboundMessage }, { handleWebJsInboundMessage }] =
-    await Promise.all([
-      import("../whatsappCampaignBridge.service.js"),
-      import("../whatsappAgriLoadInbound.service.js"),
-      import("../whatsappOrderWebInbound.js"),
-    ]);
+  const [
+    { handleCampaignInboundMessage },
+    { handleSowingSlipInboundMessage },
+    { handleAgriLoadInboundMessage },
+    { handleWebJsInboundMessage },
+  ] = await Promise.all([
+    import("../whatsappCampaignBridge.service.js"),
+    import("../whatsappSowingInbound.service.js"),
+    import("../whatsappAgriLoadInbound.service.js"),
+    import("../whatsappOrderWebInbound.js"),
+  ]);
 
   await handleCampaignInboundMessage(msg).catch(logError("Campaign inbound"));
+  const sowing = await handleSowingSlipInboundMessage(msg).catch(logError("Sowing slip inbound"));
+  if (sowing?.handled) return;
   const agri = await handleAgriLoadInboundMessage(msg);
   if (agri?.handled) return;
   await handleWebJsInboundMessage(msg);

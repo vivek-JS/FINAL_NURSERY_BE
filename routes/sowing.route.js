@@ -43,6 +43,12 @@ import {
 } from "../controllers/sowingRequest.controller.js";
 import { sendSowingRemindersWhatsApp } from "../controllers/sowingWhatsApp.controller.js";
 import {
+  getWhatsAppPendingSowings,
+  approveWhatsAppPendingSowing,
+  rejectWhatsAppPendingSowing,
+  parseSowingMessageToPending,
+} from "../controllers/whatsappSowingPending.controller.js";
+import {
   createExcessiveSowingRequest,
   getAvailablePlantsForExcessiveSowing,
   checkExcessiveSowingCard,
@@ -279,6 +285,12 @@ router.get("/excessive/analyze-purpose/:productId", analyzeInventoryPurpose); //
 
 // WhatsApp integration for sowing reminders
 router.post("/whatsapp/reminders", sendSowingRemindersWhatsApp); // Generate and prepare sowing reminders for WhatsApp
+
+router.get("/whatsapp-pending", getWhatsAppPendingSowings);
+router.post("/whatsapp-pending/parse-message", parseSowingMessageToPending);
+router.post("/whatsapp-pending/:id/approve", approveWhatsAppPendingSowing);
+router.post("/whatsapp-pending/:id/reject", rejectWhatsAppPendingSowing);
+
 
 // OLD APIs - DEPRECATED (will be removed in future)
 // router.get("/reminders", getPendingReminders); // DEPRECATED - Use /plant-reminders instead
