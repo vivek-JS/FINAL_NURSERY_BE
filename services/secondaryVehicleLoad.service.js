@@ -34,7 +34,7 @@ import { packQtyFromOrderDispatchRow } from "../utility/packCratesFromOrder.js";
 import { alignOrderBookingSlotWithHistory } from "../utility/readySlotOrderCover.js";
 
 const BATCH_SELECT_FIELDS =
-  "batchNumber dateAdded primaryPlantReadyDays secondaryPlantReadyDays isActive plantCmsId plantSubtypeId";
+  "batchNumber dateAdded primaryPlantReadyDays secondaryPlantReadyDays secondaryR2PlantReadyDays secondaryR3PlantReadyDays isActive plantCmsId plantSubtypeId";
 
 export const DISPATCH_SHED_ALLOWED_STATUSES = ["PENDING", "IN_TRANSIT", "LOADED"];
 
