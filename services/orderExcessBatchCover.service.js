@@ -128,20 +128,62 @@ async function findOwnSowBatches(order, session) {
   if (!reqOid) return [];
   const agg = PlantSlot.aggregate([
     { $match: { "subtypeSlots.slots.sowingBatches.sowingRequestId": reqOid } },
-    { $unwind: "$subtypeSlots" },
-    { $unwind: "$subtypeSlots.slots" },
-    { $unwind: "$subtypeSlots.slots.sowingBatches" },
-    { $match: { "subtypeSlots.slots.sowingBatches.sowingRequestId": reqOid } },
     {
       $project: {
-        _id: 0,
-        slotId: "$subtypeSlots.slots._id",
-        startDay: "$subtypeSlots.slots.startDay",
-        endDay: "$subtypeSlots.slots.endDay",
-        orderReservedPlants: { $ifNull: ["$subtypeSlots.slots.orderReservedPlants", 0] },
-        batch: "$subtypeSlots.slots.sowingBatches",
+        rows: {
+          $reduce: {
+            input: { $ifNull: ["$subtypeSlots", []] },
+            initialValue: [],
+            in: {
+              $concatArrays: [
+                "$$value",
+                {
+                  $reduce: {
+                    input: { $ifNull: ["$$this.slots", []] },
+                    initialValue: [],
+                    in: {
+                      $let: {
+                        vars: {
+                          matched: {
+                            $filter: {
+                              input: { $ifNull: ["$$this.sowingBatches", []] },
+                              as: "b",
+                              cond: { $eq: ["$$b.sowingRequestId", reqOid] },
+                            },
+                          },
+                        },
+                        in: {
+                          $concatArrays: [
+                            "$$value",
+                            {
+                              $map: {
+                                input: "$$matched",
+                                as: "batch",
+                                in: {
+                                  slotId: "$$this._id",
+                                  startDay: "$$this.startDay",
+                                  endDay: "$$this.endDay",
+                                  orderReservedPlants: {
+                                    $ifNull: ["$$this.orderReservedPlants", 0],
+                                  },
+                                  batch: "$$batch",
+                                },
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
       },
     },
+    { $unwind: "$rows" },
+    { $replaceRoot: { newRoot: "$rows" } },
   ]);
   if (session) agg.session(session);
   const rows = (await agg).filter(
@@ -1293,18 +1335,18 @@ export async function reverseOrderBatchCover({ order, userId, session, quiet = f
       const requestId = toOid(s.sowingRequestId) || toOid(auditRequestId);
       if (!batchOid || !requestId || seen.has(String(requestId))) continue;
       seen.add(String(requestId));
-      const doc = await db.collection("plantslots").findOne(
-        { "subtypeSlots.slots.sowingBatches._id": batchOid },
-        session ? { session } : {}
-      );
-      let freshBatch = null;
-      for (const st of doc?.subtypeSlots || []) {
-        for (const sl of st.slots || []) {
-          for (const b of sl.sowingBatches || []) {
-            if (String(b._id) === String(batchOid)) freshBatch = b;
-          }
-        }
-      }
+      const batchAgg = PlantSlot.aggregate([
+        { $match: { "subtypeSlots.slots.sowingBatches._id": batchOid } },
+        { $unwind: "$subtypeSlots" },
+        { $unwind: "$subtypeSlots.slots" },
+        { $unwind: "$subtypeSlots.slots.sowingBatches" },
+        { $match: { "subtypeSlots.slots.sowingBatches._id": batchOid } },
+        { $project: { _id: 0, batch: "$subtypeSlots.slots.sowingBatches" } },
+        { $limit: 1 },
+      ]);
+      if (session) batchAgg.session(session);
+      const [hit] = await batchAgg;
+      const freshBatch = hit?.batch || null;
       if (freshBatch) {
         await syncSowCompletedMetaFromBatch(db, {
           requestId,

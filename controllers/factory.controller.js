@@ -91,7 +91,11 @@ import {
   emitPlantOrderUpdateEvents,
 } from "../utils/orderEventDualWrite.js";
 import { istTodayBounds } from "../utility/queryDateRange.js";
-import { assertBookingSlotOpenForNewAllocation } from "../utility/bookingSlotExpiryGuard.js";
+import {
+  assertBookingSlotOpenForNewAllocation,
+  loadSlotForOrderUpdate,
+} from "../utility/bookingSlotExpiryGuard.js";
+import { buildSlotSnapshot } from "../utility/slotTransferTrail.js";
 
 const getSlotAvailableForBooking = (slot) =>
   Math.max(0, resolveSlotBufferFields(slot).availablePlants);
@@ -2750,8 +2754,12 @@ const updateOne = (Model, modelName, allowedFields) =>
         }
       }
 
+      // Sowing-allowed plants keep stock on the sowing batch, not on the slot counters.
+      const sowingAllowedPlant = Boolean(existingDoc.plantName?.sowingAllowed);
+
       // Update slot when order is rejected or cancelled. Skip for dealer orders (plants return to dealer quota, not slot).
       if (
+        !sowingAllowedPlant &&
         !existingDoc.dealerOrder &&
         filteredBody.orderStatus && 
         isCancelLikeOrderStatus(filteredBody.orderStatus) &&
@@ -2832,7 +2840,7 @@ const updateOne = (Model, modelName, allowedFields) =>
       // Re-deduct slot when order status changes from CANCELLED/REJECTED back to PENDING (or any non-cancelled status)
       const wasCancelledOrRejected = isCancelLikeOrderStatus(existingDoc.orderStatus);
       const isNowActive = filteredBody.orderStatus && !isCancelLikeOrderStatus(filteredBody.orderStatus);
-      if (wasCancelledOrRejected && isNowActive && !existingDoc.dealerOrder) {
+      if (wasCancelledOrRejected && isNowActive && !existingDoc.dealerOrder && !sowingAllowedPlant) {
         try {
           const reopenSlot = await PlantSlot.findOne(
             { "subtypeSlots.slots._id": existingDoc.bookingSlot },
@@ -3167,8 +3175,10 @@ const updateOne = (Model, modelName, allowedFields) =>
       }
       // --- END DEALER QUOTA LOGIC ---
 
-      // Handle slot updates - Modified to work within the transaction
+      // Sowing-allowed plants: delivery/variety change only releases or keeps sowing.
+      // Slot booked/available counters are not used for these plants.
       if (
+        !sowingAllowedPlant &&
         (filteredBody.bookingSlot || filteredBody.numberOfPlants) &&
         !filteredBody.__earlyDispatchSlotHandled
       ) {
@@ -3519,6 +3529,7 @@ const handleSlotUpdatesWithSession = async (
   { req = null, allowOverflow = false } = {}
 ) => {
   const { bookingSlot, numberOfPlants } = filteredBody;
+  if (existingDoc.plantName?.sowingAllowed) return;
 
   try {
     // Check slot availability before any updates
@@ -3527,33 +3538,24 @@ const handleSlotUpdatesWithSession = async (
       if (allowOverflow) {
         return;
       }
-      const currentSlot = await PlantSlot.findOne(
-        { "subtypeSlots.slots._id": slotId },
-        { "subtypeSlots.$": 1 }
-      ).populate("plantId", "sowingAllowed").session(session);
-
-      if (!currentSlot?.subtypeSlots?.[0]?.slots) {
-        throw new AppError("Slot not found", 404);
-      }
-
-      const slot = currentSlot.subtypeSlots[0].slots.find(
-        (s) => s._id.toString() === slotId.toString()
-      );
+      const loaded = await loadSlotForOrderUpdate(slotId, session);
+      const slot = loaded?.slot;
 
       if (!slot) {
-        throw new AppError("Specific slot not found", 404);
+        throw new AppError("Slot not found", 404);
       }
 
       if (plantsNeeded > 0) {
         await assertBookingSlotOpenForNewAllocation(
           slotId,
           req?.user,
-          session
+          session,
+          slot
         );
       }
 
       // Skip availability check for sowing-allowed plants
-      const isSowingAllowed = currentSlot?.plantId?.sowingAllowed || false;
+      const isSowingAllowed = loaded?.sowingAllowed || false;
       if (isSowingAllowed) {
         console.log(`✅ Sowing-allowed plant: Skipping availability check for slot ${slotId}`);
         return;
@@ -3579,14 +3581,11 @@ const handleSlotUpdatesWithSession = async (
 
     // Modified updateSlot function that works with a session
     const updateSlotWithSession = async (slotId, plantsCount, action, orderIdForTrail = null) => {
-      // Fetch slot to check if sowing is allowed
-      const slotDoc = await PlantSlot.findOne(
-        { "subtypeSlots.slots._id": slotId },
-        { "subtypeSlots.$": 1 }
-      ).populate("plantId", "sowingAllowed").session(session);
-
-      const isSowingAllowed = slotDoc?.plantId?.sowingAllowed || false;
-      const beforeSnap = orderIdForTrail ? await captureSlotSnapshot(slotId, session) : null;
+      // Counters only — the plant-year document also stores every sowing batch.
+      const loaded = await loadSlotForOrderUpdate(slotId, session);
+      const isSowingAllowed = Boolean(loaded?.sowingAllowed);
+      const beforeSnap =
+        orderIdForTrail && loaded?.slot ? buildSlotSnapshot(loaded.slot) : null;
       
       // Update totalBookedPlants based on action (add = decrement booked, subtract = increment booked)
       const bookingIncrement = action === "add" ? -plantsCount : plantsCount;
@@ -3651,21 +3650,21 @@ const handleSlotUpdatesWithSession = async (
         numberOfPlants || existingDoc.numberOfPlants
       );
 
-      // Use Promise.all to perform both operations, but with the session
-      await Promise.all([
-        updateSlotWithSession(
-          existingDoc.bookingSlot,
-          existingDoc.numberOfPlants,
-          "add",
-          existingDoc._id
-        ),
-        updateSlotWithSession(
-          bookingSlot,
-          numberOfPlants || existingDoc.numberOfPlants,
-          "subtract",
-          existingDoc._id
-        ),
-      ]);
+      // Variety change moves two slots on the same plant-year document.
+      // Parallel updates inside this transaction write-conflict and abort it
+      // (the failure shows up after a sown order's batch release, which is slow).
+      await updateSlotWithSession(
+        existingDoc.bookingSlot,
+        existingDoc.numberOfPlants,
+        "add",
+        existingDoc._id
+      );
+      await updateSlotWithSession(
+        bookingSlot,
+        numberOfPlants || existingDoc.numberOfPlants,
+        "subtract",
+        existingDoc._id
+      );
     } else if (numberOfPlants) {
       const quantityDifference = numberOfPlants - existingDoc.numberOfPlants;
       if (quantityDifference > 0) {
