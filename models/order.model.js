@@ -456,7 +456,8 @@ const plantLineItemSchema = new Schema(
     },
     bookingSlot: {
       type: Schema.Types.ObjectId,
-      required: true,
+      // Sowing-allowed lines are covered from a sowing batch, not a delivery slot.
+      required: false,
     },
     numberOfPlants: {
       type: Number,
@@ -835,8 +836,9 @@ const orderSchema = new Schema(
     bookingSlot: {
       type: Schema.Types.ObjectId,
       // Note: This references a subdocument within PlantSlot, cannot use .populate()
-      // Use aggregation or manual lookup instead
-      required: true,
+      // Use aggregation or manual lookup instead.
+      // Not required for sowing-allowed plants: those are covered from a sowing batch.
+      required: false,
     },
     /** Seed plan for sowing-allowed plants (company / customer raising / mixed). */
     sowingPlan: {

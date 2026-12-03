@@ -624,7 +624,19 @@ const createOne = (Model, modelName) =>
         orderData.isFieldReassignment === "true" ||
         orderData.skipSlotBooking === true ||
         orderData.skipSlotBooking === "true";
-      if (!bookingSlot || !Number.isFinite(numPlants) || numPlants < 0) {
+      const slotRulePlantId =
+        orderData.plantName || multiPlantLines?.[0]?.plantName || null;
+      let sowingAllowedOrder = false;
+      if (slotRulePlantId && mongoose.isValidObjectId(String(slotRulePlantId))) {
+        const slotRulePlant = await mongoose
+          .model("PlantCms")
+          .findById(slotRulePlantId)
+          .select("sowingAllowed")
+          .lean();
+        sowingAllowedOrder = Boolean(slotRulePlant?.sowingAllowed);
+      }
+      // Sowing-allowed plants are fulfilled from a sowing batch. A delivery slot is not required.
+      if ((!bookingSlot && !sowingAllowedOrder) || !Number.isFinite(numPlants) || numPlants < 0) {
         return res.status(400).json({
           message: "bookingSlot and a valid non-negative numberOfPlants are required",
         });
@@ -735,12 +747,29 @@ const createOne = (Model, modelName) =>
           let pendingLedger = null;
           const quotaPatch = {};
 
-          if (!skipSlotBooking && lineQty > 0) {
+          let lineSowingAllowed = sowingAllowedOrder;
+          if (linePlant && String(linePlant) !== String(slotRulePlantId)) {
+            const linePlantDoc = await mongoose
+              .model("PlantCms")
+              .findById(linePlant)
+              .select("sowingAllowed")
+              .session(session)
+              .lean();
+            lineSowingAllowed = Boolean(linePlantDoc?.sowingAllowed);
+          }
+          // Expired delivery windows block slot stock only. Sowing-allowed plants skip that.
+          if (!skipSlotBooking && lineQty > 0 && lineSlot && !lineSowingAllowed) {
             await assertBookingSlotOpenForNewAllocation(
               lineSlot,
               req.user,
               session
             );
+          }
+          const dealerSlotFlow =
+            salesPerson.jobTitle === "DEALER" ||
+            (orderData.dealer && normalizedComponyQuota === false);
+          if ((lineSowingAllowed || !lineSlot) && !dealerSlotFlow) {
+            return { pendingLedger, quotaPatch };
           }
 
           if (salesPerson.jobTitle === "DEALER" && normalizedComponyQuota === true) {
@@ -1172,6 +1201,7 @@ const createOne = (Model, modelName) =>
 
         /** Push order id + booking counters onto one booking slot. */
         const applySlotOrderBookingCounters = async (slotId, plantsForSlot) => {
+          if (!slotId) return;
           const slotForUpdate = await PlantSlot.findOne(
             { "subtypeSlots.slots._id": slotId },
             { "subtypeSlots.$": 1 }

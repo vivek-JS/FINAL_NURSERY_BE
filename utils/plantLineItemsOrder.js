@@ -50,11 +50,11 @@ export function normalizePlantLineItemsForCreate(rawLines) {
     const rate = Number(row.rate);
     const cavity = asObjectId(row.cavity);
 
-    if (!plantName || !plantSubtype || !bookingSlot) {
+    if (!plantName || !plantSubtype) {
       return {
         lines: [],
         totalPlants: 0,
-        error: `plantLineItems[${i}]: plantName, plantSubtype, and bookingSlot are required`,
+        error: `plantLineItems[${i}]: plantName and plantSubtype are required`,
       };
     }
     if (!Number.isFinite(numberOfPlants) || numberOfPlants < 1) {
@@ -98,7 +98,7 @@ export function normalizePlantLineItemsForCreate(rawLines) {
       plantSubtype,
       plantNameSnapshot,
       plantSubtypeSnapshot,
-      bookingSlot,
+      ...(bookingSlot ? { bookingSlot } : {}),
       numberOfPlants,
       rate,
       ...(cavity ? { cavity } : {}),
@@ -148,7 +148,8 @@ export function applyPlantLineRollupToOrderData(orderData, lines, totalPlants) {
   const first = lines[0];
   orderData.plantName = first.plantName;
   orderData.plantSubtype = first.plantSubtype;
-  orderData.bookingSlot = first.bookingSlot;
+  if (first.bookingSlot) orderData.bookingSlot = first.bookingSlot;
+  else delete orderData.bookingSlot;
   orderData.rate = first.rate;
   orderData.numberOfPlants = totalPlants;
   orderData.plantLineItems = lines;
