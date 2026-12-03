@@ -3,12 +3,14 @@ import moment from "moment";
 import PlantCms from "../models/plantCms.model.js";
 import PlantSlot from "../models/slots.model.js";
 import Order from "../models/order.model.js";
+import { loadBedExcessAdjustments } from "../utility/bedExcessSplit.js";
 import { applySowingGapBoardMetrics } from "../utility/sowingGapSummaryMetrics.js";
 import {
   getNativeDeliveryCohortOrders,
   getRemainingToDispatchQty,
   groupOrdersByDeliverySlot,
 } from "../utility/slotDispatchStats.js";
+import { orderPlantRemaining } from "../services/orderSowCover.plan.js";
 import {
   IST_OFFSET,
   slotDayEndMoment,
@@ -39,9 +41,9 @@ import {
 } from "../utility/capacityBoardMetrics.js";
 import { createShortTtlCache } from "../utility/shortTtlCache.js";
 import {
+  boardExcessForVariety,
   capacityBoardIncludeBatch,
   futureReadyBoardSlots,
-  splitBoardExcessByReady,
 } from "../utility/capacityBoardExcess.js";
 import { excessLinesForVariety } from "../modules/sowingEntries/excessLinesForVariety.js";
 
@@ -229,6 +231,7 @@ async function loadSheetContext({ from, to, plantId, subtypeId, unbounded = fals
                         input: { $ifNull: ["$$slot.sowingBatches", []] },
                         as: "batch",
                         in: {
+                          batchId: "$$batch._id",
                           plantsSowed: { $ifNull: ["$$batch.plantsSowed", 0] },
                           destroyedPlants: { $ifNull: ["$$batch.destroyedPlants", 0] },
                           orderCoveredPlants: { $ifNull: ["$$batch.orderCoveredPlants", 0] },
@@ -442,6 +445,40 @@ function groupByVariety(list, plantOf, subtypeOf) {
   return map;
 }
 
+function deliveryReadyYmd(order) {
+  if (!order?.deliveryDate) return "";
+  const day = moment(order.deliveryDate).utcOffset(IST_OFFSET);
+  return day.isValid() ? day.format("YYYY-MM-DD") : "";
+}
+
+/** Not covered, and still waiting to dispatch. The delivery date is the ready-window anchor. */
+function uncoveredWaitingOrders(orders, slots) {
+  const grouped = groupOrdersByDeliverySlot(
+    orders,
+    (slots || []).map((slot) => ({
+      _id: slot.slotId,
+      startDay: slot.slotStartDay,
+      endDay: slot.slotEndDay,
+    }))
+  );
+  const demands = [];
+  for (const [slotId, cohort] of grouped) {
+    for (const order of getNativeDeliveryCohortOrders(cohort)) {
+      const plants = Math.min(orderPlantRemaining(order), getRemainingToDispatchQty(order));
+      if (plants < 1) continue;
+      const readyYmd = deliveryReadyYmd(order);
+      if (!readyYmd) continue;
+      demands.push({
+        id: String(order._id || order.orderId || ""),
+        readyYmd,
+        plants,
+        slotId: String(slotId),
+      });
+    }
+  }
+  return demands;
+}
+
 /**
  * Variety-wise board: stock in sheds, overdue folded into the current slot, then the next slots.
  * Rows carry their slot length so the UI can split 1-day and 7-day varieties into separate tables.
@@ -459,6 +496,7 @@ export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFS
     loadSheetContext({ from, to }),
     loadShedStockPayload(),
   ]);
+  const adjustByBatch = await loadBedExcessAdjustments((plants || []).map((plant) => plant._id));
 
   const bufferByPlant = sowingBufferByPlant(plants);
   const metricsBySlot = applySowingGapBoardMetrics(slots, orders, bufferByPlant, { todayYmd });
@@ -487,37 +525,34 @@ export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFS
     for (const subtype of plant.subtypes || []) {
       const key = varietyKey(String(plant._id), String(subtype._id));
       const bufferPct = bufferByPlant.get(String(plant._id)) || 0;
-      const futureReady = new Map();
-      const futureReadySlots = new Map();
-      const subtypeSlots = (slotsByVariety.get(key) || []).map((slot) => {
+      const varietySlots = slotsByVariety.get(key) || [];
+      const openOrders = uncoveredWaitingOrders(ordersByVariety.get(key) || [], varietySlots);
+      const { excessBySlot, byFutureReady, slotIdsByReady, placedBySlot } = boardExcessForVariety(
+        varietySlots,
+        bufferPct,
+        includeBatch,
+        todayYmd,
+        adjustByBatch,
+        openOrders
+      );
+      const subtypeSlots = varietySlots.map((slot) => {
         const slotId = String(slot.slotId);
         const metrics = metricsBySlot.get(slotId) || {};
-        const { onSlot, byFutureReady } = splitBoardExcessByReady(
-          slot.sowingBatches,
-          bufferPct,
-          includeBatch,
-          todayYmd
-        );
-        for (const [readyYmd, plantsFree] of byFutureReady) {
-          futureReady.set(readyYmd, (futureReady.get(readyYmd) || 0) + plantsFree);
-          const ids = futureReadySlots.get(readyYmd) || [];
-          if (!ids.includes(slotId)) ids.push(slotId);
-          futureReadySlots.set(readyYmd, ids);
-        }
+        const placed = placedBySlot.get(slotId) || 0;
         return {
           slotId,
           startDay: slot.slotStartDay,
           endDay: slot.slotEndDay,
           booked: num(metrics.totalBookedPlants),
-          gap: num(metrics.bookedUncoveredPlants),
+          gap: Math.max(0, num(metrics.bookedUncoveredPlants) - placed),
           // Only ready-today-or-earlier free stays on the delivery slot (not Nov-ready in Now).
-          excess: onSlot,
+          excess: excessBySlot.get(slotId) || 0,
           mortality: num(metrics.sowedExpectedMortality),
           pendingDispatch: pendingBySlot.get(slotId) || 0,
           sowedElsewhere: num(metrics.sowedElsewhere),
         };
       });
-      subtypeSlots.push(...futureReadyBoardSlots(futureReady, futureReadySlots));
+      subtypeSlots.push(...futureReadyBoardSlots(byFutureReady, slotIdsByReady));
       const readyDays = num(subtype.plantReadyDays);
       const row = buildBoardRow({ slots: subtypeSlots, today, stock: stockByVariety.get(key), groupDays: group });
       if (!boardRowHasNumbers(row) && !subtypeSlots.some((slot) => num(slot.gap) > 0)) continue;

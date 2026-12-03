@@ -1,4 +1,5 @@
 import { dmyToYmd } from "../services/sowBatchStock.service.js";
+import { coverNegativeExcess, coverOpenOrders } from "./bedExcessSplit.js";
 import { OVERDUE_LOOKBACK_DAYS } from "./capacityBoardMetrics.js";
 import { excessFieldsForBatch } from "./sowingBatchExcessStamp.js";
 
@@ -47,7 +48,7 @@ export function batchBookableExcess(batch, sowingBufferPct = 0) {
   const sowed = Math.max(0, Math.floor(Number(batch.plantsSowed) || 0) - destroyed);
   const batchPct = Number(batch.sowingBufferPct);
   const pct = Number.isFinite(batchPct) ? batchPct : sowingBufferPct;
-  return excessFieldsForBatch({ ...batch, plantsSowed: sowed, sowingBufferPct: pct }, pct).shownExcess;
+  return excessFieldsForBatch({ ...batch, plantsSowed: sowed, sowingBufferPct: pct }, pct).signedExcess;
 }
 
 /**
@@ -60,7 +61,7 @@ export function splitBoardExcessByReady(batches, sowingBufferPct = 0, includeBat
   for (const batch of batches || []) {
     if (typeof includeBatch === "function" ? !includeBatch(batch) : batch?.isIrrelevant) continue;
     const free = batchBookableExcess(batch, sowingBufferPct);
-    if (free < 1) continue;
+    if (!free) continue;
     const ready = dmyToYmd(batch.plantReadyDate);
     if (!ready || !todayYmd || ready <= todayYmd) {
       onSlot += free;
@@ -75,8 +76,8 @@ export function splitBoardExcessByReady(batches, sowingBufferPct = 0, includeBat
 export function futureReadyBoardSlots(byReadyYmd, slotIdsByReady) {
   const rows = [];
   for (const [readyYmd, plants] of byReadyYmd || []) {
-    const free = Math.max(0, Math.floor(Number(plants) || 0));
-    if (free < 1) continue;
+    const free = Math.floor(Number(plants) || 0);
+    if (!free) continue;
     const dmy = ymdToDmy(readyYmd);
     if (!dmy) continue;
     const ids = [...new Set((slotIdsByReady?.get(readyYmd) || []).map(String).filter(Boolean))];
@@ -94,6 +95,60 @@ export function futureReadyBoardSlots(byReadyYmd, slotIdsByReady) {
     });
   }
   return rows.sort((a, b) => String(a.readyYmd).localeCompare(String(b.readyYmd)));
+}
+
+/**
+ * One variety: each sowing's excess, then a negative borrows from ready dates
+ * 3 days before through 10 days after. Already-ready free stays on its slot.
+ */
+export function boardExcessForVariety(
+  slots,
+  sowingBufferPct = 0,
+  includeBatch = null,
+  todayYmd = "",
+  adjustByBatchId = null,
+  openOrders = null
+) {
+  const rows = [];
+  for (const slot of slots || []) {
+    const slotId = String(slot?.slotId || "");
+    for (const batch of slot?.sowingBatches || []) {
+      if (typeof includeBatch === "function" ? !includeBatch(batch) : batch?.isIrrelevant) continue;
+      const batchId = String(batch?.batchId || batch?._id || "");
+      const adjust = (batchId && adjustByBatchId?.get?.(batchId)) || {};
+      rows.push({
+        id: batchId || `${slotId}:${rows.length}`,
+        slotId,
+        readyYmd: dmyToYmd(batch?.plantReadyDate) || "",
+        excess: batchBookableExcess(
+          {
+            ...batch,
+            coveredOutFromOtherStock: adjust.coveredOutFromOtherStock || 0,
+            otherOrderOutFromThisBed: adjust.otherOrderOutFromThisBed || 0,
+          },
+          sowingBufferPct
+        ),
+      });
+    }
+  }
+  const borrowed = coverNegativeExcess(rows);
+  const { rows: adjusted, placedBySlot } = coverOpenOrders(borrowed, openOrders);
+  const excessBySlot = new Map();
+  const byFutureReady = new Map();
+  const slotIdsByReady = new Map();
+  for (const row of adjusted) {
+    if (!row.excess) continue;
+    const ready = row.readyYmd;
+    if (!ready || !todayYmd || ready <= todayYmd) {
+      excessBySlot.set(row.slotId, (excessBySlot.get(row.slotId) || 0) + row.excess);
+      continue;
+    }
+    byFutureReady.set(ready, (byFutureReady.get(ready) || 0) + row.excess);
+    const ids = slotIdsByReady.get(ready) || [];
+    if (row.slotId && !ids.includes(row.slotId)) ids.push(row.slotId);
+    slotIdsByReady.set(ready, ids);
+  }
+  return { excessBySlot, byFutureReady, slotIdsByReady, placedBySlot };
 }
 
 export { ymdToDmy };

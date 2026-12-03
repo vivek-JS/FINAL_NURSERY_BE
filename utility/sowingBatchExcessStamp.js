@@ -7,6 +7,29 @@ const pctOf = (value) => {
 
 const intQty = (v) => Math.max(0, Math.floor(Number(v) || 0));
 
+/**
+ * Excess for one bed. Covered-out-from-this-bed is not subtracted again.
+ * The result may be negative; callers that stamp bookable stock floor it.
+ */
+export function bedExcess({
+  expectedReady = 0,
+  covered = 0,
+  coveredOutFromCoveredStock = 0,
+  coveredOutFromOtherStock = 0,
+  otherOrderOutFromThisBed = 0,
+} = {}) {
+  const ready = Math.floor(Number(expectedReady) || 0);
+  void coveredOutFromCoveredStock;
+  return ready - intQty(covered) + intQty(coveredOutFromOtherStock) - intQty(otherOrderOutFromThisBed);
+}
+
+function dispatchTerms(batch) {
+  return {
+    coveredOutFromOtherStock: batch?.coveredOutFromOtherStock,
+    otherOrderOutFromThisBed: batch?.otherOrderOutFromThisBed,
+  };
+}
+
 export function excessAllocatedPlants(batch) {
   return (batch?.excessAllocations || []).reduce((s, a) => s + intQty(a?.plants), 0);
 }
@@ -59,6 +82,8 @@ export function displaySowingFigures({
   plantsMarkedSellable = 0,
   isIrrelevant = false,
   noMortalityReserve = false,
+  coveredOutFromOtherStock = 0,
+  otherOrderOutFromThisBed = 0,
 } = {}) {
   if (isIrrelevant) return { bufferPlants: 0, mortality: 0, excess: 0 };
   const sowed = Math.max(0, Math.floor(Number(plantsSowed) || 0));
@@ -68,11 +93,12 @@ export function displaySowingFigures({
   const moved = intQty(mortalityMovedToExcess);
   const fromExcess = intQty(excessMovedToMortality);
   const marked = intQty(plantsMarkedSellable);
+  const terms = { coveredOutFromOtherStock, otherOrderOutFromThisBed };
   if (noMortalityReserve) {
     return {
       bufferPlants: 0,
       mortality: fromExcess,
-      excess: Math.max(0, sowed - orders - fromExcess + marked),
+      excess: Math.max(0, bedExcess({ expectedReady: sowed - fromExcess + marked, covered: orders, ...terms })),
     };
   }
   const pctRaw = Number(sowingBufferPct);
@@ -85,7 +111,10 @@ export function displaySowingFigures({
     bufferPlants: buffer,
     mortality: Math.max(0, buffer - moved + fromExcess),
     // moved inside max so unlock already used in cover does not stay bookable
-    excess: Math.max(0, sowed - buffer - orders + moved - fromExcess + marked),
+    excess: Math.max(
+      0,
+      bedExcess({ expectedReady: sowed - buffer + moved - fromExcess + marked, covered: orders, ...terms })
+    ),
   };
 }
 
@@ -143,7 +172,7 @@ export function paintSowingEntryNumbers(slot, {
 export function excessFieldsForBatch(batch, sowingBufferPct = 0, plantQtyByOrderId = null) {
   const pct = pctOf(sowingBufferPct) || pctOf(batch?.sowingBufferPct);
   if (!batch || batch.isIrrelevant) {
-    return { sowingBufferPct: pct, bufferPlants: 0, shownExcess: 0 };
+    return { sowingBufferPct: pct, bufferPlants: 0, signedExcess: 0, shownExcess: 0 };
   }
   const sowed = intQty(batch.plantsSowed);
   const orders = displayOrderQty(batch, plantQtyByOrderId);
@@ -152,11 +181,18 @@ export function excessFieldsForBatch(batch, sowingBufferPct = 0, plantQtyByOrder
   const marked = Math.max(0, Math.floor(Number(batch.plantsMarkedSellable) || 0));
   // Ready plants: nothing is held as CMS mortality. Released mortality is already
   // inside sowed, so it must not be added again.
+  const terms = dispatchTerms(batch);
   if (batch.noMortalityReserve) {
+    const signedExcess = bedExcess({
+      expectedReady: sowed - fromExcess + marked,
+      covered: orders,
+      ...terms,
+    });
     return {
       sowingBufferPct: 0,
       bufferPlants: 0,
-      shownExcess: Math.max(0, sowed - orders - fromExcess + marked),
+      signedExcess,
+      shownExcess: Math.max(0, signedExcess),
     };
   }
   const parts = reportedExcessBreakdown({
@@ -170,11 +206,17 @@ export function excessFieldsForBatch(batch, sowingBufferPct = 0, plantQtyByOrder
       ? Math.max(0, Math.round(Number(batch.bufferPlants)))
       : null;
   const bufferPlants = pct > 0 ? parts.bufferPlants : stampedBuf != null ? stampedBuf : parts.bufferPlants;
+  const signedExcess = bedExcess({
+    expectedReady: sowed - bufferPlants + moved - fromExcess + marked,
+    covered: orders,
+    ...terms,
+  });
   return {
     sowingBufferPct: pct,
     bufferPlants,
+    signedExcess,
     // moved inside max so unlock already used in cover does not stay bookable
-    shownExcess: Math.max(0, sowed - bufferPlants - orders + moved - fromExcess + marked),
+    shownExcess: Math.max(0, signedExcess),
   };
 }
 
