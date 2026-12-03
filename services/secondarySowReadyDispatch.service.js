@@ -21,6 +21,7 @@ import {
   resolveVehicleOrderIdsForPlantRow,
   vehicleLineRemainingMap,
   takePlantsFromOrdersFifo,
+  plantRowVehicleNeed,
 } from "./secondaryVehicleLoad.service.js";
 import {
   finalizeOrderOnShedLineLoaded,
@@ -256,7 +257,7 @@ export async function listSowReadyEntriesForDispatch(dispatchId, plantRowIndex =
     plantId: row.plantId,
     subtypeId: row.subTypeId,
     plantRowIndex: Math.max(0, Number(plantRowIndex) || 0),
-    plantRowQuantity: Number(row.quantity ?? row.totalPlants ?? 0) || 0,
+    plantRowQuantity: plantRowVehicleNeed(row),
   };
 }
 
@@ -485,7 +486,7 @@ export async function executeSowReadyVehicleLoad({
   }
 
   const { total: alreadyLoadedBefore, byRow } = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
-  const rowNeed = Number(row.quantity ?? row.totalPlants ?? 0) || 0;
+  const rowNeed = plantRowVehicleNeed(row);
   const capPlants = Math.max(0, rowNeed - (byRow.get(dispatchPlantRowIdx) || 0));
 
   const listed = await listSowReadyEntries(plantCmsId, plantSubtypeId);

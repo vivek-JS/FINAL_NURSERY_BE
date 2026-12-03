@@ -11,6 +11,8 @@ import {
   pollyhouseMatchesFilter,
   splitPlantsAcrossOrdersFifo,
   resolveOrderAllocationsForSelection,
+  computeTotalVehiclePlantNeed,
+  isVehicleLoadCompleteByRows,
 } from "../services/secondaryVehicleLoad.service.js";
 
 describe("secondaryVehicleLoad — FIFO allocation", () => {
@@ -299,6 +301,72 @@ describe("secondaryVehicleLoad — order loaded flags", () => {
     const shedLoadedQuantity = 200;
     const fullyLoaded = dispatchQuantity > 0 && shedLoadedQuantity >= dispatchQuantity;
     assert.equal(fullyLoaded, false);
+  });
+});
+
+describe("secondaryVehicleLoad — free plant load targets", () => {
+  it("uses packed crate totals, not billed qty, for row completion", () => {
+    const dispatch = {
+      plantsDetails: [
+        {
+          quantity: 19000,
+          crates: [
+            {
+              plantCount: 19150,
+              crateDetails: [
+                { crateCount: 151, plantCount: 19026 },
+                { crateCount: 1, plantCount: 124 },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    assert.equal(computeTotalVehiclePlantNeed(dispatch), 19150);
+    assert.equal(
+      isVehicleLoadCompleteByRows(dispatch, {
+        total: 19000,
+        byRow: new Map([[0, 19000]]),
+      }),
+      false
+    );
+    assert.equal(
+      isVehicleLoadCompleteByRows(dispatch, {
+        total: 19150,
+        byRow: new Map([[0, 19150]]),
+      }),
+      true
+    );
+  });
+
+  it("falls back to packed order-dispatch rows when plant rows are absent", () => {
+    const dispatch = {
+      plantsDetails: [],
+      orderDispatchDetails: [
+        {
+          dispatchQuantity: 1500,
+          crates: [
+            {
+              plantCount: 1511,
+              crateDetails: [
+                { crateCount: 11, plantCount: 1386 },
+                { crateCount: 1, plantCount: 125 },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    assert.equal(computeTotalVehiclePlantNeed(dispatch), 1511);
+    assert.equal(
+      isVehicleLoadCompleteByRows(dispatch, {
+        total: 1500,
+        byRow: new Map(),
+      }),
+      false
+    );
   });
 });
 
