@@ -1,7 +1,7 @@
 import { fetchOpsHome } from "../services/opsHome.service.js";
 import { createShortTtlCache } from "../utility/shortTtlCache.js";
 
-const cache = createShortTtlCache(20_000);
+const cache = createShortTtlCache(60_000);
 
 /** GET /api/v1/order/ops-home?startDate&endDate — Ram Live dashboard. */
 export const getOpsHome = async (req, res) => {

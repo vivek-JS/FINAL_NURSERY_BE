@@ -5,8 +5,6 @@ import PlantCms from "../models/plantCms.model.js";
 import PlantSlot from "../models/slots.model.js";
 import GadVillageAttendance from "../models/gadVillageAttendance.model.js";
 import { getIstTodayYmd, istDayBoundsFromYmd, parseYmdRange, ORDER_EXCLUDED_STATUSES } from "../utility/istOrderDateStats.js";
-import { createShortTtlCache } from "../utility/shortTtlCache.js";
-import { loadCapacityBoardPayload } from "../controllers/capacitySheet.controller.js";
 import {
   buildAlerts,
   buildAttendance,
@@ -55,26 +53,14 @@ function capList(pack) {
 async function nameMaps(orders) {
   const farmerIds = [...new Set(orders.map((order) => String(order.farmer || "")).filter(Boolean))];
   const dealerIds = [...new Set(orders.filter((order) => order.dealerOrder).map((order) => String(order.dealer || "")).filter(Boolean))];
-  const [farmers, dealers, plants] = await Promise.all([
+  const [farmers, dealers, plantsByKeyMap] = await Promise.all([
     farmerIds.length ? Farmer.find({ _id: { $in: farmerIds } }).select("name").lean() : [],
     dealerIds.length ? User.find({ _id: { $in: dealerIds } }).select("name").lean() : [],
-    PlantCms.find({})
-      .select("name subtypes._id subtypes.name subtypes.plantReadyDays")
-      .lean(),
+    plantsByKey(),
   ]);
   const farmerName = new Map(farmers.map((row) => [String(row._id), row.name]));
   const dealerName = new Map(dealers.map((row) => [String(row._id), row.name]));
-  const plantsByKey = new Map();
-  for (const plant of plants) {
-    for (const subtype of plant.subtypes || []) {
-      plantsByKey.set(`${plant._id}|${subtype._id}`, {
-        plantName: plant.name || "Crop",
-        subtypeName: subtype.name || "",
-        readyDays: Number(subtype.plantReadyDays) || 0,
-      });
-    }
-  }
-  return { farmerName, dealerName, plantsByKey };
+  return { farmerName, dealerName, plantsByKey: plantsByKeyMap };
 }
 
 async function batchMap(orders) {
@@ -86,6 +72,7 @@ async function batchMap(orders) {
   }
   const unique = [...new Set(ids.map(String))];
   if (!unique.length) return new Map();
+  const wanted = new Set(unique);
   const slots = await PlantSlot.find({ "sowingBatches._id": { $in: unique } })
     .select("sowingBatches._id sowingBatches.out sowingBatches.sowingDate")
     .lean();
@@ -93,7 +80,7 @@ async function batchMap(orders) {
   for (const slot of slots) {
     for (const batch of slot.sowingBatches || []) {
       const id = String(batch._id || "");
-      if (unique.includes(id)) map.set(id, { out: batch.out || "", sowingDate: batch.sowingDate || "" });
+      if (wanted.has(id)) map.set(id, { out: batch.out || "", sowingDate: batch.sowingDate || "" });
     }
   }
   return map;
@@ -133,28 +120,25 @@ function decorate(orders, names, batches) {
   });
 }
 
-const capacityCache = createShortTtlCache(60_000);
-let capacityInflight = null;
+let plantCatalog = { at: 0, map: new Map() };
 
-function loadCapacityRows() {
-  const hit = capacityCache.get("board");
-  if (hit) return Promise.resolve(hit);
-  if (!capacityInflight) {
-    capacityInflight = loadCapacityBoardPayload()
-      .then((board) => {
-        const rows = board?.rows || [];
-        capacityCache.set("board", rows);
-        return rows;
-      })
-      .catch((error) => {
-        console.error("[ops-home] capacity", error?.message || error);
-        return capacityCache.get("board") || [];
-      })
-      .finally(() => {
-        capacityInflight = null;
+async function plantsByKey() {
+  if (plantCatalog.map.size && Date.now() - plantCatalog.at < 10 * 60_000) return plantCatalog.map;
+  const plants = await PlantCms.find({})
+    .select("name subtypes._id subtypes.name subtypes.plantReadyDays")
+    .lean();
+  const map = new Map();
+  for (const plant of plants) {
+    for (const subtype of plant.subtypes || []) {
+      map.set(`${plant._id}|${subtype._id}`, {
+        plantName: plant.name || "Crop",
+        subtypeName: subtype.name || "",
+        readyDays: Number(subtype.plantReadyDays) || 0,
       });
+    }
   }
-  return capacityInflight;
+  plantCatalog = { at: Date.now(), map };
+  return map;
 }
 
 function shiftYmd(ymd, days) {
@@ -190,8 +174,7 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
       .lean(),
     GadVillageAttendance.find({ status: "approved", date: today }).select("section totalWorkers villages").lean(),
   ]);
-  const cachedCapacity = capacityCache.get("board");
-  const boardResult = cachedCapacity || [];
+  const queried = Date.now();
 
   const all = [...deliveryOrders, ...bookingOrders, ...sowingOrders];
   const [names, batches] = await Promise.all([nameMaps(all), batchMap(deliveryOrders)]);
@@ -199,21 +182,20 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
   const bookings = buildBookings(decorate(bookingOrders, names, batches));
   const sowing = buildSowing(decorate(sowingOrders, names, batches), today);
   const attendance = buildAttendance(attendanceRecords);
-  const capacity = buildCapacity(boardResult || []);
+  const capacity = buildCapacity([]);
   const alerts = buildAlerts({ sowing, dispatch, attendance, capacity, bookings, today });
-  if (!cachedCapacity) setTimeout(() => loadCapacityRows(), 0);
   console.log(
     "[ops-home]",
     Date.now() - started,
     "ms",
+    "queries",
+    queried - started,
     "delivery",
     deliveryOrders.length,
     "booking",
     bookingOrders.length,
     "sowing",
-    sowingOrders.length,
-    "capacity",
-    capacity.length
+    sowingOrders.length
   );
 
   return {
