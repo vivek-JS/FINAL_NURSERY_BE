@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allocateVirtualCover, applyVirtualOut } from "../utility/virtualCover.js";
+import { allocateVirtualCover, applyVirtualOut, remainingCards } from "../utility/virtualCover.js";
 
 test("Fresh is deducted first even when order is covered from another sowing", () => {
   const sowings = [
@@ -196,4 +196,28 @@ test("Unlinked orders with delivery >= today + plantReadyDays are excluded as ca
   assert.equal(near.left, 10560);
   assert.equal(near.orders[0].canSow, false);
   assert.equal(near.orders[0].short, 0);
+});
+
+test("past and ready share one card, Mini Jumbo is split, later dates stay", () => {
+  const cards = remainingCards(
+    [
+      { requestNumber: "RB", sowingName: "Regular RB", plantReadyDate: "2026-11-24", remaining: 13109 },
+      { requestNumber: "PG", sowingName: "Pingat", plantReadyDate: "24-11-2026", remaining: 7280 },
+      { requestNumber: "MJ", sowingName: "Mini Jumbo", plantReadyDate: "2026-11-24", remaining: 12480 },
+      { requestNumber: "N3", plantReadyDate: "2026-12-13", remaining: 34416 },
+      { requestNumber: "N10", plantReadyDate: "2026-12-20", remaining: 18450 },
+    ],
+    "2026-12-03"
+  );
+  assert.equal(cards[0].key, "ready");
+  assert.equal(cards[0].remaining, 20389);
+  assert.equal(cards[0].miniJumbo, 12480);
+  assert.equal(cards[0].sowings.length, 3);
+  assert.deepEqual(
+    cards.slice(1).map((card) => [card.key, card.remaining, card.miniJumbo]),
+    [
+      ["2026-12-13", 34416, 0],
+      ["2026-12-20", 18450, 0],
+    ]
+  );
 });

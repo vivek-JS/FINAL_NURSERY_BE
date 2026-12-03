@@ -328,3 +328,74 @@ export function allocateVirtualCover(orders, sowings, options = {}) {
       })),
   };
 }
+
+export function isMiniJumboName(name) {
+  return /mini[\s_-]*jumb/i.test(String(name || ""));
+}
+
+function cardSowing(row) {
+  const remaining = intQty(row.virtualRemaining ?? row.remaining);
+  return {
+    requestNumber: row.requestNumber || "",
+    sowingName: String(row.sowingName || "").trim(),
+    sowingDate: coverYmd(row.sowingDate || row.sowDay),
+    plantReadyDate: coverYmd(row.plantReadyDate),
+    shedName: row.shedName || "",
+    expectedReady: intQty(row.expectedReady),
+    dispatchedPlants: intQty(row.dispatchedPlants),
+    out: intQty(row.dispatchedPlants),
+    remaining,
+    plants: remaining,
+  };
+}
+
+/**
+ * Book cards from physical remaining (expected ready minus plants already out).
+ * Past and ready stock share one Ready card. Mini Jumbo stays on that card
+ * as its own remaining. A later ready date stays on that day.
+ */
+export function remainingCards(sowings, today) {
+  const todayKey = coverYmd(today);
+  const ready = [];
+  const future = new Map();
+  for (const row of sowings || []) {
+    const card = cardSowing(row);
+    if (card.remaining < 1) continue;
+    const pastOrReady = !card.plantReadyDate || !todayKey || card.plantReadyDate <= todayKey;
+    if (isMiniJumboName(card.sowingName) || pastOrReady) {
+      ready.push(card);
+      continue;
+    }
+    const bucket = future.get(card.plantReadyDate) || [];
+    bucket.push(card);
+    future.set(card.plantReadyDate, bucket);
+  }
+  const cards = [];
+  if (ready.length) {
+    const miniJumbo = ready
+      .filter((row) => isMiniJumboName(row.sowingName))
+      .reduce((sum, row) => sum + row.remaining, 0);
+    const remaining = ready
+      .filter((row) => !isMiniJumboName(row.sowingName))
+      .reduce((sum, row) => sum + row.remaining, 0);
+    cards.push({
+      key: "ready",
+      label: "Ready",
+      isReady: true,
+      remaining,
+      miniJumbo,
+      sowings: ready,
+    });
+  }
+  for (const [day, rows] of [...future.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    cards.push({
+      key: day,
+      label: day,
+      isReady: false,
+      remaining: rows.reduce((sum, row) => sum + row.remaining, 0),
+      miniJumbo: 0,
+      sowings: rows,
+    });
+  }
+  return cards;
+}

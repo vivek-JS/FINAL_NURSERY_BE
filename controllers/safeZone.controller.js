@@ -6,7 +6,7 @@ import Order from "../models/order.model.js";
 import { IST_OFFSET, deliveryDateToIstMoment } from "../utility/istSlotDate.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import { attachExcess, attachSowingRemaining, buildSafeZone, orderCoverSowings, orderSafeCover, parseSafeZoneTill, readyOnDay, safeZoneDeliveryMatch, safeZoneOrders, sowingDayFigures, sowingEntryRemaining } from "../utility/safeZone.js";
-import { coverYmd } from "../utility/virtualCover.js";
+import { coverYmd, remainingCards } from "../utility/virtualCover.js";
 import { computeVirtualForVariety, dispatchedOrdersByVariety } from "../modules/sowingEntries/virtualSowingState.service.js";
 import { storedShownExcess } from "../utility/sowingBatchExcessStamp.js";
 
@@ -363,10 +363,11 @@ export const getVirtualCover = async (req, res) => {
           virtualOut: afterOut.totalOut,
           left: allocated.left,
           balance: allocated.balance,
+          cards: remainingCards(sowings.get(key) || [], today),
           deliveries: allocated.orders,
         };
       })
-      .filter((row) => row.plants > 0 || row.left > 0)
+      .filter((row) => row.plants > 0 || row.left > 0 || row.cards.some((card) => card.remaining + card.miniJumbo > 0))
       .sort((a, b) => b.plants - a.plants || a.plantName.localeCompare(b.plantName) || a.subtypeName.localeCompare(b.subtypeName));
     return res.status(200).json({
       success: true,
