@@ -5,6 +5,7 @@ import PlantCms from "../models/plantCms.model.js";
 import PlantSlot from "../models/slots.model.js";
 import GadVillageAttendance from "../models/gadVillageAttendance.model.js";
 import { getIstTodayYmd, parseYmdRange, ORDER_EXCLUDED_STATUSES } from "../utility/istOrderDateStats.js";
+import { createShortTtlCache } from "../utility/shortTtlCache.js";
 import { loadCapacityBoardPayload } from "../controllers/capacitySheet.controller.js";
 import {
   buildAlerts,
@@ -35,6 +36,10 @@ const ORDER_FIELDS = [
   "sowingDispatchFrom.sowingDate",
   "sowingDispatchFrom.batchId",
   "sowBatchLinks.batchId",
+  "plantLineItems.plantName",
+  "plantLineItems.plantSubtype",
+  "plantLineItems.plantNameSnapshot",
+  "plantLineItems.plantSubtypeSnapshot",
   "payment.paymentTiming",
   "payment.paymentStatus",
   "payment.paidAmount",
@@ -53,7 +58,9 @@ async function nameMaps(orders) {
   const [farmers, dealers, plants] = await Promise.all([
     farmerIds.length ? Farmer.find({ _id: { $in: farmerIds } }).select("name").lean() : [],
     dealerIds.length ? User.find({ _id: { $in: dealerIds } }).select("name").lean() : [],
-    PlantCms.find({}).select("name subtypes.name subtypes.plantReadyDays").lean(),
+    PlantCms.find({})
+      .select("name subtypes._id subtypes.name subtypes.plantReadyDays")
+      .lean(),
   ]);
   const farmerName = new Map(farmers.map((row) => [String(row._id), row.name]));
   const dealerName = new Map(dealers.map((row) => [String(row._id), row.name]));
@@ -92,14 +99,73 @@ async function batchMap(orders) {
   return map;
 }
 
+function snapshotPlant(order) {
+  const lines = order.plantLineItems || [];
+  const line =
+    lines.find(
+      (row) =>
+        String(row.plantName || "") === String(order.plantName || "") &&
+        String(row.plantSubtype || "") === String(order.plantSubtype || "")
+    ) || lines[0];
+  return {
+    plantName: String(line?.plantNameSnapshot || "").trim(),
+    subtypeName: String(line?.plantSubtypeSnapshot || "").trim(),
+    readyDays: 0,
+  };
+}
+
 function decorate(orders, names, batches) {
   return orders.map((order) => {
-    const plant = names.plantsByKey.get(`${order.plantName}|${order.plantSubtype}`) || {};
+    const plant = names.plantsByKey.get(`${order.plantName}|${order.plantSubtype}`) || snapshotPlant(order);
     const farmerName = order.dealerOrder
       ? names.dealerName.get(String(order.dealer || "")) || "Dealer"
       : names.farmerName.get(String(order.farmer || "")) || "Farmer";
-    return viewOrder(order, { farmerName, ...plant }, plant.readyDays || 0, batches);
+    return viewOrder(
+      order,
+      {
+        farmerName,
+        plantName: plant.plantName || "Crop",
+        subtypeName: plant.subtypeName || "",
+      },
+      plant.readyDays || 0,
+      batches
+    );
   });
+}
+
+const capacityCache = createShortTtlCache(60_000);
+let capacityInflight = null;
+
+function loadCapacityRows() {
+  const hit = capacityCache.get("board");
+  if (hit) return Promise.resolve(hit);
+  if (!capacityInflight) {
+    capacityInflight = loadCapacityBoardPayload()
+      .then((board) => {
+        const rows = board?.rows || [];
+        capacityCache.set("board", rows);
+        return rows;
+      })
+      .catch((error) => {
+        console.error("[ops-home] capacity", error?.message || error);
+        return capacityCache.get("board") || [];
+      })
+      .finally(() => {
+        capacityInflight = null;
+      });
+  }
+  return capacityInflight;
+}
+
+/** Use a fresh board when it is already cached. Otherwise wait briefly and keep loading in the background. */
+function capacityRowsWithin(ms) {
+  const hit = capacityCache.get("board");
+  if (hit) return Promise.resolve(hit);
+  const pending = loadCapacityRows();
+  return Promise.race([
+    pending,
+    new Promise((resolve) => setTimeout(() => resolve(null), ms)),
+  ]).then((rows) => rows || capacityCache.get("board") || []);
 }
 
 export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd() } = {}) {
@@ -125,10 +191,7 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
       .limit(3000)
       .lean(),
     GadVillageAttendance.find({ status: "approved", date: today }).select("section totalWorkers villages").lean(),
-    loadCapacityBoardPayload().catch((error) => {
-      console.error("[ops-home] capacity", error?.message || error);
-      return { rows: [] };
-    }),
+    capacityRowsWithin(1500),
   ]);
 
   const all = [...deliveryOrders, ...bookingOrders, ...sowingOrders];
@@ -137,7 +200,7 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
   const bookings = buildBookings(decorate(bookingOrders, names, batches));
   const sowing = buildSowing(decorate(sowingOrders, names, batches), today);
   const attendance = buildAttendance(attendanceRecords);
-  const capacity = buildCapacity(boardResult?.rows || []);
+  const capacity = buildCapacity(boardResult || []);
   const alerts = buildAlerts({ sowing, dispatch, attendance, capacity, bookings, today });
 
   return {
