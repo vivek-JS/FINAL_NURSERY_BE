@@ -115,9 +115,20 @@ function packetsNearEntry(events, at, type) {
     .reduce((s, e) => s + (Number(e.quantity) || 0), 0);
 }
 
+/** Days between sowDay (YYYY-MM-DD) and plantReadyDate (DD-MM-YYYY or YYYY-MM-DD). */
+function readyDaysBetween(sowDay, plantReadyDate) {
+  const sow = parseLocalDate(sowDay);
+  const ready = parseLocalDate(plantReadyDate);
+  if (!sow || !ready) return 0;
+  const ms = ready.getTime() - sow.getTime();
+  if (!Number.isFinite(ms) || ms < 0) return 0;
+  return Math.round(ms / 86400000);
+}
+
 /**
  * GET /sowing/day-summary?date=YYYY-MM-DD
  * One row per sow entry on that day (entry sowDate, else the IST day it was saved).
+ * Also includes SowingEntry rows (komb / excess / seed) so day slips see komb without completionEvents.
  */
 export const getSowingDaySummary = async (req, res) => {
   try {
@@ -128,16 +139,29 @@ export const getSowingDaySummary = async (req, res) => {
     const dayStart = new Date(`${date}T00:00:00+05:30`);
     const dayEnd = new Date(dayStart.getTime() + 24 * 3600 * 1000);
 
-    const rows = await SowingRequest.find({
-      $or: [
-        { "completionEvents.meta.sowDate": date },
-        { "completionEvents.at": { $gte: dayStart, $lt: dayEnd } },
-      ],
-    })
-      .select("requestNumber plantName subtypeName shedName completionEvents")
-      .lean();
+    const [rows, entryDocs] = await Promise.all([
+      SowingRequest.find({
+        $or: [
+          { "completionEvents.meta.sowDate": date },
+          { "completionEvents.at": { $gte: dayStart, $lt: dayEnd } },
+        ],
+      })
+        .select("requestNumber plantName subtypeName shedName completionEvents")
+        .lean(),
+      SowingEntry.find({
+        sowDay: date,
+        isIrrelevant: { $ne: true },
+        plantsSowed: { $gt: 0 },
+      })
+        .select(
+          "sowingRequestId requestNumber plantName subtypeName shedName plantsSowed entryKind plantReadyDate sowDay createdAt"
+        )
+        .lean(),
+    ]);
 
     const entries = [];
+    const seenRequestIds = new Set();
+
     for (const r of rows) {
       const events = r.completionEvents || [];
       for (const ev of events) {
@@ -154,6 +178,8 @@ export const getSowingDaySummary = async (req, res) => {
           packetsUsed = packetsNearEntry(events, at, "PACKETS_USED");
         }
 
+        const rid = String(r._id);
+        seenRequestIds.add(rid);
         entries.push({
           requestId: r._id,
           requestNumber: r.requestNumber || "",
@@ -166,10 +192,41 @@ export const getSowingDaySummary = async (req, res) => {
           gents: Number(meta.laboursGents) || 0,
           machineStartTime: meta.machineStartTime || "",
           machineEndTime: meta.machineEndTime || "",
+          entryKind: "sowing",
+          plantReadyDays: Number(meta.plantReadyDays) || 0,
           at,
         });
       }
     }
+
+    for (const doc of entryDocs) {
+      const rid = doc.sowingRequestId ? String(doc.sowingRequestId) : "";
+      const kind =
+        doc.entryKind === "komb" || doc.entryKind === "excess" ? doc.entryKind : "sowing";
+      // Prefer completionEvents for normal sow; always include komb/excess from entries.
+      if (kind === "sowing" && rid && seenRequestIds.has(rid)) continue;
+
+      const plants = Math.floor(Number(doc.plantsSowed) || 0);
+      if (plants < 1) continue;
+      const plantReadyDays = readyDaysBetween(doc.sowDay || date, doc.plantReadyDate);
+      entries.push({
+        requestId: doc.sowingRequestId || doc._id,
+        requestNumber: doc.requestNumber || "",
+        plantName: doc.plantName || "",
+        subtypeName: doc.subtypeName || "",
+        shedName: doc.shedName || "",
+        plants,
+        packetsUsed: 0,
+        ladies: 0,
+        gents: 0,
+        machineStartTime: "",
+        machineEndTime: "",
+        entryKind: kind,
+        plantReadyDays,
+        at: doc.createdAt ? new Date(doc.createdAt) : null,
+      });
+    }
+
     entries.sort((a, b) => (a.at?.getTime() || 0) - (b.at?.getTime() || 0));
 
     return res.json({ success: true, date, entries });

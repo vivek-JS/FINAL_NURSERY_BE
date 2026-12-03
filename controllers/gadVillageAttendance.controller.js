@@ -113,13 +113,7 @@ export async function approveVillageAttendance(req, res) {
         : Math.max(0, Math.floor(Number(totalGents ?? doc.totalGents) || 0));
 
     const nextGadName = String(gadName ?? doc.gadName ?? "").trim();
-    // गड category requires Gad/Shed; मोठी मुले व मशीन does not.
-    if (nextCategory === "gad" && !nextGadName) {
-      return res.status(400).json({
-        success: false,
-        message: "Please select Gad / Shed for गड attendance",
-      });
-    }
+    // गड / मोठी मुले व मशीन — Gad/Shed optional (not required).
 
     doc.date = String(date || doc.date || new Date().toISOString().slice(0, 10)).trim();
     if (section === "primary" || section === "secondary") doc.section = section;

@@ -143,8 +143,8 @@ export function parseVillageAttendanceMessage(text) {
     date,
     section,
     category,
-    /** मोठी मुले व मशीन — Gad/Shed not required; गड — Gad/Shed required. */
-    gadRequired: category !== "mothi_mule_machine",
+    /** गड and मोठी मुले व मशीन — Gad/Shed optional (not required). */
+    gadRequired: false,
     gadName,
     villages,
     villageSum,

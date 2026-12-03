@@ -79,7 +79,7 @@ export async function handleVillageAttendanceInboundMessage(msg) {
     isMothi
       ? `Category: मोठी मुले व मशीन (Gad/Shed not required)`
       : isGad
-        ? `Category: गड (select Gad/Shed on approve)`
+        ? `Category: गड (Gad/Shed optional)`
         : null,
     `Date: ${date}${parsed.gadName ? ` | Gad: ${parsed.gadName}` : ""}`,
     `Villages: ${parsed.villages.map((v) => `${v.villageName} (${v.count})`).join(", ")}`,

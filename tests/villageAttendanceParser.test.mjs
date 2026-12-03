@@ -57,7 +57,7 @@ test("parses secondary gad attendance accurately", () => {
   const res = parseVillageAttendanceMessage(SECONDARY_SAMPLE);
   assert.equal(res.section, "secondary");
   assert.equal(res.category, "gad");
-  assert.equal(res.gadRequired, true);
+  assert.equal(res.gadRequired, false);
   assert.equal(res.villages.length, 6);
   assert.deepEqual(res.villages, [
     { villageName: "नशिराबाद", count: 4 },
@@ -84,11 +84,11 @@ const GAD_SAMPLE_44 = `गड
 एकूण –  44 लेडीस
 मुले=3`;
 
-test("parses गड category with ladies + मुले and requires Gad/Shed", () => {
+test("parses गड category with ladies + मुले; Gad/Shed optional", () => {
   assert.equal(looksLikeVillageAttendanceMessage(GAD_SAMPLE_44), true);
   const res = parseVillageAttendanceMessage(GAD_SAMPLE_44);
   assert.equal(res.category, "gad");
-  assert.equal(res.gadRequired, true);
+  assert.equal(res.gadRequired, false);
   assert.equal(res.section, "secondary");
   assert.equal(res.villages.length, 6);
   assert.equal(res.villageSum, 44);
