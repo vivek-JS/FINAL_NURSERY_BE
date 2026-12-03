@@ -1,16 +1,30 @@
 /**
- * Parser for Marathi / English WhatsApp village-wise attendance messages
- * for both Primary (प्रायमरी) and Secondary Gad (गड).
+ * Parser for Marathi / English WhatsApp village-wise attendance messages.
+ *
+ * Categories:
+ *   गड / secondary — village ladies + मुले; Gad/Shed required
+ *   प्रायमरी / primary — village ladies; Gad/Shed optional
+ *   मोठी मुले व मशीन — village मुले + मशीन लेडीज; Gad/Shed not required
  */
 
 const DATE_RE = /(?:दिनांक|date)?\s*[-–:=]?\s*(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/i;
 const PRIMARY_HEADER_RE = /^\s*(?:प्रायमरी|primary)(?=$|[\s\-–:=.])/i;
 const SECONDARY_HEADER_RE = /^\s*(?:गड|secondary|सेकंडरी)(?=$|[\s\-–:=.])/i;
-const TOTAL_LADIES_AFTER_RE = /(?:एकूण|ऐकुण|ऐकून|total)?\s*[-–:=.]?\s*(\d+)\s*(?:लेड[ीि][जसज़]\u093C?|ladies)/i;
-const TOTAL_LADIES_BEFORE_RE = /(?:एकूण|ऐकुण|ऐकून|total)?\s*(?:लेड[ीि][जसज़]\u093C?|ladies)\s*[-–:=.]*\s*(\d+)/i;
-const GENTS_RE = /(?:मुले|gents|जेन्ट्स|बॉय|boys)\s*[-–:=.]*\s*(\d+)/i;
+/** मोठी मुले व मशीन / mothi mule + machine — gad shed labor category */
+const MOTHI_MULE_HEADER_RE =
+  /^\s*(?:मोठ[ीी]\s*मुले\s*(?:व|&|आणि)?\s*मश[ीी]न|mothi\s*mule(?:\s*(?:and|&|v)?\s*machin\w*)?|machine\s*(?:and|&)?\s*mothi)/i;
+const TOTAL_LADIES_AFTER_RE =
+  /(?:एकूण|ऐकुण|ऐकून|total)\s*[-–:=.]?\s*(\d+)\s*(?:लेड[ीि][जसज़]\u093C?|ladies)/i;
+const TOTAL_LADIES_BEFORE_RE =
+  /(?:एकूण|ऐकुण|ऐकून|total)\s*(?:लेड[ीि][जसज़]\u093C?|ladies)\s*[-–:=.]*\s*(\d+)/i;
+const MACHINE_LADIES_RE =
+  /मश[ीी]न\s*(?:लेड[ीि][जसज़]\u093C?|ladies)\s*[-–:=.]*\s*(\d+)/i;
+const TOTAL_MULE_RE =
+  /(?:एकूण|ऐकुण|ऐकून|total)\s*(?:मुले|gents|जेन्ट्स|बॉय|boys)\s*[-–:=.]*\s*(\d+)/i;
+const GENTS_RE = /(?:^|\s)(?:मुले|gents|जेन्ट्स|बॉय|boys)\s*[-–:=.]*\s*(\d+)/i;
 const VILLAGE_LINE_RE = /^\s*(?:\d{1,2}\s*[/.):-]\s*)?([^\d\-–:=.]+?)\s*(?:[-–:=.]+\s*|\s+)(\d{1,4})\s*$/;
-const SKIP_KEY_RE = /^(?:एकूण|ऐकुण|ऐकून|total|लेड[ीि][जसज़]\u093C?|ladies|मुले|gents|जेन्ट्स|स्टार्ट|स्टॉप|start|stop|आज|दिनांक|date|batch|r[123]|प्रायमरी|primary|गड|secondary)$/i;
+const SKIP_KEY_RE =
+  /^(?:एकूण|ऐकुण|ऐकून|total|लेड[ीि][जसज़]\u093C?|ladies|मुले|gents|जेन्ट्स|स्टार्ट|स्टॉप|start|stop|आज|दिनांक|date|batch|r[123]|प्रायमरी|primary|गड|secondary|मोठ[ीी]\s*मुले|मश[ीी]न)$/i;
 
 function parseDate(text) {
   const m = String(text || "").match(DATE_RE);
@@ -31,15 +45,28 @@ export function parseVillageAttendanceMessage(text) {
   const villages = [];
   let totalLadies = 0;
   let totalGents = 0;
+  let machineLadies = 0;
+  let totalMule = 0;
+  let hasLadiesFooter = false;
+  let hasMuleFooter = false;
+  let hasMachineLadies = false;
   let gadName = "";
   let section = "secondary";
+  let category = ""; // "" | "gad" | "mothi_mule_machine"
 
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) continue;
 
+    if (MOTHI_MULE_HEADER_RE.test(trimmed)) {
+      category = "mothi_mule_machine";
+      section = "secondary";
+      continue;
+    }
+
     if (PRIMARY_HEADER_RE.test(trimmed)) {
       section = "primary";
+      category = category === "mothi_mule_machine" ? category : "";
       const rest = trimmed.replace(PRIMARY_HEADER_RE, "").replace(/^[-–:=.\s]+/, "").trim();
       if (rest && !gadName) gadName = rest;
       continue;
@@ -47,20 +74,39 @@ export function parseVillageAttendanceMessage(text) {
 
     if (SECONDARY_HEADER_RE.test(trimmed)) {
       section = "secondary";
+      if (category !== "mothi_mule_machine") category = "gad";
       const rest = trimmed.replace(SECONDARY_HEADER_RE, "").replace(/^[-–:=.\s]+/, "").trim();
       if (rest && !gadName) gadName = rest;
+      continue;
+    }
+
+    const ml = trimmed.match(MACHINE_LADIES_RE);
+    if (ml) {
+      machineLadies = parseInt(ml[1], 10) || 0;
+      hasMachineLadies = true;
+      continue;
+    }
+
+    const mule = trimmed.match(TOTAL_MULE_RE);
+    if (mule) {
+      totalMule = parseInt(mule[1], 10) || 0;
+      totalGents = totalMule;
+      hasMuleFooter = true;
       continue;
     }
 
     const tl = trimmed.match(TOTAL_LADIES_BEFORE_RE) || trimmed.match(TOTAL_LADIES_AFTER_RE);
     if (tl) {
       totalLadies = parseInt(tl[1], 10) || 0;
+      hasLadiesFooter = true;
       continue;
     }
 
     const gt = trimmed.match(GENTS_RE);
-    if (gt && !/\([^)]*\)/.test(trimmed)) {
+    if (gt && !/\([^)]*\)/.test(trimmed) && !TOTAL_MULE_RE.test(trimmed)) {
       totalGents = parseInt(gt[1], 10) || 0;
+      totalMule = totalGents;
+      hasMuleFooter = true;
       continue;
     }
 
@@ -69,24 +115,43 @@ export function parseVillageAttendanceMessage(text) {
     if (vm) {
       const name = vm[1].replace(/\s+/g, " ").trim();
       const count = parseInt(vm[2], 10) || 0;
-      if (name.length >= 2 && !SKIP_KEY_RE.test(name)) {
+      if (name.length >= 2 && !SKIP_KEY_RE.test(name) && !MOTHI_MULE_HEADER_RE.test(name)) {
         villages.push({ villageName: name, count });
       }
     }
   }
 
   const villageSum = villages.reduce((s, v) => s + v.count, 0);
-  if (!totalLadies && villageSum > 0) totalLadies = villageSum;
+
+  if (category === "mothi_mule_machine") {
+    // Village rows are मोठी मुले counts; machine ladies are separate.
+    if (!hasMuleFooter && villageSum > 0) totalMule = villageSum;
+    totalGents = totalMule;
+    totalLadies = hasMachineLadies ? machineLadies : 0;
+  } else if (!hasLadiesFooter && villageSum > 0) {
+    totalLadies = villageSum;
+  }
+
+  // Default: village slips without a header are गड attendance.
+  if (!category && section === "secondary" && villages.length) {
+    category = "gad";
+  }
+
   const totalWorkers = totalLadies + totalGents;
 
   return {
     date,
     section,
+    category,
+    /** मोठी मुले व मशीन — Gad/Shed not required; गड — Gad/Shed required. */
+    gadRequired: category !== "mothi_mule_machine",
     gadName,
     villages,
     villageSum,
     totalLadies,
     totalGents,
+    totalMule,
+    machineLadies,
     totalWorkers,
   };
 }

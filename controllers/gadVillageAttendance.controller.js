@@ -37,10 +37,13 @@ export async function parseVillageAttendanceToPending(req, res) {
       status: "pending",
       date,
       section: req.body?.section || parsed.section || "secondary",
+      category: parsed.category || "",
       gadName: String(req.body?.gadName || parsed.gadName || "").trim(),
       villages: parsed.villages,
       totalLadies: parsed.totalLadies,
       totalGents: parsed.totalGents,
+      totalMule: parsed.totalMule || 0,
+      machineLadies: parsed.machineLadies || 0,
       totalWorkers: parsed.totalWorkers,
       groupJid: "erp-manual",
       senderPhone: req.user?.name || req.user?.email || "ERP",
@@ -67,7 +70,17 @@ export async function approveVillageAttendance(req, res) {
     if (doc.status !== "pending") {
       return res.status(409).json({ success: false, message: `Record is already ${doc.status}` });
     }
-    const { date, section, gadName, villages, totalLadies, totalGents } = req.body || {};
+    const {
+      date,
+      section,
+      category,
+      gadName,
+      villages,
+      totalLadies,
+      totalGents,
+      totalMule,
+      machineLadies,
+    } = req.body || {};
     const cleanVillages = (Array.isArray(villages) ? villages : doc.villages)
       .map((v) => ({
         villageName: String(v?.villageName || "").trim(),
@@ -76,15 +89,51 @@ export async function approveVillageAttendance(req, res) {
       .filter((v) => v.villageName && Number.isFinite(Number(v.count)) && Number(v.count) >= 0);
 
     const villageSum = cleanVillages.reduce((s, v) => s + v.count, 0);
-    const ladies = Math.max(0, Math.floor(Number(totalLadies ?? villageSum) || 0));
-    const gents = Math.max(0, Math.floor(Number(totalGents ?? doc.totalGents) || 0));
+    const allowedCategories = new Set(["", "gad", "mothi_mule_machine"]);
+    const nextCategory = allowedCategories.has(category)
+      ? category
+      : allowedCategories.has(doc.category)
+        ? doc.category
+        : "";
+    const mule = Math.max(
+      0,
+      Math.floor(Number(totalMule ?? totalGents ?? doc.totalMule ?? doc.totalGents) || 0)
+    );
+    const machLadies = Math.max(
+      0,
+      Math.floor(Number(machineLadies ?? doc.machineLadies) || 0)
+    );
+    const ladies =
+      nextCategory === "mothi_mule_machine"
+        ? machLadies
+        : Math.max(0, Math.floor(Number(totalLadies ?? villageSum) || 0));
+    const gents =
+      nextCategory === "mothi_mule_machine"
+        ? mule
+        : Math.max(0, Math.floor(Number(totalGents ?? doc.totalGents) || 0));
+
+    const nextGadName = String(gadName ?? doc.gadName ?? "").trim();
+    // गड category requires Gad/Shed; मोठी मुले व मशीन does not.
+    if (nextCategory === "gad" && !nextGadName) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select Gad / Shed for गड attendance",
+      });
+    }
 
     doc.date = String(date || doc.date || new Date().toISOString().slice(0, 10)).trim();
     if (section === "primary" || section === "secondary") doc.section = section;
-    doc.gadName = String(gadName ?? doc.gadName ?? "").trim();
+    doc.category = nextCategory || "";
+    doc.gadName = nextGadName;
     doc.villages = cleanVillages;
     doc.totalLadies = ladies;
     doc.totalGents = gents;
+    doc.totalMule =
+      nextCategory === "mothi_mule_machine" || nextCategory === "gad"
+        ? mule
+        : Math.max(0, Number(doc.totalMule) || 0);
+    doc.machineLadies =
+      nextCategory === "mothi_mule_machine" ? machLadies : Math.max(0, Number(doc.machineLadies) || 0);
     doc.totalWorkers = ladies + gents;
     doc.status = "approved";
     doc.approvedBy = req.user?.name || req.user?.email || "Office Admin";

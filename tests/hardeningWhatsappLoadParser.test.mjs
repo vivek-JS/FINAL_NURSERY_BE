@@ -7,6 +7,7 @@ import {
   looksLikeHardeningLoadMessage,
   parseHardeningWhatsappMessage,
   parseLoadEditReply,
+  extractBatchFromBlob,
   parseStockListQuery,
   parseSowingPickReply,
   splitPlantVariety,
@@ -108,6 +109,18 @@ test("splitPlantVariety Fresh hint", () => {
   assert.equal(r.plant, "टरबूज");
   assert.equal(r.variety, "प्रचंड");
   assert.equal(r.hint, "fresh");
+});
+
+test("banana line extracts Batch number", () => {
+  const text = `LOAD
+TID: 3695
+पन्हाळागड मधून 5000 रोपे केळी G9 Batch RB_1601`;
+  const res = parseHardeningWhatsappMessage(text);
+  assert.equal(res.lines.length, 1);
+  assert.equal(res.lines[0].plant, "केळी");
+  assert.match(res.lines[0].batchNumber, /RB_?1601/i);
+  const pulled = extractBatchFromBlob("केळी G9 Batch RB_1601");
+  assert.match(pulled.batchNumber, /RB_?1601/i);
 });
 
 test("parseStockListQuery list stock प्रचंड", () => {

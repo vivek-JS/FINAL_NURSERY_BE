@@ -139,7 +139,12 @@ export async function returnPlantsFromVehicle({
     const outward = ln.secondaryOutwardId ? po.secondaryOutward.id(ln.secondaryOutwardId) : null;
     const now = new Date();
 
-    if (outward?.sowBucket) {
+    // Sow / SOW_READY loads go back onto the sowing entry — not a new shed batch inward.
+    const isSowReturn =
+      Boolean(outward?.sowBucket) ||
+      Boolean(outward?.sowingBatchId) ||
+      String(outward?.stockSource || "").toUpperCase() === "SOW_READY";
+    if (isSowReturn) {
       const restoreResult = await returnSowBatchDispatch({
         session,
         outward,
@@ -150,7 +155,7 @@ export async function returnPlantsFromVehicle({
         reason: reasonStr,
       });
       if (!restoreResult?.restored) {
-        throw new AppError("Could not restore sowing-batch stock for this return", 400);
+        throw new AppError("Could not restore sowing stock for this return", 400);
       }
       outward.sowAvailableDec = Math.max(0, toInt(outward.sowAvailableDec) - (restoreResult.fromAvail || 0));
       outward.sowReservedDec = Math.max(0, toInt(outward.sowReservedDec) - (restoreResult.fromReserved || 0));

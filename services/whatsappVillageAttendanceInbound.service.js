@@ -49,14 +49,18 @@ export async function handleVillageAttendanceInboundMessage(msg) {
   const parsed = parseVillageAttendanceMessage(text);
   const date = parsed.date || new Date().toISOString().slice(0, 10);
 
+  const category = parsed.category || "";
   const doc = await GadVillageAttendance.create({
     status: "pending",
     date,
     section: parsed.section || "secondary",
+    category,
     gadName: parsed.gadName || "",
     villages: parsed.villages,
     totalLadies: parsed.totalLadies,
     totalGents: parsed.totalGents,
+    totalMule: parsed.totalMule || 0,
+    machineLadies: parsed.machineLadies || 0,
     totalWorkers: parsed.totalWorkers,
     whatsappMessageId: msgId || undefined,
     groupJid: from,
@@ -65,16 +69,27 @@ export async function handleVillageAttendanceInboundMessage(msg) {
   });
 
   console.log(
-    `[VillageAttendanceInbound] saved pending id=${doc._id} villages=${parsed.villages.length} total=${parsed.totalWorkers}`
+    `[VillageAttendanceInbound] saved pending id=${doc._id} category=${category || "standard"} villages=${parsed.villages.length} total=${parsed.totalWorkers}`
   );
 
+  const isMothi = category === "mothi_mule_machine";
+  const isGad = category === "gad";
   const summary = [
     `👷 *Gad Village Attendance — Pending Approval*`,
+    isMothi
+      ? `Category: मोठी मुले व मशीन (Gad/Shed not required)`
+      : isGad
+        ? `Category: गड (select Gad/Shed on approve)`
+        : null,
     `Date: ${date}${parsed.gadName ? ` | Gad: ${parsed.gadName}` : ""}`,
     `Villages: ${parsed.villages.map((v) => `${v.villageName} (${v.count})`).join(", ")}`,
-    `Ladies: ${parsed.totalLadies} | Gents: ${parsed.totalGents} | Total: ${parsed.totalWorkers}`,
+    isMothi
+      ? `एकूण मुले: ${parsed.totalMule || parsed.totalGents} | मशीन लेडीज: ${parsed.machineLadies || 0} | Total: ${parsed.totalWorkers}`
+      : `Ladies: ${parsed.totalLadies} | मुले: ${parsed.totalMule || parsed.totalGents} | Total: ${parsed.totalWorkers}`,
     `Open ERP to review & approve.`,
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
   await alertAdmins(summary, { tag: "whatsapp-village-attendance" }).catch(() => {});
 
   return { handled: true, pendingId: doc._id };

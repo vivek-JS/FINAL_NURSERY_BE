@@ -56,6 +56,8 @@ test("detects both primary and secondary gad attendance messages", () => {
 test("parses secondary gad attendance accurately", () => {
   const res = parseVillageAttendanceMessage(SECONDARY_SAMPLE);
   assert.equal(res.section, "secondary");
+  assert.equal(res.category, "gad");
+  assert.equal(res.gadRequired, true);
   assert.equal(res.villages.length, 6);
   assert.deepEqual(res.villages, [
     { villageName: "नशिराबाद", count: 4 },
@@ -67,7 +69,33 @@ test("parses secondary gad attendance accurately", () => {
   ]);
   assert.equal(res.totalLadies, 46);
   assert.equal(res.totalGents, 3);
+  assert.equal(res.totalMule, 3);
   assert.equal(res.totalWorkers, 49);
+});
+
+const GAD_SAMPLE_44 = `गड  
+नशिराबाद -04
+सुनसगाव - 13
+भुसावळ  – 02
+ तरसोद  – 01
+शेळगाव -  14
+शिंदी     -10
+
+एकूण –  44 लेडीस
+मुले=3`;
+
+test("parses गड category with ladies + मुले and requires Gad/Shed", () => {
+  assert.equal(looksLikeVillageAttendanceMessage(GAD_SAMPLE_44), true);
+  const res = parseVillageAttendanceMessage(GAD_SAMPLE_44);
+  assert.equal(res.category, "gad");
+  assert.equal(res.gadRequired, true);
+  assert.equal(res.section, "secondary");
+  assert.equal(res.villages.length, 6);
+  assert.equal(res.villageSum, 44);
+  assert.equal(res.totalLadies, 44);
+  assert.equal(res.totalGents, 3);
+  assert.equal(res.totalMule, 3);
+  assert.equal(res.totalWorkers, 47);
 });
 
 test("parses primary attendance accurately", () => {
@@ -85,4 +113,26 @@ test("parses primary attendance accurately", () => {
   assert.equal(res.totalLadies, 22);
   assert.equal(res.totalGents, 0);
   assert.equal(res.totalWorkers, 22);
+});
+
+const MOTHI_SAMPLE = `मोठी मुले व मशीन 
+1)वराडसिम-0
+2)नशिराबाद- 10
+3) भुसावळ -01
+4) वांजोळा-01
+5) उत्तम माणसे -1
+एकूण मुले =13
+मशीन लेडीज -0`;
+
+test("parses मोठी मुले व मशीन category without double-counting", () => {
+  assert.equal(looksLikeVillageAttendanceMessage(MOTHI_SAMPLE), true);
+  const res = parseVillageAttendanceMessage(MOTHI_SAMPLE);
+  assert.equal(res.category, "mothi_mule_machine");
+  assert.equal(res.gadRequired, false);
+  assert.equal(res.villages.length, 5);
+  assert.equal(res.totalMule, 13);
+  assert.equal(res.totalGents, 13);
+  assert.equal(res.machineLadies, 0);
+  assert.equal(res.totalLadies, 0);
+  assert.equal(res.totalWorkers, 13);
 });

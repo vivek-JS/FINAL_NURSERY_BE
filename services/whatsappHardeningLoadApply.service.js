@@ -5,9 +5,17 @@ import mongoose from "mongoose";
 import PlantCms from "../models/plantCms.model.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import WhatsAppHardeningLoadPending from "../models/whatsappHardeningLoadPending.model.js";
-import { datesMatchLoose } from "./hardeningWhatsappLoadParser.service.js";
 import {
+  datesMatchLoose,
+  isBananaPlantName,
+} from "./hardeningWhatsappLoadParser.service.js";
+import { batchNumbersMatch } from "./lagwadWhatsappSlipParser.service.js";
+import DispatchBatch from "../models/dispatchBatch.model.js";
+import PlantOutward from "../models/plantOutward.model.js";
+import {
+  executeSecondaryVehicleLoad,
   findDispatchActiveByIdOrTransport,
+  pollyhouseMatchesFilter,
 } from "./secondaryVehicleLoad.service.js";
 import {
   executeSowBatchVehicleLoad,
@@ -84,6 +92,13 @@ function varietyLooseMatch(a, b) {
 
 function fmt(n) {
   return (Number(n) || 0).toLocaleString("en-IN");
+}
+
+function cleanAck(s) {
+  return String(s || "")
+    .replace(/\s+/g, " ")
+    .replace(/\s+—\s+—/g, " —")
+    .trim();
 }
 
 function labelSowing(batch) {
@@ -223,10 +238,28 @@ export async function resolveLoadLine(dispatchDoc, plantRows, line) {
     };
   }
 
-  if (!row.sowingAllowed && !/banana|keli|केळ/i.test(row.plantName || "")) {
+  const banana =
+    isBananaPlantName(row.plantName) ||
+    isBananaPlantName(line.plant) ||
+    (!row.sowingAllowed && isBananaPlantName(line.plant));
+
+  // Banana / shed path — batch number is required.
+  if (banana || (!row.sowingAllowed && line.batchNumber)) {
+    if (!line.batchNumber) {
+      return {
+        status: "pending",
+        note: "Banana/shed load needs Batch number (e.g. Batch RB_1601)",
+        plantRowIndex: row.plantRowIndex,
+        candidates: [],
+      };
+    }
+    return applyBananaOrShedLoad({ dispatchDoc, row, line });
+  }
+
+  if (!row.sowingAllowed) {
     return {
       status: "pending",
-      note: "Shed-stock load from WhatsApp needs ERP approval (non-sowing crop)",
+      note: "Shed-stock load from WhatsApp needs ERP approval (non-sowing crop) — include Batch number",
       plantRowIndex: row.plantRowIndex,
       candidates: [],
     };
@@ -336,21 +369,142 @@ export async function applyLoadLinePicks({ dispatchDoc, plantRowIndex, picks, li
   };
 }
 
+/**
+ * Banana / shed LOAD using DispatchBatch number + shed inward.
+ */
+async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
+  const batches = await DispatchBatch.find({ isActive: { $ne: false } })
+    .select("_id batchNumber")
+    .sort({ createdAt: -1 })
+    .limit(400)
+    .lean();
+  const matched = batches.filter((b) => batchNumbersMatch(b.batchNumber, line.batchNumber));
+  if (!matched.length) {
+    return {
+      status: "pending",
+      note: `Batch not found: ${line.batchNumber}`,
+      plantRowIndex: row.plantRowIndex,
+      candidates: [],
+    };
+  }
+  if (matched.length > 1) {
+    return {
+      status: "ask",
+      ask: true,
+      note: "Multiple batches match that number",
+      plantRowIndex: row.plantRowIndex,
+      candidates: matched.map((b, i) => ({
+        index: i + 1,
+        label: `Batch ${b.batchNumber}`,
+        batchId: String(b._id),
+        availablePlants: 0,
+        plantRowIndex: row.plantRowIndex,
+      })),
+    };
+  }
+
+  const batchId = matched[0]._id;
+  const po = await PlantOutward.findOne({ batchId }).lean();
+  if (!po) {
+    return {
+      status: "pending",
+      note: `No plant outward for batch ${line.batchNumber}`,
+      plantRowIndex: row.plantRowIndex,
+    };
+  }
+
+  const inwards = (po.secondaryInward || [])
+    .map((si) => ({
+      secondaryInwardId: String(si._id),
+      batchId: String(batchId),
+      plants: Math.max(0, Number(si.availableQuantity) || 0),
+      pollyhouse: si.pollyhouse || "",
+    }))
+    .filter(
+      (si) =>
+        si.plants > 0 &&
+        (!line.shed || pollyhouseMatchesFilter(si.pollyhouse, line.shed))
+    )
+    .sort((a, b) => b.plants - a.plants);
+
+  if (!inwards.length) {
+    return {
+      status: "pending",
+      note: `No available shed stock for batch ${line.batchNumber} at ${line.shed}`,
+      plantRowIndex: row.plantRowIndex,
+    };
+  }
+
+  let left = line.qty;
+  const inwardSelections = [];
+  for (const si of inwards) {
+    if (left < 1) break;
+    const take = Math.min(left, si.plants);
+    inwardSelections.push({
+      secondaryInwardId: si.secondaryInwardId,
+      batchId: si.batchId,
+      plants: take,
+    });
+    left -= take;
+  }
+  if (left > 0) {
+    return {
+      status: "pending",
+      note: `Only ${line.qty - left} available on batch ${line.batchNumber} at ${line.shed}`,
+      plantRowIndex: row.plantRowIndex,
+    };
+  }
+
+  const result = await executeSecondaryVehicleLoad({
+    dispatchId: dispatchDoc._id,
+    plantRowIndex: row.plantRowIndex,
+    inwardSelections,
+    shedLoads: [{ pollyhouse: line.shed, plants: line.qty }],
+    directShedLoad: true,
+    remarks: `WA LOAD banana/shed ${line.rawLine}`,
+    deferAdminWhatsApp: false,
+  });
+
+  return {
+    status: "applied",
+    plantRowIndex: row.plantRowIndex,
+    applied: [
+      {
+        batchId: String(batchId),
+        plants: line.qty,
+        label: `Batch ${matched[0].batchNumber} · ${line.shed}`,
+      },
+    ],
+    result,
+    touchedBatchIds: [],
+  };
+}
+
 async function resolveReturnLine(dispatchDoc, line) {
   const { lines: loaded } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
   const shed = line.shed;
-  let matches = (loaded || []).filter((l) => {
-    // Match by sowing date when present
-    if (line.dateIso) {
-      const ok =
-        datesMatchLoose(l.sowingDate, line.dateIso) ||
-        datesMatchLoose(l.sowReadyPlantReadyDate, line.dateIso);
-      if (!ok) return false;
-    }
-    return true;
-  });
+  let matches = [...(loaded || [])];
 
-  // Enrich with plant names from PlantOutward / batch when possible — filter by variety text in batchNumber/pollyhouse
+  // Prefer sowing / SOW_READY lines — return adds back to sowing, not a new shed batch.
+  const sowLines = matches.filter(
+    (l) =>
+      l.sowingBatchId ||
+      String(l.stockSource || "").toUpperCase() === "SOW_READY" ||
+      l.sowBucket
+  );
+  if (sowLines.length) matches = sowLines;
+
+  if (line.dateIso) {
+    matches = matches.filter(
+      (l) =>
+        datesMatchLoose(l.sowingDate, line.dateIso) ||
+        datesMatchLoose(l.sowReadyPlantReadyDate, line.dateIso)
+    );
+  }
+  if (line.batchNumber) {
+    matches = matches.filter((l) => batchNumbersMatch(l.batchNumber, line.batchNumber));
+  }
+
   if (line.plant || line.variety) {
     const enriched = [];
     for (const l of matches) {
@@ -364,17 +518,31 @@ async function resolveReturnLine(dispatchDoc, line) {
         subtypeName = entry?.subtypeName || "";
       }
       const blob = `${plantName} ${subtypeName} ${l.batchNumber || ""} ${l.pollyhouse || ""}`;
-      const plantOk = !line.plant || namesLooseMatch(plantName, line.plant) || namesLooseMatch(blob, line.plant);
-      const varOk = !line.variety || varietyLooseMatch(subtypeName, line.variety) || varietyLooseMatch(blob, line.variety);
-      if (plantOk && varOk) enriched.push({ ...l, plantName, subtypeName, label: `${plantName} ${subtypeName}`.trim() || l.batchNumber || l.secondaryOutwardId });
+      const plantOk =
+        !line.plant || namesLooseMatch(plantName, line.plant) || namesLooseMatch(blob, line.plant);
+      const varOk =
+        !line.variety ||
+        varietyLooseMatch(subtypeName, line.variety) ||
+        varietyLooseMatch(blob, line.variety);
+      if (plantOk && varOk) {
+        enriched.push({
+          ...l,
+          plantName,
+          subtypeName,
+          label:
+            `${plantName} ${subtypeName}`.trim() ||
+            l.batchNumber ||
+            l.secondaryOutwardId,
+        });
+      }
     }
     if (enriched.length) matches = enriched;
   }
 
   if (!matches.length) {
-    return { status: "pending", note: "No loaded lines match this return", candidates: [] };
+    return { status: "pending", note: "No loaded sowing/lines match this return", candidates: [] };
   }
-  if (matches.length > 1 && !line.dateIso) {
+  if (matches.length > 1 && !line.dateIso && !line.batchNumber) {
     return {
       status: "ask",
       ask: true,
@@ -400,9 +568,13 @@ async function resolveReturnLine(dispatchDoc, line) {
     orderId: source.linkedOrderId || undefined,
     pollyhouse: shed,
     quantity: line.qty,
-    reason: `WhatsApp return ${line.rawLine}`,
+    reason: `WhatsApp return → sowing ${line.rawLine}`,
     source: "APP",
   });
+  const toSowing =
+    Boolean(source.sowingBatchId) ||
+    String(source.stockSource || "").toUpperCase() === "SOW_READY" ||
+    Boolean(data?.sowBucket);
   return {
     status: "applied",
     applied: [
@@ -411,6 +583,7 @@ async function resolveReturnLine(dispatchDoc, line) {
         plants: line.qty,
         secondaryOutwardId: source.secondaryOutwardId,
         label: source.label || shed,
+        restoredTo: toSowing ? "sowing" : "shed",
       },
     ],
     result: data,
@@ -460,11 +633,18 @@ export async function processHardeningParsed({
       if (resolved.status === "applied") {
         anyApplied = true;
         for (const a of resolved.applied || []) {
+          const dateBit = line.dateIso ? line.dateIso.slice(5).replace("-", "/") : "";
+          const batchBit = line.batchNumber ? `Batch ${line.batchNumber}` : "";
+          const where =
+            parsed.kind === "return"
+              ? a.restoredTo === "sowing"
+                ? " → sowing"
+                : " → shed"
+              : "";
           ackLines.push(
-            `• ${line.shed} — ${line.plant} ${line.variety || ""} ${line.dateIso ? line.dateIso.slice(5).replace("-", "/") : ""} — ${fmt(a.plants)}${parsed.kind === "return" ? " वापस" : ""}`.replace(
-              /\s+/g,
-              " "
-            ).trim()
+            cleanAck(
+              `• ${line.shed} — ${line.plant} ${line.variety || ""} ${batchBit} ${dateBit} — ${fmt(a.plants)}${parsed.kind === "return" ? " वापस" : ""}${where}`
+            )
           );
         }
         if (resolved.touchedBatchIds) touchedBatchIds.push(...resolved.touchedBatchIds);
@@ -539,7 +719,9 @@ export async function processHardeningParsed({
       parsed.kind === "return" ? "✅ Return done" : "✅ Load done",
       `TID: ${transportId}`,
       ...ackLines,
-      parsed.kind === "return" ? "Stock + shed updated." : "Stock minus + outward updated.",
+      parsed.kind === "return"
+        ? "Plants added back to sowing (when load was from sowing)."
+        : "Stock minus + outward updated.",
     ].join("\n");
   } else if (askSessions.length) {
     reply = ackLines.join("\n\n");

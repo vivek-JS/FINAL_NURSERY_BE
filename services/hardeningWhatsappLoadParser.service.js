@@ -31,6 +31,11 @@ const PIPE_LINE_RE =
 
 const TRAILING_DATE_RE = /\s+(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?\s*$/;
 const FRESH_OLD_RE = /\b(fresh|जुने|जुना|old|june)\b/i;
+/** Banana / shed: Batch RB_1601, Batch Number- RB_1601, बैच RB_1601 */
+const BATCH_INLINE_RE =
+  /(?:\bbatch(?:\s*(?:number|no\.?|#))?|\bबैच)\s*[-–:=]?\s*([A-Za-z0-9_][A-Za-z0-9_\-/ ]*)/i;
+/** Explicit batch codes only (RB_1601) — not variety codes like RB15. */
+const BATCH_TOKEN_RE = /\b(RB[_\-]\d{3,6}|\d{3,5}\s*RB)\b/i;
 
 const KAMI_RE = /(?:^|\s)(\d+)\s*(?:कमी(?:\s*करा)?|minus|reduce)(?=\s|$)/i;
 const WAJA_RE = /(?:^|\s)(\d+)\s*(?:वाजा(?:\s*करा)?|वाढ(?:\s*करा)?|plus|add)(?=\s|$)/i;
@@ -89,6 +94,28 @@ export function splitPlantVariety(blob) {
   return { plant: parts[0], variety: parts.slice(1).join(" "), hint };
 }
 
+/** Pull batch number out of a plant/variety blob; returns { rest, batchNumber }. */
+export function extractBatchFromBlob(blob) {
+  let rest = clean(blob);
+  let batchNumber = "";
+  const named = rest.match(BATCH_INLINE_RE);
+  if (named) {
+    batchNumber = clean(named[1]);
+    rest = clean(rest.replace(named[0], " "));
+  } else {
+    const tok = rest.match(BATCH_TOKEN_RE);
+    if (tok) {
+      batchNumber = clean(tok[1]);
+      rest = clean(rest.replace(tok[0], " "));
+    }
+  }
+  return { rest, batchNumber };
+}
+
+export function isBananaPlantName(name) {
+  return /banana|keli|केळी|केळ/i.test(String(name || ""));
+}
+
 function parseMadhunOrMadhye(line, kind) {
   const ascii = clean(devanagariToAsciiDigits(line));
   const re = kind === "return" ? MADHYE_LINE_RE : MADHUN_LINE_RE;
@@ -113,6 +140,8 @@ function parseMadhunOrMadhye(line, kind) {
       rest = clean(rest.replace(TRAILING_DATE_RE, ""));
     }
   }
+  const pulled = extractBatchFromBlob(rest);
+  rest = pulled.rest;
   const { plant, variety, hint } = splitPlantVariety(rest);
   if (!shed || qty < 1 || !plant) return null;
   return {
@@ -123,6 +152,7 @@ function parseMadhunOrMadhye(line, kind) {
     variety,
     dateIso,
     nameHint: hint,
+    batchNumber: pulled.batchNumber || "",
   };
 }
 
@@ -131,13 +161,35 @@ function parsePipeLine(line) {
   const m = ascii.match(PIPE_LINE_RE);
   if (!m) return null;
   const shed = clean(m[1]);
-  const plant = clean(m[2]);
-  const variety = clean(m[3]);
+  let plant = clean(m[2]);
+  let variety = clean(m[3]);
   const qty = toInt(m[4]);
-  const dateIso = m[5] && m[6] ? inferIsoDate(m[5], m[6], m[7]) : null;
+  let dateIso = m[5] && m[6] ? inferIsoDate(m[5], m[6], m[7]) : null;
+  let batchNumber = "";
+  // Optional 5th segment may be batch (RB_1601) instead of date
+  if (m[5] && !dateIso) {
+    const fifth = clean(`${m[5]}${m[6] ? `/${m[6]}` : ""}${m[7] ? `/${m[7]}` : ""}`);
+    if (BATCH_TOKEN_RE.test(fifth) || /[A-Za-z]/.test(fifth)) batchNumber = fifth;
+  }
+  const fromVar = extractBatchFromBlob(`${plant} ${variety}`);
+  if (fromVar.batchNumber) {
+    batchNumber = batchNumber || fromVar.batchNumber;
+    const split = splitPlantVariety(fromVar.rest);
+    plant = split.plant || plant;
+    variety = split.variety;
+  }
   if (!shed || qty < 1 || !plant) return null;
   const { hint } = stripFreshOld(`${plant} ${variety}`);
-  return { rawLine: ascii, shed, qty, plant, variety, dateIso, nameHint: hint };
+  return {
+    rawLine: ascii,
+    shed,
+    qty,
+    plant,
+    variety,
+    dateIso,
+    nameHint: hint,
+    batchNumber,
+  };
 }
 
 export function extractTransportId(text) {

@@ -24,9 +24,20 @@ const gadVillageAttendanceSchema = new mongoose.Schema(
       index: true,
     },
     gadName: { type: String, default: "", trim: true, index: true },
+    /** "" = primary/other; gad = गड (gad shed required); mothi_mule_machine = मोठी मुले व मशीन (gad shed not required) */
+    category: {
+      type: String,
+      enum: ["", "gad", "mothi_mule_machine"],
+      default: "",
+      index: true,
+    },
     villages: { type: [villageCountSchema], default: [] },
     totalLadies: { type: Number, default: 0, min: 0 },
     totalGents: { type: Number, default: 0, min: 0 },
+    /** एकूण मुले (mothi mule category) */
+    totalMule: { type: Number, default: 0, min: 0 },
+    /** मशीन लेडीज */
+    machineLadies: { type: Number, default: 0, min: 0 },
     totalWorkers: { type: Number, default: 0, min: 0 },
     whatsappMessageId: { type: String, index: true, sparse: true },
     groupJid: { type: String, default: "" },
