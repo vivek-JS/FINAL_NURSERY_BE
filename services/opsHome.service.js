@@ -4,7 +4,7 @@ import User from "../models/user.model.js";
 import PlantCms from "../models/plantCms.model.js";
 import PlantSlot from "../models/slots.model.js";
 import GadVillageAttendance from "../models/gadVillageAttendance.model.js";
-import { getIstTodayYmd, parseYmdRange, ORDER_EXCLUDED_STATUSES } from "../utility/istOrderDateStats.js";
+import { getIstTodayYmd, istDayBoundsFromYmd, parseYmdRange, ORDER_EXCLUDED_STATUSES } from "../utility/istOrderDateStats.js";
 import { createShortTtlCache } from "../utility/shortTtlCache.js";
 import { loadCapacityBoardPayload } from "../controllers/capacitySheet.controller.js";
 import {
@@ -157,15 +157,10 @@ function loadCapacityRows() {
   return capacityInflight;
 }
 
-/** Use a fresh board when it is already cached. Otherwise wait briefly and keep loading in the background. */
-function capacityRowsWithin(ms) {
-  const hit = capacityCache.get("board");
-  if (hit) return Promise.resolve(hit);
-  const pending = loadCapacityRows();
-  return Promise.race([
-    pending,
-    new Promise((resolve) => setTimeout(() => resolve(null), ms)),
-  ]).then((rows) => rows || capacityCache.get("board") || []);
+function shiftYmd(ymd, days) {
+  const date = new Date(`${ymd}T12:00:00+05:30`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(date);
 }
 
 export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd() } = {}) {
@@ -173,7 +168,10 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
   if (range.error) return { error: range.error, statusCode: 400 };
 
   const open = { orderStatus: { $nin: ORDER_EXCLUDED_STATUSES } };
-  const [deliveryOrders, bookingOrders, sowingOrders, attendanceRecords, boardResult] = await Promise.all([
+  const sowFrom = istDayBoundsFromYmd(shiftYmd(today, -200)).start;
+  const sowTo = istDayBoundsFromYmd(shiftYmd(today, 220)).end;
+  const started = Date.now();
+  const [deliveryOrders, bookingOrders, sowingOrders, attendanceRecords] = await Promise.all([
     Order.find({ ...open, deliveryDate: { $gte: range.rangeStart, $lte: range.rangeEnd } })
       .select(ORDER_FIELDS)
       .limit(3000)
@@ -184,15 +182,16 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
       .lean(),
     Order.find({
       sowingDone: { $ne: true },
-      deliveryDate: { $ne: null },
+      deliveryDate: { $gte: sowFrom, $lte: sowTo },
       orderStatus: { $nin: [...ORDER_EXCLUDED_STATUSES, "DISPATCHED", "COMPLETED"] },
     })
       .select(ORDER_FIELDS)
       .limit(3000)
       .lean(),
     GadVillageAttendance.find({ status: "approved", date: today }).select("section totalWorkers villages").lean(),
-    capacityRowsWithin(1500),
   ]);
+  const cachedCapacity = capacityCache.get("board");
+  const boardResult = cachedCapacity || [];
 
   const all = [...deliveryOrders, ...bookingOrders, ...sowingOrders];
   const [names, batches] = await Promise.all([nameMaps(all), batchMap(deliveryOrders)]);
@@ -202,6 +201,20 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
   const attendance = buildAttendance(attendanceRecords);
   const capacity = buildCapacity(boardResult || []);
   const alerts = buildAlerts({ sowing, dispatch, attendance, capacity, bookings, today });
+  if (!cachedCapacity) setTimeout(() => loadCapacityRows(), 0);
+  console.log(
+    "[ops-home]",
+    Date.now() - started,
+    "ms",
+    "delivery",
+    deliveryOrders.length,
+    "booking",
+    bookingOrders.length,
+    "sowing",
+    sowingOrders.length,
+    "capacity",
+    capacity.length
+  );
 
   return {
     data: {
