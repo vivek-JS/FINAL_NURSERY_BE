@@ -271,6 +271,8 @@ test("renderDeliveryChallanDocument includes Marathi header", () => {
   const html = renderDeliveryChallanDocument(pages, "Test");
   assert.match(html, /डिलिव्हरी चलन/);
   assert.match(html, /challan-page/);
+  assert.match(html, /बाकी रक्कम/);
+  assert.equal(pages[0].remaining, pages[0].dispatchTotal - pages[0].totalPaid);
 });
 
 test("renderRamBiotechInvoiceDocument includes company and terms", () => {

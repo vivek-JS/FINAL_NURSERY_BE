@@ -12,7 +12,7 @@ const inputSchema = new Schema(
 
 const doseSchema = new Schema(
   {
-    doseNo: { type: Number, required: true, min: 1, max: 12 },
+    doseNo: { type: Number, required: true, min: 1, max: 50 },
     title: {
       mr: { type: String, default: "", trim: true },
       en: { type: String, default: "", trim: true },

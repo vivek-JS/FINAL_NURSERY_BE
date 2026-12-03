@@ -5,14 +5,14 @@ import { decorateChips, overdueBanner } from "./doseChips.js";
 import { fillMessage, inputSummary } from "./scheduleRules.js";
 
 const OPEN = ["PENDING", "PLANTED", "NOT_PLANTED"];
-const BANANA = { varietyLabel: { $regex: "banana|केळ|kela", $options: "i" } };
+const DOSE_CROPS = { varietyLabel: { $regex: "banana|केळ|kela|papaya|पपई", $options: "i" } };
 const SEASON_START = startOfDayIST("2026-11-22T00:00:00+05:30");
 
-function bananaSince(query) {
+function doseCropsSince(query) {
   const dispatch = { ...(query.dispatchDate || {}) };
   const current = dispatch.$gte ? new Date(dispatch.$gte).getTime() : 0;
   dispatch.$gte = new Date(Math.max(SEASON_START.getTime(), current));
-  return { ...query, ...BANANA, dispatchDate: dispatch };
+  return { ...query, ...DOSE_CROPS, dispatchDate: dispatch };
 }
 
 function range(day) {
@@ -50,7 +50,7 @@ export async function callsToday(filter = "all") {
     };
   }
 
-  query = bananaSince(query);
+  query = doseCropsSince(query);
   const [rows, pendingCount] = await Promise.all([
     CropPlan.find(query).sort({ dispatchDate: 1, farmerName: 1 }).limit(200).lean(),
     CropPlan.countDocuments(query),
@@ -95,7 +95,7 @@ async function actionDoses(plans, today) {
     cropPlanId: { $in: ids },
     status: { $in: ["PENDING", "FAILED"] },
   })
-    .select("cropPlanId doseNo dueDate status snapshot.messages snapshot.offsetDays snapshot.inputs")
+    .select("cropPlanId doseNo dueDate status snapshot")
     .lean();
   const grouped = new Map();
   for (const task of tasks) {
@@ -112,10 +112,22 @@ async function actionDoses(plans, today) {
     });
     const task = due || list[0];
     const plan = plansById.get(key);
+    const titleMr = task.snapshot?.title?.mr || task.snapshot?.stage || "";
+    const titleEn = task.snapshot?.title?.en || task.snapshot?.stage || "";
     found.set(key, {
       id: task._id,
       doseNo: task.doseNo,
       dueDate: task.dueDate,
+      offsetDays: task.snapshot?.offsetDays ?? null,
+      titleMr,
+      titleEn,
+      chip: (() => {
+        const day = startOfDayIST(task.dueDate);
+        if (!day) return "LOCKED";
+        if (day.getTime() < today.getTime()) return "OVERDUE";
+        if (day.getTime() === today.getTime()) return "DUE";
+        return "LOCKED";
+      })(),
       message: doseText(task, plan),
     });
   }
