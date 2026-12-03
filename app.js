@@ -326,6 +326,7 @@ import {
 } from "./controllers/order.controller.js";
 import { getOutstandingBalances } from "./controllers/orderOutstandingBalances.controller.js";
 import { getMisMobile } from "./controllers/misMobile.controller.js";
+import { getOpsHome } from "./controllers/opsHome.controller.js";
 import {
   getCeoReportCatalogHandler,
   getCeoOrderDeliveryFlow,
@@ -626,6 +627,7 @@ server.get("/api/v1/order/admin-mis-sales", ...adminMisAuth, getAdminSalesMis);
 server.get("/api/v1/order/admin-mis-dealer", ...adminMisAuth, getAdminDealerMis);
 server.get("/api/v1/order/admin-mis-due", ...adminMisAuth, getAdminDueMis);
 server.get("/api/v1/order/mis-mobile", ...adminMisAuth, getMisMobile);
+server.get("/api/v1/order/ops-home", ...adminMisAuth, getOpsHome);
 server.get(
   "/api/v1/order/central-report",
   authenticateToken,
