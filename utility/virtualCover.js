@@ -66,6 +66,25 @@ function pushTake(takes, sowing, take) {
   }
 }
 
+function dispatchedOrderRows(row) {
+  return (Array.isArray(row?.dispatchedOrders) ? row.dispatchedOrders : [])
+    .map((item) => ({
+      orderId: String(item?.orderId || ""),
+      plants: intQty(item?.plants),
+    }))
+    .filter((item) => item.orderId && item.plants > 0);
+}
+
+function physicalOutByOrder(pool) {
+  const byOrder = new Map();
+  for (const sowing of pool || []) {
+    for (const item of sowing.dispatchedOrders || []) {
+      byOrder.set(item.orderId, (byOrder.get(item.orderId) || 0) + item.plants);
+    }
+  }
+  return byOrder;
+}
+
 /**
  * Shared 4-step deduction across a sorted order queue from a sowing pool:
  * Pass 1 (per order, oldest first):
@@ -158,19 +177,23 @@ function normalizeSowing(row) {
     remaining,
     virtualOut: intQty(row.virtualOut),
     virtualOutOrders: Array.isArray(row.virtualOutOrders) ? [...row.virtualOutOrders] : [],
+    dispatchedOrders: dispatchedOrderRows(row),
     virtualCover: 0,
     virtualCoverOrders: [],
   };
 }
 
-function normalizeOrder(row) {
+function normalizeOrder(row, physicalOut = 0) {
+  const booked = intQty(row.plants ?? row.total ?? row.booked);
   return {
     orderId: String(row.orderId || ""),
     orderNumber: row.orderNumber ?? "",
     farmerName: row.farmerName || "",
     deliveryDate: coverYmd(row.deliveryDate),
     bookingDate: coverYmd(row.bookingDate),
-    plants: intQty(row.plants ?? row.total ?? row.booked),
+    plants: Math.max(0, booked - intQty(physicalOut)),
+    booked,
+    physicalOut: intQty(physicalOut),
     linkedCovers: Array.isArray(row.covers) ? row.covers : [],
   };
 }
@@ -181,7 +204,12 @@ function normalizeOrder(row) {
  */
 export function applyVirtualOut(dispatchedOrders, sowings) {
   const pool = sortPool((sowings || []).map(normalizeSowing));
-  const queue = sortOrders((dispatchedOrders || []).map(normalizeOrder).filter((o) => o.plants > 0));
+  const physicalByOrder = physicalOutByOrder(pool);
+  const queue = sortOrders(
+    (dispatchedOrders || [])
+      .map((order) => normalizeOrder(order, physicalByOrder.get(String(order?.orderId || "")) || 0))
+      .filter((o) => o.plants > 0)
+  );
 
   const states = deductQueueFromPool(pool, queue, (sowing, order, take) => {
     sowing.virtualOut += take;
@@ -218,7 +246,12 @@ export function applyVirtualOut(dispatchedOrders, sowings) {
  */
 export function allocateVirtualCover(orders, sowings, options = {}) {
   const pool = sortPool((sowings || []).map(normalizeSowing));
-  const queue = sortOrders((orders || []).map(normalizeOrder).filter((o) => o.plants > 0));
+  const physicalByOrder = physicalOutByOrder(pool);
+  const queue = sortOrders(
+    (orders || [])
+      .map((order) => normalizeOrder(order, physicalByOrder.get(String(order?.orderId || "")) || 0))
+      .filter((o) => o.plants > 0)
+  );
   const today = coverYmd(options.today);
   const readyDays = intQty(options.plantReadyDays);
   const sowableFrom = today && readyDays > 0 ? addDaysYmd(today, readyDays) : "";

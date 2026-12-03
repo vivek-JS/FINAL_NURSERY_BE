@@ -97,3 +97,57 @@ test("Unlinked orders with delivery >= today + plantReadyDays are excluded as ca
   assert.equal(near.orders[0].canSow, false);
   assert.equal(near.orders[0].short, 0);
 });
+
+test("Virtual cover does not deduct plants already physically loaded from sowing entries", () => {
+  const sowings = [
+    {
+      requestNumber: "SR-Loaded",
+      sowingDate: "2026-11-20",
+      plantReadyDate: "2026-11-25",
+      remaining: 400,
+      dispatchedOrders: [{ orderId: "o1", plants: 600 }],
+    },
+    {
+      requestNumber: "SR-Free",
+      sowingDate: "2026-11-22",
+      plantReadyDate: "2026-11-27",
+      remaining: 1000,
+    },
+  ];
+  const orders = [
+    { orderId: "o1", orderNumber: 1, deliveryDate: "2026-11-28", plants: 1000, covers: [] },
+  ];
+
+  const res = allocateVirtualCover(orders, sowings);
+
+  assert.equal(res.orders[0].plants, 400);
+  assert.equal(res.orders[0].covers[0].plants, 400);
+  assert.equal(res.left, 1000);
+});
+
+test("Virtual out skips dispatched orders already represented by physical out", () => {
+  const sowings = [
+    {
+      requestNumber: "SR-Loaded",
+      sowingDate: "2026-11-20",
+      plantReadyDate: "2026-11-25",
+      remaining: 0,
+      dispatchedPlants: 1000,
+      dispatchedOrders: [{ orderId: "o1", plants: 1000 }],
+    },
+    {
+      requestNumber: "SR-Free",
+      sowingDate: "2026-11-22",
+      plantReadyDate: "2026-11-27",
+      remaining: 1000,
+    },
+  ];
+  const dispatched = [
+    { orderId: "o1", orderNumber: 1, deliveryDate: "2026-11-28", plants: 1000, covers: [] },
+  ];
+
+  const afterOut = applyVirtualOut(dispatched, sowings);
+
+  assert.equal(afterOut.totalOut, 0);
+  assert.equal(afterOut.sowings.find((s) => s.requestNumber === "SR-Free").virtualRemaining, 1000);
+});
