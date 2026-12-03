@@ -4,17 +4,12 @@ import PlantSlot from "../../models/slots.model.js";
 import SowingEntry from "../../models/sowingEntry.model.js";
 import { excessFieldsForBatch } from "../../utility/sowingBatchExcessStamp.js";
 import { sellablePlantsOf } from "../../services/sowBatchStock.service.js";
-
-function cmsPctOf(plant) {
-  if (plant?.sowingMortality != null && Number.isFinite(Number(plant.sowingMortality))) {
-    return Math.max(0, Number(plant.sowingMortality));
-  }
-  if (plant?.sowingBuffer != null && Number.isFinite(Number(plant.sowingBuffer))) {
-    return Math.max(0, Number(plant.sowingBuffer));
-  }
-  return 0;
-}
+import { plantMortalityPct } from "../../utility/plantSowingBuffer.js";
 import { sowDayFrom, sowingNameOf } from "./mapSowingEntry.js";
+
+function cmsPctOf(plant, subtypeId = null) {
+  return plantMortalityPct(plant, subtypeId);
+}
 
 const intQty = (value) => Math.max(0, Math.floor(Number(value) || 0));
 
@@ -98,7 +93,7 @@ export async function upsertSowingEntryForRequest(request, batch) {
   const plantId = request.plantId || batch.plantId;
   if (!plantId) return null;
   const plant = await PlantCms.findById(plantId)
-    .select("name subtypes._id subtypes.name sowingMortality sowingBuffer")
+    .select("name subtypes._id subtypes.name subtypes.sowingMortality sowingMortality sowingBuffer")
     .lean();
   const subtype = (plant?.subtypes || []).find(
     (row) => String(row._id) === String(request.subtypeId || batch.subtypeId)
@@ -123,7 +118,7 @@ export async function upsertSowingEntryForRequest(request, batch) {
         subtypeId: request.subtypeId || batch.subtypeId || null,
         subtypeName: subtype?.name || request.subtypeName || "",
         year: Number.isFinite(yearNum) && yearNum > 2000 ? yearNum : null,
-        cmsPct: cmsPctOf(plant),
+        cmsPct: cmsPctOf(plant, request.subtypeId || batch.subtypeId),
       }
     ),
     existing?.isIrrelevant
@@ -159,7 +154,7 @@ export async function upsertSowingEntryFromBatch(batch, slotId, session = null) 
   const slot = await slotIdentity(slotId);
   if (!slot?.plantId) return null;
   const plant = await PlantCms.findById(slot.plantId)
-    .select("name subtypes._id subtypes.name sowingMortality sowingBuffer")
+    .select("name subtypes._id subtypes.name subtypes.sowingMortality sowingMortality sowingBuffer")
     .lean();
   const subtype = (plant?.subtypes || []).find((row) => String(row._id) === String(slot.subtypeId));
   let prior = SowingEntry.findOne({ sourceBatchId: batch._id }).select("isIrrelevant oldBatch isMixBatch");
@@ -172,7 +167,7 @@ export async function upsertSowingEntryFromBatch(batch, slotId, session = null) 
       subtypeId: slot.subtypeId,
       subtypeName: subtype?.name || "",
       year: slot.year ?? null,
-      cmsPct: cmsPctOf(plant),
+      cmsPct: cmsPctOf(plant, slot.subtypeId),
     }),
     existing?.isIrrelevant
   );

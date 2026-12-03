@@ -27,6 +27,11 @@ const plantSubtypeSchema = new Schema({
   dailyDispatch: { type: Number, default: 0 }, // Daily dispatch capacity for this subtype
   buffer: { type: Number, default: 0 }, // Buffer at plant subtype level
   plantReadyDays: { type: Number, default: 0 }, // Number of days for plant to be ready from sowing
+  /**
+   * Subtype override for complete-sow / sowing-entry mortality %.
+   * When set, wins over plant.sowingMortality (e.g. Papaya Pandurang 40 vs Taiwan 15).
+   */
+  sowingMortality: { type: Number, default: null },
   slotDays: { type: Number, required: true }, // Number of days per slot for this subtype
   slotStartDate: { type: String, required: true }, // Start date for slot generation (YYYY-MM-DD or DD-MM-YYYY format)
   slotEndDate: { type: String, required: true }, // End date for slot generation (YYYY-MM-DD or DD-MM-YYYY format)

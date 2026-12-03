@@ -128,7 +128,7 @@ export const getTodaySowingCardsLite = async (req, res) => {
 
     const plants = await PlantCms.find({ sowingAllowed: true })
       .select(
-        "_id name sowingBuffer sowingMortality subtypes._id subtypes.name subtypes.plantReadyDays subtypes.buffer"
+        "_id name sowingBuffer sowingMortality subtypes._id subtypes.name subtypes.plantReadyDays subtypes.buffer subtypes.sowingMortality"
       )
       .lean();
 
@@ -371,6 +371,8 @@ export const getTodaySowingCardsLite = async (req, res) => {
         bufferPct:
           Number(slot.buffer) ||
           Number(subtype?.buffer) ||
+          Number(subtype?.sowingMortality) ||
+          Number(plant.sowingMortality) ||
           Number(plant.sowingBuffer) ||
           0,
       });
@@ -448,7 +450,10 @@ export const getTodaySowingCardsLite = async (req, res) => {
           subtypeId: String(slot.subtypeId),
           subtypeName: slot.subtype?.name || "Subtype",
           sowingBuffer: bufferPct,
-          sowingMortality: Number(slot.plant.sowingMortality) || 10,
+          sowingMortality:
+            Number(slot.subtype?.sowingMortality) ||
+            Number(slot.plant.sowingMortality) ||
+            10,
           plantReadyDays: slot.readyDays,
           primaryUnit: { symbol: "pkt", name: "packets" },
           secondaryUnit: null,

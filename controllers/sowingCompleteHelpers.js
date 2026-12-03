@@ -48,10 +48,12 @@ async function refreshSowingEntriesOnSlot(slotId, sowingRequestId) {
   }
 }
 
-async function mortalityPctForPlant(plantId) {
+async function mortalityPctForPlant(plantId, subtypeId = null) {
   if (!plantId) return 10;
-  const p = await PlantCms.findById(plantId).select("sowingMortality sowingBuffer").lean();
-  const fromCms = plantMortalityPct(p);
+  const p = await PlantCms.findById(plantId)
+    .select("sowingMortality sowingBuffer subtypes._id subtypes.sowingMortality")
+    .lean();
+  const fromCms = plantMortalityPct(p, subtypeId);
   if (fromCms > 0) return fromCms;
   return clampMortalityPct(p?.sowingMortality, 10);
 }
@@ -203,8 +205,8 @@ export async function recordExcessPlantsOnSlot(
   const sid = new mongoose.Types.ObjectId(slotId);
   const rid = new mongoose.Types.ObjectId(sowingRequestId);
   const orderIds = toObjectIds(coveredOrderIds);
-  const reqRow = await SowingRequest.findById(rid).select("plantId").lean();
-  const mortalityPct = await mortalityPctForPlant(reqRow?.plantId);
+  const reqRow = await SowingRequest.findById(rid).select("plantId subtypeId").lean();
+  const mortalityPct = await mortalityPctForPlant(reqRow?.plantId, reqRow?.subtypeId);
 
   const impact = sowQtySlotImpact(qty + covered, {
     excessPlants: qty,
@@ -404,7 +406,7 @@ export async function applyPlantsToLinkedSlots(request, plantsSowed, meta = {}) 
   const mortalityPct =
     Number.isFinite(overrideMort) && overrideMort >= 0
       ? clampMortalityPct(overrideMort, 10)
-      : await mortalityPctForPlant(plantId);
+      : await mortalityPctForPlant(plantId, subtypeId);
   const cmsReadyDays = await resolveCmsReadyDays(plantId, subtypeId);
   const overrideReady = Number(meta.plantReadyDays);
   // Explicit 0 = already-ready plants (same-day ready / excess on that date).
@@ -671,7 +673,7 @@ export async function editSowEntryOnSlots(request, opts = {}) {
     ? 0
     : prevMortPct != null && Number.isFinite(Number(prevMortPct))
       ? clampMortalityPct(Number(prevMortPct), 0)
-      : await mortalityPctForPlant(request.plantId);
+      : await mortalityPctForPlant(request.plantId, request.subtypeId);
 
   // Mortality first, then cover the same orders from the saleable pool.
   let coveredTotal = 0;
@@ -1155,7 +1157,7 @@ export async function markOrdersSowed(request, opts = {}) {
   const bufferPct =
     opts.sowingBufferPct != null && Number.isFinite(Number(opts.sowingBufferPct))
       ? Math.max(0, Number(opts.sowingBufferPct))
-      : await mortalityPctForPlant(request.plantId);
+      : await mortalityPctForPlant(request.plantId, request.subtypeId);
   // Saleable pool only — mortality buffer is not order cover unless explicitly allowed.
   const coverPool = opts.coverPoolAlreadySaleable
     ? plantsSowedGross

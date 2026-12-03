@@ -228,7 +228,17 @@ const createSlotsForNewSubtype = async (plantId, subtypeId, subtype) => {
 // Update a plant's details, subtypes, or slotSize
 export const updatePlant = async (req, res) => {
   const { plantId } = req.params;
-  const { name, subtypes, slotSize, buffer, sowingAllowed, dailyDispatchCapacity, sowingBuffer, freePlantsPerCrate } = req.body;
+  const {
+    name,
+    subtypes,
+    slotSize,
+    buffer,
+    sowingAllowed,
+    dailyDispatchCapacity,
+    sowingBuffer,
+    sowingMortality,
+    freePlantsPerCrate,
+  } = req.body;
 
   try {
     const plant = await PlantCms.findById(plantId);
@@ -250,6 +260,10 @@ export const updatePlant = async (req, res) => {
     plant.sowingAllowed = sowingAllowed !== undefined ? sowingAllowed : plant.sowingAllowed;
     plant.dailyDispatchCapacity = dailyDispatchCapacity || plant.dailyDispatchCapacity;
     plant.sowingBuffer = sowingBuffer !== undefined ? sowingBuffer : plant.sowingBuffer;
+    if (sowingMortality !== undefined) {
+      plant.sowingMortality = Number(sowingMortality) || 0;
+      if (sowingBuffer === undefined) plant.sowingBuffer = plant.sowingMortality;
+    }
     if (freePlantsPerCrate !== undefined) {
       plant.freePlantsPerCrate = Math.max(0, Number(freePlantsPerCrate) || 0);
     }
@@ -283,6 +297,10 @@ export const updatePlant = async (req, res) => {
           raisingRate: Number(subtype.raisingRate) || 0,
           buffer: subtype.buffer || 0,
           plantReadyDays: subtype.plantReadyDays || 0,
+          sowingMortality:
+            subtype.sowingMortality === "" || subtype.sowingMortality == null
+              ? null
+              : Number(subtype.sowingMortality),
           slotDays: subtype.slotDays || subtype.slotSize || plant.slotSize,
           slotStartDate: subtype.slotStartDate || '',
           slotEndDate: subtype.slotEndDate || '',
@@ -509,6 +527,7 @@ export const addSubtype = async (req, res) => {
     raisingRate,
     buffer,
     plantReadyDays,
+    sowingMortality,
     slotDays,
     slotStartDate,
     slotEndDate,
@@ -560,6 +579,10 @@ export const addSubtype = async (req, res) => {
       raisingRate: Number(raisingRate) || 0,
       buffer: Number(buffer) || 0,
       plantReadyDays: Number(plantReadyDays) || 0,
+      sowingMortality:
+        sowingMortality === "" || sowingMortality == null
+          ? null
+          : Number(sowingMortality),
       slotDays: Number(slotDays),
       slotStartDate,
       slotEndDate,
@@ -599,6 +622,7 @@ export const updateSubtype = async (req, res) => {
     description,
     characteristics,
     plantReadyDays,
+    sowingMortality,
     monthlyRates,
     rates,
     raisingRate,
@@ -616,6 +640,12 @@ export const updateSubtype = async (req, res) => {
     if (description !== undefined) setFields["subtypes.$.description"] = description;
     if (characteristics !== undefined) setFields["subtypes.$.characteristics"] = characteristics;
     if (plantReadyDays !== undefined) setFields["subtypes.$.plantReadyDays"] = Number(plantReadyDays) || 0;
+    if (sowingMortality !== undefined) {
+      setFields["subtypes.$.sowingMortality"] =
+        sowingMortality === "" || sowingMortality == null
+          ? null
+          : Number(sowingMortality);
+    }
     if (raisingRate !== undefined) setFields["subtypes.$.raisingRate"] = Number(raisingRate) || 0;
     if (buffer !== undefined) setFields["subtypes.$.buffer"] = Number(buffer) || 0;
     if (isBillable !== undefined) {
@@ -639,6 +669,12 @@ export const updateSubtype = async (req, res) => {
       return res.status(400).json({ message: "No fields to update" });
     }
 
+    const before = await PlantCms.findOne(
+      { _id: plantId, "subtypes._id": subtypeId },
+      { "subtypes.$": 1 }
+    ).lean();
+    const prevReadyDays = Number(before?.subtypes?.[0]?.plantReadyDays) || 0;
+
     const result = await PlantCms.findOneAndUpdate(
       { _id: plantId, "subtypes._id": subtypeId },
       { $set: setFields },
@@ -647,6 +683,26 @@ export const updateSubtype = async (req, res) => {
 
     if (!result) {
       return res.status(404).json({ message: "Plant or subtype not found" });
+    }
+
+    if (
+      plantReadyDays !== undefined &&
+      (Number(plantReadyDays) || 0) !== prevReadyDays
+    ) {
+      const nextReady = Number(plantReadyDays) || 0;
+      const slotDocs = await PlantSlot.find({ plantId });
+      for (const slotDoc of slotDocs) {
+        let changed = false;
+        for (const st of slotDoc.subtypeSlots || []) {
+          if (String(st.subtypeId) !== String(subtypeId)) continue;
+          for (const slot of st.slots || []) {
+            if ((Number(slot.plantReadyDays) || 0) === nextReady) continue;
+            slot.plantReadyDays = nextReady;
+            changed = true;
+          }
+        }
+        if (changed) await slotDoc.save();
+      }
     }
 
     return res
@@ -797,7 +853,7 @@ export const getPlants = async (req, res) => {
   try {
     // Fetch all plants with their embedded subtypes (including plantReadyDays)
     const plants = await PlantCms.find()
-      .select("name subtypes slotSize addedBy buffer sowingAllowed dailyDispatchCapacity sowingBuffer freePlantsPerCrate createdAt")
+      .select("name subtypes slotSize addedBy buffer sowingAllowed dailyDispatchCapacity sowingBuffer sowingMortality freePlantsPerCrate createdAt")
       .lean() // Convert to plain JavaScript object for better performance
       .exec();
 
@@ -814,6 +870,8 @@ export const getPlants = async (req, res) => {
       sowingAllowed: plant.sowingAllowed || false, // Explicitly include with default
       dailyDispatchCapacity: plant.dailyDispatchCapacity || 2000,
       sowingBuffer: plant.sowingBuffer || 0,
+      sowingMortality:
+        plant.sowingMortality != null ? Number(plant.sowingMortality) : plant.sowingBuffer || 0,
       freePlantsPerCrate: Math.max(0, Number(plant.freePlantsPerCrate) || 0),
       createdAt: plant.createdAt,
       addedBy: plant.addedBy,
@@ -828,6 +886,8 @@ export const getPlants = async (req, res) => {
         dailyDispatch: subtype.dailyDispatch || 0,
         buffer: subtype.buffer || 0,
         plantReadyDays: subtype.plantReadyDays || 0, // Explicitly include plantReadyDays with default
+        sowingMortality:
+          subtype.sowingMortality == null ? null : Number(subtype.sowingMortality),
         slotDays: subtype.slotDays || plant.slotSize || 7,
         slotStartDate: subtype.slotStartDate || '',
         slotEndDate: subtype.slotEndDate || '',
