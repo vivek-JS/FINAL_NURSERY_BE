@@ -128,6 +128,7 @@ test("parses मोठी मुले व मशीन category without double-
   assert.equal(looksLikeVillageAttendanceMessage(MOTHI_SAMPLE), true);
   const res = parseVillageAttendanceMessage(MOTHI_SAMPLE);
   assert.equal(res.category, "mothi_mule_machine");
+  assert.equal(res.section, "machine");
   assert.equal(res.gadRequired, false);
   assert.equal(res.villages.length, 5);
   assert.equal(res.totalMule, 13);

@@ -19,7 +19,7 @@ const gadVillageAttendanceSchema = new mongoose.Schema(
     date: { type: String, required: true, index: true }, // YYYY-MM-DD
     section: {
       type: String,
-      enum: ["primary", "secondary"],
+      enum: ["primary", "secondary", "machine"],
       default: "secondary",
       index: true,
     },

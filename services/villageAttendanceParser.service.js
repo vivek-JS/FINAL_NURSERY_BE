@@ -60,7 +60,7 @@ export function parseVillageAttendanceMessage(text) {
 
     if (MOTHI_MULE_HEADER_RE.test(trimmed)) {
       category = "mothi_mule_machine";
-      section = "secondary";
+      section = "machine";
       continue;
     }
 

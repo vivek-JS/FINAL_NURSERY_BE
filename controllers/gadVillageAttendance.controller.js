@@ -116,7 +116,10 @@ export async function approveVillageAttendance(req, res) {
     // गड / मोठी मुले व मशीन — Gad/Shed optional (not required).
 
     doc.date = String(date || doc.date || new Date().toISOString().slice(0, 10)).trim();
-    if (section === "primary" || section === "secondary") doc.section = section;
+    if (section === "primary" || section === "secondary" || section === "machine") {
+      doc.section = section;
+    }
+    if (nextCategory === "mothi_mule_machine") doc.section = "machine";
     doc.category = nextCategory || "";
     doc.gadName = nextGadName;
     doc.villages = cleanVillages;
@@ -175,7 +178,11 @@ export async function getVillageAttendanceSummary(req, res) {
       if (req.query.to) match.date.$lte = String(req.query.to).trim();
     }
     if (req.query.gadName) match.gadName = String(req.query.gadName).trim();
-    if (req.query.section === "primary" || req.query.section === "secondary") {
+    if (
+      req.query.section === "primary" ||
+      req.query.section === "secondary" ||
+      req.query.section === "machine"
+    ) {
       match.section = req.query.section;
     }
 
