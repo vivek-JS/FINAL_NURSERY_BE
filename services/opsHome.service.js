@@ -11,6 +11,7 @@ import {
   buildBookings,
   buildCapacity,
   buildDispatch,
+  buildSecondaryOut,
   buildSowing,
   viewOrder,
 } from "../utility/opsHome.js";
@@ -108,35 +109,25 @@ function decorate(orders, names, day, batchIds = new Set()) {
   });
 }
 
-function dmyKeys(dateKeys) {
-  return (dateKeys || []).map((ymd) => {
-    const [year, month, day] = ymd.split("-");
-    return `${day}-${month}-${year}`;
-  });
-}
-
-async function batchAssignedIds(range) {
+async function secondaryOutLines(range) {
   try {
-  const rows = await PlantOutward.aggregate([
-    {
-      $match: {
-        "secondaryInward.linkedOrderId": { $ne: null },
-        "secondaryInward.secondaryInwardDate": { $gte: range.rangeStart, $lte: range.rangeEnd },
+    return await PlantOutward.aggregate([
+      { $match: { "secondaryOutward.secondaryOutwardDate": { $gte: range.rangeStart, $lte: range.rangeEnd } } },
+      { $unwind: "$secondaryOutward" },
+      { $match: { "secondaryOutward.secondaryOutwardDate": { $gte: range.rangeStart, $lte: range.rangeEnd } } },
+      {
+        $project: {
+          _id: 0,
+          id: "$secondaryOutward._id",
+          orderId: "$secondaryOutward.linkedOrderId",
+          plants: { $ifNull: ["$secondaryOutward.numberOfPlants", "$secondaryOutward.totalQuantity"] },
+          shed: "$secondaryOutward.pollyhouse",
+        },
       },
-    },
-    { $unwind: "$secondaryInward" },
-    {
-      $match: {
-        "secondaryInward.linkedOrderId": { $ne: null },
-        "secondaryInward.secondaryInwardDate": { $gte: range.rangeStart, $lte: range.rangeEnd },
-      },
-    },
-    { $group: { _id: "$secondaryInward.linkedOrderId" } },
-  ]).option({ maxTimeMS: 1500 });
-  return new Set(rows.map((row) => String(row._id || "")).filter(Boolean));
+    ]).option({ maxTimeMS: 2000 });
   } catch (error) {
-    console.error("[ops-home] batch", error?.message || error);
-    return new Set();
+    console.error("[ops-home] secondary out", error?.message || error);
+    return [];
   }
 }
 
@@ -175,33 +166,15 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
   const open = { orderStatus: { $nin: ORDER_EXCLUDED_STATUSES } };
   const sowFrom = istDayBoundsFromYmd(shiftYmd(today, -200)).start;
   const sowTo = istDayBoundsFromYmd(shiftYmd(today, 220)).end;
-  const sowDays = [...new Set([...dmyKeys(range.dateKeys), ...range.dateKeys])];
   const started = Date.now();
-  const [dispatchedOrders, assignedSowingOrders, bookingOrders, sowingOrders, attendanceRecords, batchIds] = await Promise.all([
+  const [dispatchedOrders, bookingOrders, sowingOrders, attendanceRecords, outwardLines] = await Promise.all([
     Order.find({
-      $or: [
-        { "dispatchHistory.date": { $gte: range.rangeStart, $lte: range.rangeEnd } },
-        {
-          statusChanges: {
-            $elemMatch: {
-              newStatus: { $in: ["DISPATCHED", "COMPLETED"] },
-              createdAt: { $gte: range.rangeStart, $lte: range.rangeEnd },
-            },
-          },
+      statusChanges: {
+        $elemMatch: {
+          newStatus: "DISPATCHED",
+          createdAt: { $gte: range.rangeStart, $lte: range.rangeEnd },
         },
-      ],
-    })
-      .select(ORDER_FIELDS)
-      .limit(3000)
-      .lean(),
-    Order.find({
-      ...open,
-      $or: [
-        { sowingDoneAt: { $gte: range.rangeStart, $lte: range.rangeEnd } },
-        { "sowingPartialCover.at": { $gte: range.rangeStart, $lte: range.rangeEnd } },
-        { "sowingCoverSources.sowingDate": { $in: sowDays } },
-        { "sowingDispatchFrom.sowingDate": { $in: sowDays } },
-      ],
+      },
     })
       .select(ORDER_FIELDS)
       .limit(3000)
@@ -219,18 +192,28 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
       .limit(3000)
       .lean(),
     GadVillageAttendance.find({ status: "approved", date: today }).select("section totalWorkers villages").lean(),
-    batchAssignedIds(range),
+    secondaryOutLines(range),
   ]);
   const queried = Date.now();
-  const known = new Set([...dispatchedOrders, ...assignedSowingOrders].map((order) => String(order._id)));
-  const missingBatchIds = [...batchIds].filter((id) => !known.has(id));
-  const batchOrders = missingBatchIds.length
-    ? await Order.find({ _id: { $in: missingBatchIds } }).select(ORDER_FIELDS).limit(3000).lean()
+  const outwardOrderIds = [...new Set(outwardLines.map((line) => String(line.orderId || "")).filter(Boolean))];
+  const known = new Set(dispatchedOrders.map((order) => String(order._id)));
+  const missingOutIds = outwardOrderIds.filter((id) => !known.has(id));
+  const outwardOrders = missingOutIds.length
+    ? await Order.find({ _id: { $in: missingOutIds } }).select(ORDER_FIELDS).limit(3000).lean()
     : [];
-  const dayOrders = [...dispatchedOrders, ...assignedSowingOrders, ...batchOrders];
-  const names = await nameMaps([...dayOrders, ...bookingOrders, ...sowingOrders]);
+  const names = await nameMaps([...dispatchedOrders, ...outwardOrders, ...bookingOrders, ...sowingOrders]);
   const day = { start: range.startYmd, end: range.endYmd };
-  const dispatch = buildDispatch(decorate(dayOrders, names, day, batchIds));
+  const outwardViews = new Map(decorate([...dispatchedOrders, ...outwardOrders], names, {}).map((row) => [row.id, row]));
+  const outPack = buildSecondaryOut(
+    outwardLines.map((line) => ({
+      id: line.id,
+      orderId: line.orderId,
+      plants: line.plants,
+      shed: line.shed,
+      order: line.orderId ? outwardViews.get(String(line.orderId)) : null,
+    }))
+  );
+  const dispatch = buildDispatch(decorate(dispatchedOrders, names, day), outPack.list);
   const bookings = buildBookings(decorate(bookingOrders, names, {}));
   const sowing = buildSowing(decorate(sowingOrders, names, {}), today);
   const attendance = buildAttendance(attendanceRecords);
@@ -244,10 +227,8 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
     queried - started,
     "dispatched",
     dispatchedOrders.length,
-    "sowingAssigned",
-    assignedSowingOrders.length,
-    "batch",
-    batchIds.size,
+    "secondaryOut",
+    outwardLines.length,
     "booking",
     bookingOrders.length,
     "sowing",
