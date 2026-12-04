@@ -445,7 +445,7 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
     await notifyAdminsOfHardeningLoad(dispatchDoc);
   }
   return {
-    reply: [`TID ${dispatchDoc.transportId}`, ...notes].join("\n"),
+    reply: loadReplyWithPhotoAsk(dispatchDoc.transportId, notes),
   };
 }
 
@@ -714,8 +714,14 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
     await notifyAdminsOfHardeningLoad(dispatchDoc);
   }
   return {
-    reply: [`TID ${dispatchDoc.transportId}`, ...notes].join("\n"),
+    reply: loadReplyWithPhotoAsk(dispatchDoc.transportId, notes),
   };
+}
+
+function loadReplyWithPhotoAsk(transportId, notes) {
+  const lines = [`TID ${transportId}`, ...(notes || [])];
+  if ((notes || []).some((note) => String(note).startsWith("✅"))) lines.push("फोटो पाठवा");
+  return lines.join("\n");
 }
 
 async function plantRowForBatch(plantRows, batchNumber) {
