@@ -153,6 +153,22 @@ function deductQueueFromPool(pool, queue, onTake, physicalPool = pool) {
   return states;
 }
 
+/** Plants already reserved on a sowing that is still in this variety's pool. */
+function linkedPlantsOnPool(order, pool) {
+  let sum = 0;
+  for (const src of order?.linkedCovers || []) {
+    const plants = intQty(src?.plants);
+    if (plants < 1) continue;
+    const batch = String(src?.batchId || "");
+    const req = String(src?.requestNumber || "");
+    const onPool = (pool || []).some(
+      (sowing) => (batch && sowing.batchId === batch) || (req && sowing.requestNumber === req)
+    );
+    if (onPool) sum += plants;
+  }
+  return sum;
+}
+
 function physicalByOrderOf(row) {
   const totals = new Map();
   const rows = Array.isArray(row?.dispatchedOrders) ? row.dispatchedOrders : [];
@@ -287,7 +303,11 @@ export function allocateVirtualCover(orders, sowings, options = {}) {
 
   const deducted = states.map(({ order, takes, left }) => {
     const { linkedCovers: _ignored, ...cleanOrder } = order;
-    return { ...cleanOrder, short: left, covers: takes, canSow: false };
+    // A cover already stored on a current sowing stays covered, even when
+    // virtual out has used that sowing's physical remaining.
+    const held = linkedPlantsOnPool(order, pool);
+    const covered = Math.min(order.plants, Math.max(order.plants - left, held));
+    return { ...cleanOrder, short: order.plants - covered, covers: takes, canSow: false };
   });
 
   const covered = sortOrders([...deducted, ...canSowList]);

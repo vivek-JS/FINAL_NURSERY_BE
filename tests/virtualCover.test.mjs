@@ -171,6 +171,34 @@ test("Own linked sowing is protected from earlier unlinked FIFO orders", () => {
   assert.equal(res.orders.find((o) => o.orderId === "o1").covers[0].requestNumber, "SR-2");
 });
 
+test("Cover already on a current sowing is not uncovered after virtual out uses that bed", () => {
+  const sowings = [
+    { batchId: "b-nov", requestNumber: "SR-19Nov", sowingDate: "2026-11-19", plantReadyDate: "2026-12-07", remaining: 0 },
+  ];
+  const orders = [
+    {
+      orderId: "o4789",
+      orderNumber: 4789,
+      farmerName: "Vaishali",
+      deliveryDate: "2026-12-08",
+      plants: 18000,
+      covers: [{ batchId: "b-nov", requestNumber: "SR-19Nov", plants: 18000 }],
+    },
+    {
+      orderId: "o4207",
+      orderNumber: 4207,
+      deliveryDate: "2026-12-05",
+      plants: 14000,
+      covers: [{ batchId: "b-old", requestNumber: "SR-Old", plants: 14000 }],
+    },
+  ];
+  const res = allocateVirtualCover(orders, sowings);
+  const covered = res.orders.find((order) => order.orderId === "o4789");
+  const oldOnly = res.orders.find((order) => order.orderId === "o4207");
+  assert.equal(covered.short, 0);
+  assert.equal(oldOnly.short, 14000);
+});
+
 test("Unlinked orders with delivery >= today + plantReadyDays are excluded as canSow", () => {
   const sowings = [
     { entryId: "e1", batchId: "b1", requestNumber: "SR-17Nov", sowingDate: "2026-10-30", plantReadyDate: "2026-11-17", remaining: 3360 },
