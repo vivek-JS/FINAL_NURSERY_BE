@@ -287,12 +287,13 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
           variety: line.variety || row.subtypeName,
           qty,
           batchNumber: line.batchNumber,
-          shed: "",
+          shed: line.shed || "",
           dateIso: "",
           rawLine: line.raw || "",
         });
         if (resolved.status === "applied") {
-          notes.push(`✅ ${lineLabel(row, line)}\nBatch ${line.batchNumber} — ${fmt(qty)}`);
+          const fromShed = line.shed ? `${line.shed} · ` : "";
+          notes.push(`✅ ${lineLabel(row, line)}\n${fromShed}Batch ${line.batchNumber} — ${fmt(qty)}`);
         } else {
           notes.push(`❌ ${lineLabel(row, line)} — ${resolved.note || "Batch load needs ERP"}`);
         }

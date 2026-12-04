@@ -268,6 +268,25 @@ test("a bare batch number is RB, while CB and SB must be written", () => {
   assert.equal(sowing.picks[0].qty, 1200);
 });
 
+test("shed then batch then plant count loads that shed", () => {
+  const line = parseCrateFollowMessage("पुरंदर RB1811 3300 रोपे केळी").lines[0];
+  assert.equal(line.plant, "केळी");
+  assert.equal(line.shed, "पुरंदर");
+  assert.equal(line.qty, 3300);
+  assert.equal(line.variety, "");
+  assert.equal(batchNumbersMatch(line.batchNumber, "RB 1811"), true);
+  assert.equal(batchNumbersMatch(line.batchNumber, "RB_1811"), true);
+
+  const spaced = parseCrateFollowMessage("पुरंदर RB 1811 3300 रोपे केळी").lines[0];
+  assert.equal(spaced.shed, "पुरंदर");
+  assert.equal(spaced.qty, 3300);
+  assert.equal(batchNumbersMatch(spaced.batchNumber, "RB 1811"), true);
+
+  const front = parseCrateFollowMessage("3000 रोपे केळी RB मिक्स").lines[0];
+  assert.equal(front.shed, "");
+  assert.equal(front.qty, 3000);
+});
+
 test("cancel D names the transport and bare cancel does not", () => {
   assert.deepEqual(parseCancelDispatchCommand("cancel D"), { transportId: "" });
   assert.deepEqual(parseCancelDispatchCommand("cancel D 1215"), { transportId: "1215" });

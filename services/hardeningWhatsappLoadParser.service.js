@@ -530,9 +530,12 @@ const SOWING_LIST_RE =
   /^(?:sowing|sowings|सोइंग|सॉइंग|सोईंग|सोविंग)(?:\s+(.+))?$/i;
 const BATCH_WORD_RE = /(?:batch|bact|बैच|बॅच)\s*[-–:=]?\s*([A-Za-z0-9][A-Za-z0-9_\-]*)/i;
 const BATCH_CODE_RE = /(?:^|\s)(RB[_\-]?\d{3,6}|R\d{2,6})(?=\s|$)/i;
-/** Shed batch names: "RB Mix", "RB मिक्स", "RB 1811", "RB_12". "RB15" stays a variety. */
+/** Shed batch names: "RB Mix", "RB मिक्स", "RB 1811", "RB1811", "RB_12". "RB15" stays a variety. */
 const SHED_BATCH_RE =
-  /(?:^|\s)((?:RB|CB|SB)(?:\s+|[_-])?(?:mix|मिक्स)|(?:RB|CB|SB)(?:\s+|[_-])\d{2,6})(?=\s|$)/i;
+  /(?:^|\s)((?:RB|CB|SB)(?:\s+|[_-])?(?:mix|मिक्स)|(?:RB|CB|SB)\d{3,6}|(?:RB|CB|SB)(?:\s+|[_-])\d{2,6})(?=\s|$)/i;
+/** "पुरंदर RB1811 3300 रोपे" before the plant name. */
+const SHED_BATCH_QTY_RE =
+  /^(.+?)\s+((?:RB|CB|SB)(?:\s+|[_-])?(?:mix|मिक्स)|(?:RB|CB|SB)\d{3,6}|(?:RB|CB|SB)(?:\s+|[_-])\d{2,6})\s+(\d+)\s*(?:रोपे|रोपं|plants?)?$/i;
 
 function plantWordPattern() {
   const words = PLANT_WORDS.flat().slice().sort((a, b) => b.length - a.length);
@@ -552,6 +555,7 @@ export function parseLooseSowingDate(token) {
 
 /**
  * After the crate reply:
+ *   पुरंदर RB1811 3300 रोपे केळी
  *   केळी R123
  *   टरबूज प्रचंड 26/11 1200 12/12 1300 ready 1200
  *   Sowing
@@ -585,11 +589,18 @@ export function parseCrateFollowMessage(text) {
     chunks.push({ plant: "", text: ascii, qty: 0 });
   } else {
     let leadQty = 0;
+    let leadBatch = "";
+    let leadShed = "";
     if (marks[0].index > 0) {
       const lead = clean(ascii.slice(0, marks[0].index));
       const onlyQty = lead.match(/^(\d+)\s*(?:रोपे|रोपं|plants?)?$/i);
+      const shedLead = parseShedBatchQtyLead(lead);
       if (onlyQty) leadQty = toInt(onlyQty[1]);
-      else if (lead) chunks.push({ plant: "", text: lead, qty: 0 });
+      else if (shedLead) {
+        leadQty = shedLead.qty;
+        leadBatch = shedLead.batchNumber;
+        leadShed = shedLead.shed;
+      } else if (lead) chunks.push({ plant: "", text: lead, qty: 0 });
     }
     for (let i = 0; i < marks.length; i++) {
       const start = marks[i].index + marks[i].word.length;
@@ -598,20 +609,35 @@ export function parseCrateFollowMessage(text) {
         plant: marks[i].word,
         text: clean(ascii.slice(start, end)),
         qty: i === 0 ? leadQty : 0,
+        batchNumber: i === 0 ? leadBatch : "",
+        shed: i === 0 ? leadShed : "",
       });
     }
   }
 
   const lines = [];
   for (const chunk of chunks) {
-    const line = parseFollowChunk(chunk.plant, chunk.text, chunk.qty);
+    const line = parseFollowChunk(chunk.plant, chunk.text, chunk.qty, {
+      batchNumber: chunk.batchNumber,
+      shed: chunk.shed,
+    });
     if (line) lines.push(line);
   }
   if (!lines.length) return null;
   return { kind: "load", lines };
 }
 
-function parseFollowChunk(plant, text, leadingQty = 0) {
+function parseShedBatchQtyLead(lead) {
+  const match = clean(lead).match(SHED_BATCH_QTY_RE);
+  if (!match) return null;
+  const shed = clean(match[1]);
+  const batchNumber = clean(match[2]);
+  const qty = toInt(match[3]);
+  if (!shed || !batchNumber || qty < 1) return null;
+  return { shed, batchNumber, qty };
+}
+
+function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
   let rest = clean(text);
   const picks = [];
   let batchNumber = "";
@@ -645,6 +671,8 @@ function parseFollowChunk(plant, text, leadingQty = 0) {
 
   // 1600 with a plant means RB 1600. CB and SB are used only when named.
   // Numbered sowing replies such as "1 1200 2 1000" have no plant, so they stay picks.
+  if (!batchNumber && extras.batchNumber) batchNumber = clean(extras.batchNumber);
+
   if (!batchNumber && plant) {
     const bare = rest.match(/(?:^|\s)(\d{2,6})(?=\s|$)/);
     if (bare) {
@@ -669,7 +697,8 @@ function parseFollowChunk(plant, text, leadingQty = 0) {
     batchNumber,
     qty,
     picks,
-    raw: clean(`${plant} ${text}`),
+    shed: clean(extras.shed || ""),
+    raw: clean(`${extras.shed || ""} ${extras.batchNumber || ""} ${plant} ${text}`),
   };
 }
 
