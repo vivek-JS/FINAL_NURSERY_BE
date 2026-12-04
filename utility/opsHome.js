@@ -192,43 +192,74 @@ export function viewOrder(order, names, readyDays, _batchById, day = {}) {
   };
 }
 
-/** Secondary outward lines. Same order is one row; a line with no order stays on its own. */
+function outInstance(line, plants, index) {
+  const orderId = String(line.orderId || "");
+  const view = line.order || {};
+  return {
+    id: String(line.id || `out-${index}`),
+    orderId: view.orderId || "",
+    farmerName: view.farmerName || line.shed || (orderId ? "Farmer" : "Secondary out"),
+    plantId: view.plantId || "",
+    subtypeId: view.subtypeId || "",
+    plantName: view.plantName || line.plantName || (orderId ? "Crop" : "Secondary out"),
+    subtypeName: view.subtypeName || line.subtypeName || "",
+    village: view.village || "",
+    taluka: view.taluka || "",
+    bookingYmd: view.bookingYmd || "",
+    plants,
+    status: "OUT",
+    vehicleNumber: String(line.vehicleNumber || "").trim(),
+    driverName: String(line.driverName || "").trim(),
+    shed: line.shed || "",
+  };
+}
+
+/** Secondary outward lines. Orders stay grouped; vehicles keep every load. */
 export function buildSecondaryOut(lines) {
   const byOrder = new Map();
   const loose = [];
+  const byVehicle = new Map();
+  let index = 0;
   for (const line of lines || []) {
     const plants = Number(line.plants) || 0;
     if (plants <= 0) continue;
-    const orderId = String(line.orderId || "");
-    if (!orderId) {
-      loose.push({
-        id: String(line.id || `out-${loose.length}`),
-        orderId: "",
-        farmerName: line.shed || "Secondary out",
-        plantId: "",
-        subtypeId: "",
-        plantName: line.plantName || "Secondary out",
-        subtypeName: line.subtypeName || "",
-        plants,
-        status: "OUT",
-      });
-      continue;
+    const instance = outInstance(line, plants, index);
+    index += 1;
+    const orderKey = String(line.orderId || "");
+    if (!orderKey) loose.push(instance);
+    else {
+      const existing = byOrder.get(orderKey);
+      if (existing) existing.plants += plants;
+      else byOrder.set(orderKey, { ...instance, id: orderKey });
     }
-    const view = line.order || {
-      id: orderId,
-      orderId: "",
-      farmerName: line.shed || "Farmer",
-      plantId: "",
-      subtypeId: "",
-      plantName: line.plantName || "Crop",
-      subtypeName: line.subtypeName || "",
-      status: "OUT",
-    };
-    const existing = byOrder.get(orderId);
-    if (existing) existing.plants += plants;
-    else byOrder.set(orderId, { ...view, id: orderId, plants });
+    const vehicleKey = instance.vehicleNumber || "No vehicle";
+    let vehicle = byVehicle.get(vehicleKey);
+    if (!vehicle) {
+      vehicle = {
+        vehicleNumber: instance.vehicleNumber,
+        driverName: instance.driverName,
+        plants: 0,
+        orders: 0,
+        orderIds: new Set(),
+        instances: [],
+      };
+      byVehicle.set(vehicleKey, vehicle);
+    }
+    if (!vehicle.driverName && instance.driverName) vehicle.driverName = instance.driverName;
+    vehicle.plants += plants;
+    vehicle.instances.push(instance);
+    if (orderKey) vehicle.orderIds.add(orderKey);
   }
-  return pack([...byOrder.values(), ...loose].sort((a, b) => b.plants - a.plants));
+  const vehicles = [...byVehicle.values()]
+    .map((row) => ({
+      vehicleNumber: row.vehicleNumber,
+      driverName: row.driverName,
+      plants: row.plants,
+      orders: row.orderIds.size || row.instances.length,
+      instances: row.instances,
+    }))
+    .sort((a, b) => b.plants - a.plants || a.vehicleNumber.localeCompare(b.vehicleNumber));
+  return { ...pack([...byOrder.values(), ...loose].sort((a, b) => b.plants - a.plants)), vehicles };
 }
 
 export function buildDispatch(rows, outRows = []) {

@@ -56,13 +56,19 @@ test("dispatched is the status change and out is secondary outward", () => {
   assert.equal(orderIsDispatched({ orderStatus: "DISPATCHED" }, today, today), false);
 
   const out = buildSecondaryOut([
-    { orderId: "9", plants: 4000, order: { id: "9", orderId: 12, farmerName: "Mane", plantName: "Banana", subtypeName: "G9", status: "ACCEPTED" } },
-    { orderId: "9", plants: 1000, order: { id: "9", orderId: 12, farmerName: "Mane", plantName: "Banana", subtypeName: "G9", status: "ACCEPTED" } },
+    { orderId: "9", plants: 4000, vehicleNumber: "MH12AB1234", driverName: "Raju", order: { id: "9", orderId: 12, farmerName: "Mane", plantName: "Banana", subtypeName: "G9", status: "ACCEPTED" } },
+    { id: "line-2", orderId: "9", plants: 1000, vehicleNumber: "MH12AB1234", order: { id: "9", orderId: 12, farmerName: "Mane", plantName: "Banana", subtypeName: "G9", status: "ACCEPTED" } },
     { id: "loose", plants: 500, shed: "Shed 2" },
   ]);
   assert.equal(out.orders, 2);
   assert.equal(out.plants, 5500);
   assert.equal(out.list[0].farmerName, "Mane");
+  assert.equal(out.vehicles.length, 2);
+  assert.equal(out.vehicles[0].vehicleNumber, "MH12AB1234");
+  assert.equal(out.vehicles[0].plants, 5000);
+  assert.equal(out.vehicles[0].instances.length, 2);
+  assert.equal(out.vehicles[1].vehicleNumber, "");
+  assert.equal(out.vehicles[1].instances[0].shed, "Shed 2");
 
   const dispatch = buildDispatch([patil, loadedOnly], out.list);
   assert.equal(dispatch.dispatched.orders, 1);

@@ -3,6 +3,7 @@ import Farmer from "../models/farmer.model.js";
 import User from "../models/user.model.js";
 import PlantCms from "../models/plantCms.model.js";
 import PlantOutward from "../models/plantOutward.model.js";
+import Dispatch from "../models/dispatch.model.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import GadVillageAttendance from "../models/gadVillageAttendance.model.js";
 import CallTask from "../models/callTask.model.js";
@@ -76,7 +77,15 @@ const LIST_CAP = 120;
 
 function capList(pack) {
   const list = pack.list || [];
-  return { ...pack, list: list.slice(0, LIST_CAP).map(publicOrder), truncated: list.length > LIST_CAP };
+  return {
+    ...pack,
+    list: list.slice(0, LIST_CAP).map(publicOrder),
+    vehicles: (pack.vehicles || []).map((row) => ({
+      ...row,
+      instances: (row.instances || []).slice(0, LIST_CAP).map(publicOrder),
+    })),
+    truncated: list.length > LIST_CAP,
+  };
 }
 
 function capVarieties(rows) {
@@ -105,6 +114,9 @@ function publicOrder(row) {
     bookingYmd: row.bookingYmd || "",
     village: row.village || "",
     taluka: row.taluka || "",
+    vehicleNumber: row.vehicleNumber || "",
+    driverName: row.driverName || "",
+    shed: row.shed || "",
   };
 }
 
@@ -251,6 +263,7 @@ async function secondaryOutLines(range) {
           _id: 0,
           id: "$secondaryOutward._id",
           orderId: "$secondaryOutward.linkedOrderId",
+          dispatchId: "$secondaryOutward.linkedDispatchId",
           plants: { $ifNull: ["$secondaryOutward.numberOfPlants", "$secondaryOutward.totalQuantity"] },
           shed: "$secondaryOutward.pollyhouse",
         },
@@ -430,14 +443,25 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
   ]);
   const day = { start: range.startYmd, end: range.endYmd };
   const outwardViews = new Map(decorate([...dispatchedOrders, ...outwardOrders], names, {}).map((row) => [row.id, row]));
+  const dispatchIds = [...new Set(outwardLines.map((line) => String(line.dispatchId || "")).filter(Boolean))];
+  const vehicleById = new Map();
+  if (dispatchIds.length) {
+    const trucks = await Dispatch.find({ _id: { $in: dispatchIds } }).select("vehicleNumber driverName").lean();
+    for (const truck of trucks) vehicleById.set(String(truck._id), truck);
+  }
   const outPack = buildSecondaryOut(
-    outwardLines.map((line) => ({
-      id: line.id,
-      orderId: line.orderId,
-      plants: line.plants,
-      shed: line.shed,
-      order: line.orderId ? outwardViews.get(String(line.orderId)) : null,
-    }))
+    outwardLines.map((line) => {
+      const truck = vehicleById.get(String(line.dispatchId || ""));
+      return {
+        id: line.id,
+        orderId: line.orderId,
+        plants: line.plants,
+        shed: line.shed,
+        vehicleNumber: truck?.vehicleNumber || "",
+        driverName: truck?.driverName || "",
+        order: line.orderId ? outwardViews.get(String(line.orderId)) : null,
+      };
+    })
   );
   const dispatch = buildDispatch(decorate(dispatchedOrders, names, day), outPack.list);
   const bookings = buildBookings(decorate(bookingOrders, names, {}));
@@ -518,7 +542,13 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
         dispatched: capList(dispatch.dispatched),
         sowing: capList(dispatch.sowing),
         batch: capList(dispatch.batch),
-        out: capList(dispatch.out),
+        out: {
+          ...capList(dispatch.out),
+          vehicles: (outPack.vehicles || []).map((row) => ({
+            ...row,
+            instances: (row.instances || []).slice(0, LIST_CAP).map(publicOrder),
+          })),
+        },
         notOut: capList(dispatch.notOut),
       },
       bookings: {
