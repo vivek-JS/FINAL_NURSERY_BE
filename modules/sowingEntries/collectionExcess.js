@@ -9,9 +9,21 @@ function readyOffset(plantReadyDate, deliveryIst) {
   return ready.diff(deliveryIst, "days");
 }
 
-/** Ready Pingat stock stays bookable after the past window. The name is the signal. */
-export function isReadyPingatName(name) {
-  return /pingat/i.test(String(name || ""));
+/** Days from today, inclusive, when Ready and Ready pingat stay bookable. */
+export const HAND_READY_DELIVERY_DAYS = 7;
+
+/** "Ready" and any Pingat name are stock already in hand. */
+export function isHandReadyStockName(name) {
+  const text = String(name || "").trim();
+  if (!text) return false;
+  if (/^ready$/i.test(text)) return true;
+  return /pingat/i.test(text);
+}
+
+function deliveryWithinHandReadyWeek(deliveryIst, todayIst) {
+  if (!deliveryIst || !todayIst) return false;
+  const ahead = deliveryIst.diff(todayIst, "days");
+  return ahead >= 0 && ahead <= HAND_READY_DELIVERY_DAYS;
 }
 
 function calendarMoment(value) {
@@ -21,8 +33,8 @@ function calendarMoment(value) {
   return null;
 }
 
-/** Pingat rows with no ready date use the sow day. Plants are already in hand. */
-function pingatOffset(doc, deliveryIst, offsetDays) {
+/** Named ready stock with no ready date uses the sow day. */
+function stockOffset(doc, deliveryIst, offsetDays) {
   if (offsetDays != null) return offsetDays;
   const ready = calendarMoment(doc?.sowDay) || calendarMoment(doc?.sowingDate);
   if (!ready || !deliveryIst) return null;
@@ -57,8 +69,10 @@ export function releasedPlantsForEntry(entry, sources = []) {
  * Bookable excess from sowingentries whose ready day sits in the delivery window.
  * `releasedById` adds back plants still covered by the order being moved.
  */
-export function collectionExcessRows(docs, { deliveryDate, windowDays, pastWindowDays, releasedById }) {
+export function collectionExcessRows(docs, { deliveryDate, windowDays, pastWindowDays, releasedById, today }) {
   const deliveryIst = deliveryDateToIstMoment(deliveryDate);
+  const todayIst = deliveryDateToIstMoment(today || new Date());
+  const handReadyWeek = deliveryWithinHandReadyWeek(deliveryIst, todayIst);
   const win = Math.max(0, Math.floor(Number(windowDays) || 0));
   const past = Math.max(0, Math.floor(Number(pastWindowDays) || 0));
   const released = releasedById || new Map();
@@ -67,14 +81,14 @@ export function collectionExcessRows(docs, { deliveryDate, windowDays, pastWindo
     if (doc?.isIrrelevant) continue;
     const offsetDays = readyOffset(doc.plantReadyDate, deliveryIst);
     const inWindow = offsetDays != null && excessReadyInWindow(offsetDays, win, past);
-    // Ready Pingat is stock already in hand. Keep it when it is ready by delivery,
-    // even if that ready day is older than the past window.
-    const pingatDays = isReadyPingatName(doc.sowingName)
-      ? pingatOffset(doc, deliveryIst, offsetDays)
+    // Ready and Ready pingat are already in hand. For a delivery today through
+    // the next 7 days, keep them even when the ready day is older than the past window.
+    const stockDays = isHandReadyStockName(doc.sowingName)
+      ? stockOffset(doc, deliveryIst, offsetDays)
       : null;
-    const includePingat = pingatDays != null && pingatDays <= win;
-    if (!inWindow && !includePingat) continue;
-    const shownOffset = inWindow ? offsetDays : pingatDays;
+    const includeStock = handReadyWeek && stockDays != null && stockDays <= win;
+    if (!inWindow && !includeStock) continue;
+    const shownOffset = inWindow ? offsetDays : stockDays;
     const extra = intQty(released.get(String(doc._id)));
     const freePlants = intQty(doc.excessPlants) + extra;
     if (freePlants < 1) continue;

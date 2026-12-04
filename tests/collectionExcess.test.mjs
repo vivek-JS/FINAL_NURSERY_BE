@@ -61,45 +61,74 @@ test("only ready days inside the delivery window are free", () => {
   assert.equal(data.entries[0].offsetDays, 0);
 });
 
-test("ready Pingat stays in the list after the past window", () => {
-  const data = collectionExcessRows(
-    [
-      {
-        _id: "pingat-old",
-        requestNumber: "SR-PINGAT",
-        sowingName: "Pingat Ready",
-        plantReadyDate: "19-11-2026",
-        excessPlants: 4000,
-      },
-      {
-        _id: "sowing-old",
-        requestNumber: "SR-OLD",
-        sowingName: "07 Nov",
-        plantReadyDate: "19-11-2026",
-        excessPlants: 900,
-      },
-      {
-        _id: "pingat-future",
-        requestNumber: "SR-LATER",
-        sowingName: "Ready pingat",
-        plantReadyDate: "20-12-2026",
-        excessPlants: 500,
-      },
-      {
-        _id: "pingat-sowday",
-        requestNumber: "",
-        sowingName: "Ready pingat",
-        sowDay: "2026-12-01",
-        excessPlants: 7000,
-      },
-    ],
-    { deliveryDate: "2026-12-04", windowDays: 3, pastWindowDays: 12 }
+const handReadyDocs = [
+  {
+    _id: "ready-stock",
+    requestNumber: "SR-READY",
+    sowingName: "Ready",
+    plantReadyDate: "19-11-2026",
+    excessPlants: 79125,
+  },
+  {
+    _id: "pingat-old",
+    requestNumber: "SR-PINGAT",
+    sowingName: "Pingat Ready",
+    plantReadyDate: "19-11-2026",
+    excessPlants: 4000,
+  },
+  {
+    _id: "sowing-old",
+    requestNumber: "SR-OLD",
+    sowingName: "07 Nov",
+    plantReadyDate: "19-11-2026",
+    excessPlants: 900,
+  },
+  {
+    _id: "pingat-future",
+    requestNumber: "SR-LATER",
+    sowingName: "Ready pingat",
+    plantReadyDate: "20-12-2026",
+    excessPlants: 500,
+  },
+  {
+    _id: "pingat-sowday",
+    requestNumber: "",
+    sowingName: "Ready pingat",
+    sowDay: "2026-12-01",
+    excessPlants: 2000,
+  },
+];
+
+test("Ready and Ready pingat stay in the list when delivery is today or within a week", () => {
+  const today = collectionExcessRows(handReadyDocs, {
+    deliveryDate: "2026-12-04",
+    windowDays: 15,
+    pastWindowDays: 12,
+    today: "2026-12-04",
+  });
+  assert.deepEqual(
+    today.entries.map((row) => row.entryId),
+    ["pingat-sowday", "ready-stock", "pingat-old"]
   );
-  const ids = data.entries.map((row) => row.entryId);
-  assert.deepEqual(ids, ["pingat-sowday", "pingat-old"]);
-  assert.equal(data.entries[1].sowingName, "Pingat Ready");
-  assert.equal(data.entries[1].offsetDays, -15);
-  assert.equal(data.totalFree, 11000);
+  assert.equal(today.entries.find((row) => row.entryId === "ready-stock").offsetDays, -15);
+
+  const nextWeek = collectionExcessRows(handReadyDocs, {
+    deliveryDate: "2026-12-11",
+    windowDays: 15,
+    pastWindowDays: 12,
+    today: "2026-12-04",
+  });
+  assert.ok(nextWeek.entries.some((row) => row.sowingName === "Ready"));
+  assert.ok(nextWeek.entries.some((row) => row.entryId === "pingat-old"));
+
+  const later = collectionExcessRows(handReadyDocs, {
+    deliveryDate: "2026-12-12",
+    windowDays: 15,
+    pastWindowDays: 12,
+    today: "2026-12-04",
+  });
+  assert.equal(later.entries.some((row) => row.sowingName === "Ready"), false);
+  assert.equal(later.entries.some((row) => row.entryId === "pingat-old"), false);
 });
 
 test("released cover on this order is free again", () => {
