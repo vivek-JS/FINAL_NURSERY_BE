@@ -56,10 +56,20 @@ export async function callsToday(filter = "all") {
     CropPlan.countDocuments(query),
   ]);
   const doseByPlan = await actionDoses(rows, today);
+  const taskMeta = await doseTaskMeta(rows);
 
   const cards = rows.map((plan) => {
-    const doseChips = decorateChips(plan.doseChips || [], today);
-    const bundle = doseByPlan.get(String(plan._id)) || { actionDoses: [], nextDose: null };
+    const key = String(plan._id);
+    const meta = taskMeta.get(key) || new Map();
+    const doseChips = decorateChips(plan.doseChips || [], today).map((chip) => {
+      const hit = meta.get(Number(chip.doseNo)) || null;
+      return {
+        ...chip,
+        id: hit?.id || null,
+        message: hit?.message || "",
+      };
+    });
+    const bundle = doseByPlan.get(key) || { actionDoses: [], nextDose: null };
     return {
       id: plan._id,
       orderNo: plan.orderNo,
@@ -72,6 +82,7 @@ export async function callsToday(filter = "all") {
       lagwadDate: plan.lagwadDate,
       status: plan.status,
       attemptNo: plan.attemptNo || 0,
+      nextFollowUpDate: plan.nextFollowUpDate || null,
       doseChips,
       overdue: overdueBanner(doseChips, today),
       actionDose: bundle.actionDoses[0] || null,
@@ -166,4 +177,24 @@ function doseText(task, plan) {
     acre: "",
     next_dose_date: "",
   }).trim();
+}
+
+/** All dose tasks → id + filled WhatsApp text, for tapping D1…Dn chips. */
+async function doseTaskMeta(plans) {
+  const ids = plans.map((plan) => plan._id);
+  const out = new Map();
+  if (!ids.length) return out;
+  const tasks = await DoseTask.find({ cropPlanId: { $in: ids } })
+    .select("cropPlanId doseNo snapshot")
+    .lean();
+  const plansById = new Map(plans.map((plan) => [String(plan._id), plan]));
+  for (const task of tasks) {
+    const key = String(task.cropPlanId);
+    if (!out.has(key)) out.set(key, new Map());
+    out.get(key).set(Number(task.doseNo) || 0, {
+      id: task._id,
+      message: doseText(task, plansById.get(key)),
+    });
+  }
+  return out;
 }
