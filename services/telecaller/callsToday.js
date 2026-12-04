@@ -52,7 +52,7 @@ export async function callsToday(filter = "all") {
 
   query = doseCropsSince(query);
   const [rows, pendingCount] = await Promise.all([
-    CropPlan.find(query).sort({ dispatchDate: 1, farmerName: 1 }).limit(200).lean(),
+    CropPlan.find(query).sort({ dispatchDate: 1, farmerName: 1 }).lean(),
     CropPlan.countDocuments(query),
   ]);
   const doseByPlan = await actionDoses(rows, today);
@@ -84,7 +84,8 @@ export async function callsToday(filter = "all") {
     return new Date(a.dispatchDate || 0) - new Date(b.dispatchDate || 0);
   });
 
-  return { pendingCount, cards };
+  // pendingCount is full DB match; cards is the full list (no artificial 200 cap).
+  return { pendingCount, cards, returnedCount: cards.length };
 }
 
 async function actionDoses(plans, today) {
