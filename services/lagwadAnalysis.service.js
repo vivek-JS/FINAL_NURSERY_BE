@@ -8,7 +8,11 @@ import {
   aggregateSlotDispatchStats,
   getSlotDispatchStats,
 } from "../utility/slotDispatchStats.js";
-import { getSecondaryShedLinesForSlots } from "./secondaryShedSlotStock.service.js";
+import { getSlotWindowsByIds } from "../utility/findDeliverySlot.js";
+import {
+  getSecondaryShedLinesByLagwadYear,
+  getSecondaryShedLinesForSlots,
+} from "./secondaryShedSlotStock.service.js";
 
 export const MONTH_ORDER = [
   "January",
@@ -45,6 +49,22 @@ const compareNullable = (a, b, dir) => {
   if (b == null) return -1;
   return dir === "asc" ? a - b : b - a;
 };
+
+/**
+ * Slot-linked rows plus rows whose lagwad day or ready day is in the selected year.
+ * A December approval stays on the 2026 table and also appears on 2027.
+ */
+export function mergeLagwadLines(slotLines, yearLines) {
+  const seen = new Set();
+  const out = [];
+  for (const line of [...(slotLines || []), ...(yearLines || [])]) {
+    const key = String(line?.secondaryInwardId || "");
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(line);
+  }
+  return out;
+}
 
 /** Default: latest lagwad first; tie-break by ready date then inward id. */
 export function sortLagwadLines(
@@ -300,14 +320,14 @@ export async function getLagwadAnalysis({
   // Legacy FE sent metaOnly on first paint; full-year loads must always include lines.
   const skipHeavyLoad =
     metaOnly && (monthFilter.length > 0 || slotFilter.length > 0);
-  if (skipHeavyLoad || !selected.length) return base;
+  if (skipHeavyLoad) return base;
 
   const slotObjectIds = selected
     .map((s) => s._id)
     .filter((id) => id && mongoose.isValidObjectId(String(id)))
     .map((id) => new mongoose.Types.ObjectId(String(id)));
 
-  const [orders, lines, rollLogs, rolledInOrders] = await Promise.all([
+  const [orders, slotLines, yearLines, rollLogs, rolledInOrders] = await Promise.all([
     Order.find({
       bookingSlot: { $in: slotObjectIds },
       orderStatus: { $nin: ["CANCELLED", "REJECTED"] },
@@ -318,6 +338,11 @@ export async function getLagwadAnalysis({
       )
       .lean(),
     getSecondaryShedLinesForSlots(slotObjectIds),
+    getSecondaryShedLinesByLagwadYear({
+      plantId,
+      subtypeId,
+      year: yearNum,
+    }),
     SlotReadyRollLog.find({
       $or: [
         { targetSlotId: { $in: slotObjectIds } },
@@ -330,6 +355,7 @@ export async function getLagwadAnalysis({
     aggregateRolledInOrders(slotObjectIds),
   ]);
 
+  const lines = mergeLagwadLines(slotLines, yearLines);
   const statsBySlot = aggregateSlotDispatchStats(orders);
 
   const linesBySlot = new Map();
@@ -406,10 +432,21 @@ export async function getLagwadAnalysis({
   });
 
   const slotLabelById = new Map(slotPayload.map((s) => [s._id, s.label]));
+  const missingSlotIds = [
+    ...new Set(lines.map((line) => line.slotId).filter((id) => id && !slotLabelById.has(id))),
+  ];
+  if (missingSlotIds.length) {
+    const windows = await getSlotWindowsByIds(missingSlotIds);
+    for (const [id, window] of windows) {
+      if (window?.startDay && window?.endDay) {
+        slotLabelById.set(id, `${window.startDay} – ${window.endDay}`);
+      }
+    }
+  }
   const enrichedLines = sortLagwadLines(
     lines.map((line) => ({
       ...line,
-      slotLabel: slotLabelById.get(line.slotId) || "",
+      slotLabel: slotLabelById.get(line.slotId) || (line.slotId ? "" : "No booking slot"),
     })),
     { sortBy, sortDir }
   );

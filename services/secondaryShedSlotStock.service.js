@@ -512,6 +512,38 @@ export function buildSecondaryInwardLine(si, po, batchLean, todayStart) {
   };
 }
 
+function linesFromPlantOutwards(pos, includeSi) {
+  const todayStart = moment().startOf("day");
+  const lines = [];
+
+  for (const po of pos || []) {
+    const batchLean = po.batchId && typeof po.batchId === "object" ? po.batchId : null;
+    const batchIdStr = batchLean?._id ? String(batchLean._id) : String(po.batchId || "");
+    const labels = plantSubtypeLabels(batchLean);
+
+    for (const si of po.secondaryInward || []) {
+      if (!includeSi(si)) continue;
+      const slotKey = si.linkedBookingSlotId ? String(si.linkedBookingSlotId) : "";
+      lines.push({
+        ...buildSecondaryInwardLine(si, po, batchLean, todayStart),
+        slotId: slotKey,
+        batchId: batchIdStr,
+        batchNumber: batchLean?.batchNumber ?? batchIdStr,
+        plantLabel: labels.plantLabel,
+        subtypeLabel: labels.subtypeLabel,
+      });
+    }
+  }
+
+  return lines;
+}
+
+const outwardBatchPopulate = {
+  path: "batchId",
+  select: BATCH_SELECT,
+  populate: { path: "plantCmsId", select: "name subtypes" },
+};
+
 /**
  * Flat lagwad lines across many booking slots, each tagged with its slotId.
  * One PlantOutward query for the whole selection (month / multi-slot analysis).
@@ -526,36 +558,81 @@ export async function getSecondaryShedLinesForSlots(slotIds) {
   const pos = await PlantOutward.find({
     "secondaryInward.linkedBookingSlotId": { $in: oids },
   })
-    .populate({
-      path: "batchId",
-      select: BATCH_SELECT,
-      populate: { path: "plantCmsId", select: "name subtypes" },
-    })
+    .populate(outwardBatchPopulate)
     .lean();
 
-  const todayStart = moment().startOf("day");
-  const lines = [];
+  return linesFromPlantOutwards(pos, (si) =>
+    wanted.has(si.linkedBookingSlotId ? String(si.linkedBookingSlotId) : "")
+  );
+}
 
-  for (const po of pos) {
-    const batchLean = po.batchId && typeof po.batchId === "object" ? po.batchId : null;
-    const batchIdStr = batchLean?._id ? String(batchLean._id) : String(po.batchId || "");
-    const labels = plantSubtypeLabels(batchLean);
+const IST_SHIFT_MS = (5 * 60 + 30) * 60 * 1000;
 
-    for (const si of po.secondaryInward || []) {
-      const slotKey = si.linkedBookingSlotId ? String(si.linkedBookingSlotId) : "";
-      if (!wanted.has(slotKey)) continue;
-      lines.push({
-        ...buildSecondaryInwardLine(si, po, batchLean, todayStart),
-        slotId: slotKey,
-        batchId: batchIdStr,
-        batchNumber: batchLean?.batchNumber ?? batchIdStr,
-        plantLabel: labels.plantLabel,
-        subtypeLabel: labels.subtypeLabel,
-      });
-    }
-  }
+/** UTC calendar year of a stored lagwad day (UTC-midnight dates stay on that day). */
+export function lagwadDateInUtcYear(value, year) {
+  const ts = new Date(value).getTime();
+  if (!Number.isFinite(ts)) return false;
+  return new Date(ts).getUTCFullYear() === Number(year);
+}
 
-  return lines;
+/** IST calendar year, so a ready instant just before UTC midnight still counts as the next day. */
+export function calendarYearInIst(value) {
+  const ts = new Date(value).getTime();
+  if (!Number.isFinite(ts)) return null;
+  return new Date(ts + IST_SHIFT_MS).getUTCFullYear();
+}
+
+/**
+ * A row belongs on the analysis year when the lagwad day is in that year,
+ * or the ready day is (December lagwad → January next year).
+ */
+export function secondaryInwardVisibleInYear(si, year) {
+  const yearNum = Number(year);
+  if (!si || !Number.isFinite(yearNum)) return false;
+  if (calendarYearInIst(si.secondaryInwardDate) === yearNum) return true;
+  if (si.expectedReadyDate && calendarYearInIst(si.expectedReadyDate) === yearNum) return true;
+  if (!si.expectedReadyDate && calendarYearInIst(si.dateOfDispatch) === yearNum) return true;
+  return false;
+}
+
+/**
+ * Lagwad rows for one plant/subtype that belong on this analysis year:
+ * lagwad day in the year, or ready day in the year (so 2027 shows a December lagwad).
+ */
+export async function getSecondaryShedLinesByLagwadYear({ plantId, subtypeId, year }) {
+  const yearNum = Number(year);
+  if (!Number.isFinite(yearNum)) return [];
+  if (!mongoose.isValidObjectId(String(plantId || ""))) return [];
+  if (!mongoose.isValidObjectId(String(subtypeId || ""))) return [];
+
+  const batches = await DispatchBatch.find({
+    plantCmsId: new mongoose.Types.ObjectId(String(plantId)),
+    plantSubtypeId: new mongoose.Types.ObjectId(String(subtypeId)),
+  })
+    .select("_id")
+    .lean();
+  if (!batches.length) return [];
+
+  // One day of slack so an IST midnight stored as the previous UTC evening is still found.
+  const start = new Date(Date.UTC(yearNum, 0, 1) - 24 * 60 * 60 * 1000);
+  const end = new Date(Date.UTC(yearNum + 1, 0, 1) + 24 * 60 * 60 * 1000);
+  const inWindow = { $gte: start, $lt: end };
+  const pos = await PlantOutward.find({
+    batchId: { $in: batches.map((b) => b._id) },
+    secondaryInward: {
+      $elemMatch: {
+        $or: [
+          { secondaryInwardDate: inWindow },
+          { expectedReadyDate: inWindow },
+          { dateOfDispatch: inWindow },
+        ],
+      },
+    },
+  })
+    .populate(outwardBatchPopulate)
+    .lean();
+
+  return linesFromPlantOutwards(pos, (si) => secondaryInwardVisibleInYear(si, yearNum));
 }
 
 /**
