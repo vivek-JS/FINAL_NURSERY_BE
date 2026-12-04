@@ -1017,6 +1017,15 @@ server.use(errorHandler);
 
 (async () => {
   try {
+    const { initOpsHomeIntelligenceCron } = await import("./jobs/opsHomeIntelligenceCron.js");
+    initOpsHomeIntelligenceCron();
+  } catch (e) {
+    console.error("[ops-home] Failed to init intelligence cron:", e?.message || e);
+  }
+})();
+
+(async () => {
+  try {
     const { initFinanceCronJobs } = await import("./jobs/financeCronJobs.js");
     await initFinanceCronJobs();
   } catch (e) {

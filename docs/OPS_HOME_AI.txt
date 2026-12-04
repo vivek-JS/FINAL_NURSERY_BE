@@ -1,0 +1,58 @@
+Ops Home AI — wording only
+==========================
+
+The dashboard rules decide every alert. OpenRouter may shorten a line.
+It must not invent a crop, a count, a farmer, or a cancel reason.
+
+Call
+----
+POST https://openrouter.ai/api/v1/chat/completions
+Model: OPENROUTER_MODEL, default openrouter/free
+Key: OPENROUTER_API_KEY (backend env only, never commit it)
+Temperature: 0.2
+Timeout: 45 seconds, one retry if the reply is not JSON
+Headers: HTTP-Referer https://erp.rambiotechplants.com, X-Title Ram Live Ops
+
+GET /api/v1/order/ops-home waits about 1.5 seconds. On timeout it returns the rules.
+The cron (OPS_HOME_INTEL_CRON, default every 3 hours IST, only when
+OPS_HOME_INTEL_CRON_ENABLED=true) runs the full pass and stores the wording for 3 hours.
+WhatsApp is sent only when both WHATSAPP_ALERTS_ENABLED and OPS_HOME_INTEL_WHATSAPP are true.
+
+Brief
+-----
+Today, selected dates, dispatched plants and orders, secondary-out plants and orders,
+bookings by variety with order count and advance order count, sowing overdue / today / future
+by variety (sowing-allowed crops only), cancelled by variety with the reason copied as written,
+attendance workers, then one RULE LINE per alert.
+
+Each rule line carries kind, plant id, subtype id, bucket, section, plants, orders,
+reason, gap days, up to 3 farmer names, and the rule text.
+
+Reply
+-----
+One JSON object, no markdown:
+
+  {"lines":[{"kind","plantId","subtypeId","bucket","section","text"}]}
+
+Merge
+-----
+Replace text only when kind, plant, subtype, bucket, and section match a rule line.
+Keep a rule line the model drops.
+Drop a kind the rules did not emit.
+If the new text loses the plant count, the cancel reason, or the gap days, keep the rule text.
+alertSource is "ai" only when at least one line was rewritten. Otherwise "rules".
+
+Kinds
+-----
+sowing                 overdue or due today, sowing-allowed varieties only
+ready_sowing_booked    Ready / Ready Fresh / Ready Pingat (or readyPlants), not dispatched
+ready_gap_far          ready date outside -12/+3 days, Papaya +/-40
+ready_cover_late       ready stock, delivery day passed, not dispatched. Rope mothi.
+sowing_cover_late      normal sowing covered, delivery passed, not dispatched. Make komb.
+sowing_partial         partial cover, sowing not finished
+sowing_leftover        leftover from an incomplete sow
+dispatched_unsown      dispatched, sowing-allowed, no sowing and no excess
+cancelled              cancel or temporary cancel that day, reason copied verbatim
+delivery_open          delivery in the selected days, still not dispatched
+dispatched_no_out      dispatched that day, secondary out not recorded
+attendance             Gad, Primary, or Machine reported nobody today

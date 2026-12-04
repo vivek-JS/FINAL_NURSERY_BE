@@ -3,18 +3,23 @@ import Farmer from "../models/farmer.model.js";
 import User from "../models/user.model.js";
 import PlantCms from "../models/plantCms.model.js";
 import PlantOutward from "../models/plantOutward.model.js";
+import SowingEntry from "../models/sowingEntry.model.js";
 import GadVillageAttendance from "../models/gadVillageAttendance.model.js";
 import { getIstTodayYmd, istDayBoundsFromYmd, parseYmdRange, ORDER_EXCLUDED_STATUSES } from "../utility/istOrderDateStats.js";
 import {
+  applySowingNames,
   buildAlerts,
   buildAttendance,
   buildBookings,
+  buildCancelled,
   buildCapacity,
   buildDispatch,
   buildSecondaryOut,
   buildSowing,
   viewOrder,
 } from "../utility/opsHome.js";
+import { askOpsHomeOpenRouter, buildOpsHomeBrief, mergeOpsHomeAlerts } from "../utility/opsHomeAskBrief.js";
+import { readOpsHomeIntel, saveOpsHomeIntel } from "../utility/opsHomeIntelCache.js";
 
 const ORDER_FIELDS = [
   "orderId",
@@ -32,8 +37,15 @@ const ORDER_FIELDS = [
   "sowingDone",
   "sowingDoneAt",
   "sowingPartialCover.at",
+  "sowingPartialCover.plants",
   "sowingCoverSources.sowingDate",
   "sowingCoverSources.batchId",
+  "sowingCoverSources.plantReadyDate",
+  "sowingCoverSources.offsetDays",
+  "sowingCoverSources.plants",
+  "sowingCoverSources.requestNumber",
+  "sowingCoverSources.sowingRequestId",
+  "leftoverFromIncomplete",
   "sowingDispatchFrom.sowingDate",
   "sowingDispatchFrom.batchId",
   "sowBatchLinks.batchId",
@@ -41,6 +53,8 @@ const ORDER_FIELDS = [
   "dispatchHistory.quantity",
   "statusChanges.newStatus",
   "statusChanges.createdAt",
+  "statusChanges.reason",
+  "statusChanges.notes",
   "plantLineItems.plantName",
   "plantLineItems.plantSubtype",
   "plantLineItems.plantNameSnapshot",
@@ -54,7 +68,40 @@ const LIST_CAP = 120;
 
 function capList(pack) {
   const list = pack.list || [];
-  return { ...pack, list: list.slice(0, LIST_CAP), truncated: list.length > LIST_CAP };
+  return { ...pack, list: list.slice(0, LIST_CAP).map(publicOrder), truncated: list.length > LIST_CAP };
+}
+
+function capVarieties(rows) {
+  return (rows || []).map((row) => ({ ...row, list: (row.list || []).slice(0, LIST_CAP).map(publicOrder) }));
+}
+
+function publicOrder(row) {
+  return {
+    id: row.id,
+    orderId: row.orderId,
+    farmerName: row.farmerName,
+    plantId: row.plantId,
+    subtypeId: row.subtypeId,
+    plantName: row.plantName,
+    subtypeName: row.subtypeName,
+    plants: row.plants,
+    status: row.status,
+    advance: row.advance,
+    advanceAmount: row.advanceAmount,
+    sowBy: row.sowBy,
+    deliveryYmd: row.deliveryYmd,
+    dispatched: row.dispatched,
+    out: row.out,
+    cancelReason: row.cancelReason || "",
+    cancelTag: row.cancelTag || "",
+  };
+}
+
+function publicAlerts(alerts) {
+  return (alerts || []).map((row) => ({
+    ...row,
+    list: (row.list || []).slice(0, LIST_CAP).map(publicOrder),
+  }));
 }
 
 async function nameMaps(orders) {
@@ -153,47 +200,133 @@ async function plantsByKey() {
   return map;
 }
 
+async function sowingAllowedPlantIds() {
+  const map = await plantsByKey();
+  const ids = new Set();
+  for (const [key, value] of map) {
+    if (value.sowingAllowed) ids.add(key.split("|")[0]);
+  }
+  return [...ids];
+}
+
+async function loadSowingEntries(rows) {
+  const batchIds = new Set();
+  const requestNumbers = new Set();
+  const requestIds = new Set();
+  for (const row of rows) {
+    for (const cover of row.covers || []) {
+      if (cover.batchId) batchIds.add(cover.batchId);
+      if (cover.requestNumber) requestNumbers.add(cover.requestNumber);
+      if (cover.sowingRequestId) requestIds.add(cover.sowingRequestId);
+    }
+  }
+  const or = [];
+  if (batchIds.size) or.push({ sourceBatchId: { $in: [...batchIds] } });
+  if (requestNumbers.size) or.push({ requestNumber: { $in: [...requestNumbers] } });
+  if (requestIds.size) or.push({ sowingRequestId: { $in: [...requestIds] } });
+  if (!or.length) return [];
+  return SowingEntry.find({ $or: or })
+    .select("sowingName readyPlants sourceBatchId requestNumber sowingRequestId")
+    .limit(2000)
+    .lean();
+}
+
+async function phraseAlerts(brief, rules, timeoutMs, cacheKey) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let lines = await askOpsHomeOpenRouter(brief, controller.signal);
+    if (!lines) lines = await askOpsHomeOpenRouter(brief, controller.signal);
+    if (!lines) return null;
+    const merged = mergeOpsHomeAlerts(rules, lines);
+    if (merged.alertSource === "ai") saveOpsHomeIntel(cacheKey, lines, "ai");
+    return merged;
+  } catch (error) {
+    if (error?.name !== "AbortError") console.error("[ops-home] openrouter", error?.message || error);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function shiftYmd(ymd, days) {
   const date = new Date(`${ymd}T12:00:00+05:30`);
   date.setUTCDate(date.getUTCDate() + days);
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(date);
 }
 
-export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd() } = {}) {
+export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(), aiTimeoutMs = 1500 } = {}) {
   const range = parseYmdRange(startDate || today, endDate || startDate || today);
   if (range.error) return { error: range.error, statusCode: 400 };
 
   const open = { orderStatus: { $nin: ORDER_EXCLUDED_STATUSES } };
+  const notGone = { orderStatus: { $nin: [...ORDER_EXCLUDED_STATUSES, "DISPATCHED", "COMPLETED"] } };
   const sowFrom = istDayBoundsFromYmd(shiftYmd(today, -200)).start;
   const sowTo = istDayBoundsFromYmd(shiftYmd(today, 220)).end;
+  const allowedPlantIds = await sowingAllowedPlantIds();
+  const sowPlant = allowedPlantIds.length ? { plantName: { $in: allowedPlantIds } } : { plantName: { $in: [] } };
   const started = Date.now();
-  const [dispatchedOrders, bookingOrders, sowingOrders, attendanceRecords, outwardLines] = await Promise.all([
-    Order.find({
-      statusChanges: {
-        $elemMatch: {
-          newStatus: "DISPATCHED",
-          createdAt: { $gte: range.rangeStart, $lte: range.rangeEnd },
+  const [dispatchedOrders, bookingOrders, sowingOrders, coveredOrders, cancelledOrders, deliveryOrders, attendanceRecords, outwardLines] =
+    await Promise.all([
+      Order.find({
+        statusChanges: {
+          $elemMatch: {
+            newStatus: "DISPATCHED",
+            createdAt: { $gte: range.rangeStart, $lte: range.rangeEnd },
+          },
         },
-      },
-    })
-      .select(ORDER_FIELDS)
-      .limit(3000)
-      .lean(),
-    Order.find({ ...open, orderBookingDate: { $gte: range.rangeStart, $lte: range.rangeEnd } })
-      .select(ORDER_FIELDS)
-      .limit(3000)
-      .lean(),
-    Order.find({
-      sowingDone: { $ne: true },
-      deliveryDate: { $gte: sowFrom, $lte: sowTo },
-      orderStatus: { $nin: [...ORDER_EXCLUDED_STATUSES, "DISPATCHED", "COMPLETED"] },
-    })
-      .select(ORDER_FIELDS)
-      .limit(3000)
-      .lean(),
-    GadVillageAttendance.find({ status: "approved", date: today }).select("section totalWorkers villages").lean(),
-    secondaryOutLines(range),
-  ]);
+      })
+        .select(ORDER_FIELDS)
+        .limit(3000)
+        .lean(),
+      Order.find({ ...open, orderBookingDate: { $gte: range.rangeStart, $lte: range.rangeEnd } })
+        .select(ORDER_FIELDS)
+        .limit(3000)
+        .lean(),
+      Order.find({
+        ...notGone,
+        ...sowPlant,
+        sowingDone: { $ne: true },
+        deliveryDate: { $gte: sowFrom, $lte: sowTo },
+      })
+        .select(ORDER_FIELDS)
+        .limit(3000)
+        .lean(),
+      Order.find({
+        ...notGone,
+        ...sowPlant,
+        deliveryDate: { $gte: sowFrom, $lte: sowTo },
+        $or: [
+          { sowingDone: true },
+          { "sowingCoverSources.0": { $exists: true } },
+          { "sowingPartialCover.0": { $exists: true } },
+          { leftoverFromIncomplete: true },
+        ],
+      })
+        .select(ORDER_FIELDS)
+        .limit(1500)
+        .lean(),
+      Order.find({
+        statusChanges: {
+          $elemMatch: {
+            newStatus: { $in: ["CANCELLED", "TEMPORARY_CANCELLED"] },
+            createdAt: { $gte: range.rangeStart, $lte: range.rangeEnd },
+          },
+        },
+      })
+        .select(ORDER_FIELDS)
+        .limit(1500)
+        .lean(),
+      Order.find({
+        ...notGone,
+        deliveryDate: { $gte: range.rangeStart, $lte: range.rangeEnd },
+      })
+        .select(ORDER_FIELDS)
+        .limit(1500)
+        .lean(),
+      GadVillageAttendance.find({ status: "approved", date: today }).select("section totalWorkers villages").lean(),
+      secondaryOutLines(range),
+    ]);
   const queried = Date.now();
   const outwardOrderIds = [...new Set(outwardLines.map((line) => String(line.orderId || "")).filter(Boolean))];
   const known = new Set(dispatchedOrders.map((order) => String(order._id)));
@@ -201,7 +334,15 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
   const outwardOrders = missingOutIds.length
     ? await Order.find({ _id: { $in: missingOutIds } }).select(ORDER_FIELDS).limit(3000).lean()
     : [];
-  const names = await nameMaps([...dispatchedOrders, ...outwardOrders, ...bookingOrders, ...sowingOrders]);
+  const names = await nameMaps([
+    ...dispatchedOrders,
+    ...outwardOrders,
+    ...bookingOrders,
+    ...sowingOrders,
+    ...coveredOrders,
+    ...cancelledOrders,
+    ...deliveryOrders,
+  ]);
   const day = { start: range.startYmd, end: range.endYmd };
   const outwardViews = new Map(decorate([...dispatchedOrders, ...outwardOrders], names, {}).map((row) => [row.id, row]));
   const outPack = buildSecondaryOut(
@@ -216,9 +357,51 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
   const dispatch = buildDispatch(decorate(dispatchedOrders, names, day), outPack.list);
   const bookings = buildBookings(decorate(bookingOrders, names, {}));
   const sowing = buildSowing(decorate(sowingOrders, names, {}), today);
+  const coveredViews = decorate(coveredOrders, names, {});
+  const namedCovered = applySowingNames(coveredViews, await loadSowingEntries(coveredViews));
+  const cancelled = buildCancelled(decorate(cancelledOrders, names, day).filter((row) => row.cancelTag));
   const attendance = buildAttendance(attendanceRecords);
   const capacity = buildCapacity([]);
-  const alerts = buildAlerts({ sowing, dispatch, attendance, capacity, bookings, today });
+  const dispatchedUnsown = dispatch.dispatched.list.filter((row) => row.sowingAllowed);
+  const rules = buildAlerts({
+    sowing,
+    dispatch,
+    attendance,
+    today,
+    covered: namedCovered,
+    dispatchedUnsown,
+    cancelled,
+    deliveryOpen: decorate(deliveryOrders, names, {}),
+  });
+  let alerts = rules;
+  let alertSource = "rules";
+  const brief = buildOpsHomeBrief({
+    today,
+    startDate: range.startYmd,
+    endDate: range.endYmd,
+    dispatch,
+    bookings,
+    sowing,
+    attendance,
+    cancelled,
+    alerts: rules,
+  });
+  const cacheKey = `${range.startYmd}|${range.endYmd}`;
+  if (aiTimeoutMs > 0 && process.env.OPENROUTER_API_KEY) {
+    const phrased = await phraseAlerts(brief, rules, aiTimeoutMs, cacheKey);
+    if (phrased) {
+      alerts = phrased.alerts;
+      alertSource = phrased.alertSource;
+    }
+  }
+  if (alertSource !== "ai") {
+    const stored = readOpsHomeIntel(cacheKey);
+    if (stored?.lines?.length) {
+      const merged = mergeOpsHomeAlerts(rules, stored.lines);
+      alerts = merged.alerts;
+      alertSource = merged.alertSource;
+    }
+  }
   console.log(
     "[ops-home]",
     Date.now() - started,
@@ -232,7 +415,11 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
     "booking",
     bookingOrders.length,
     "sowing",
-    sowingOrders.length
+    sowingOrders.length,
+    "cancelled",
+    cancelled.orders,
+    "source",
+    alertSource
   );
 
   return {
@@ -240,8 +427,8 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
       today,
       startDate: range.startYmd,
       endDate: range.endYmd,
-      alerts,
-      alertSource: "rules",
+      alerts: publicAlerts(alerts),
+      alertSource,
       dispatch: {
         dispatched: capList(dispatch.dispatched),
         sowing: capList(dispatch.sowing),
@@ -251,15 +438,22 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
       },
       bookings: {
         ...bookings,
-        list: bookings.list.slice(0, LIST_CAP),
+        list: bookings.list.slice(0, LIST_CAP).map(publicOrder),
         truncated: bookings.list.length > LIST_CAP,
-        varieties: bookings.varieties.map((row) => ({ ...row, list: row.list.slice(0, LIST_CAP) })),
+        varieties: capVarieties(bookings.varieties),
+      },
+      cancelled: {
+        orders: cancelled.orders,
+        plants: cancelled.plants,
+        list: cancelled.list.slice(0, LIST_CAP).map(publicOrder),
+        truncated: cancelled.list.length > LIST_CAP,
+        varieties: capVarieties(cancelled.varieties),
       },
       attendance,
       sowing: {
-        overdue: capList(sowing.overdue),
-        today: capList(sowing.today),
-        future: capList(sowing.future),
+        overdue: { ...capList(sowing.overdue), varieties: capVarieties(sowing.overdue.varieties) },
+        today: { ...capList(sowing.today), varieties: capVarieties(sowing.today.varieties) },
+        future: { ...capList(sowing.future), varieties: capVarieties(sowing.future.varieties) },
       },
       capacity,
     },

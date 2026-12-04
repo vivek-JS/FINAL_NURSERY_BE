@@ -5,12 +5,15 @@ import {
   buildAlerts,
   buildAttendance,
   buildBookings,
+  buildCancelled,
   buildCapacity,
   buildDispatch,
   buildSecondaryOut,
   buildSowing,
   hasAdvance,
+  isAlreadyReadySowingName,
   orderIsDispatched,
+  readyGapFar,
   sowingBucket,
   viewOrder,
 } from "../utility/opsHome.js";
@@ -18,7 +21,10 @@ import {
 const today = "2026-12-03";
 
 function order(partial) {
-  return viewOrder(partial.raw, partial.names, partial.readyDays || 0, partial.batches || new Map(), partial.day || {});
+  return viewOrder(partial.raw, partial.names, partial.readyDays || 0, partial.batches || new Map(), {
+    ...(partial.day || {}),
+    sowingAllowed: partial.sowingAllowed === true || partial.day?.sowingAllowed === true,
+  });
 }
 
 test("dispatched is the status change and out is secondary outward", () => {
@@ -107,17 +113,21 @@ test("attendance is workforce by section with no expected total", () => {
   assert.equal(sections[0].villages[0].villageName, "Vishalgad");
 });
 
-test("sowing splits overdue, today, and future", () => {
+test("sowing splits overdue, today, and future for sowing-allowed varieties only", () => {
   const rows = [
-    order({ raw: { _id: "o", orderStatus: "ACCEPTED", numberOfPlants: 100, deliveryDate: "2026-10-17" }, names: { plantName: "Papaya", subtypeName: "Pandurang" }, readyDays: 0 }),
-    order({ raw: { _id: "t", orderStatus: "ACCEPTED", numberOfPlants: 40, deliveryDate: today }, names: { plantName: "Chili", subtypeName: "Taiwan" } }),
-    order({ raw: { _id: "f", orderStatus: "ACCEPTED", numberOfPlants: 70, deliveryDate: "2026-12-07" }, names: { plantName: "Watermelon", subtypeName: "Impact" } }),
-    order({ raw: { _id: "d", orderStatus: "DISPATCHED", numberOfPlants: 9, deliveryDate: "2026-10-01" }, names: { plantName: "Papaya", subtypeName: "X" } }),
+    order({ raw: { _id: "o", orderStatus: "ACCEPTED", numberOfPlants: 100, deliveryDate: "2026-10-17", plantName: "pap", plantSubtype: "pan" }, names: { plantName: "Papaya", subtypeName: "Pandurang" }, readyDays: 0, sowingAllowed: true }),
+    order({ raw: { _id: "t", orderStatus: "ACCEPTED", numberOfPlants: 40, deliveryDate: today, plantName: "chi", plantSubtype: "tai" }, names: { plantName: "Chili", subtypeName: "Taiwan" }, sowingAllowed: true }),
+    order({ raw: { _id: "f", orderStatus: "ACCEPTED", numberOfPlants: 70, deliveryDate: "2026-12-07", plantName: "mel", plantSubtype: "imp" }, names: { plantName: "Watermelon", subtypeName: "Impact" }, sowingAllowed: true }),
+    order({ raw: { _id: "d", orderStatus: "DISPATCHED", numberOfPlants: 9, deliveryDate: "2026-10-01" }, names: { plantName: "Papaya", subtypeName: "X" }, sowingAllowed: true }),
+    order({ raw: { _id: "ban", orderStatus: "ACCEPTED", numberOfPlants: 900, deliveryDate: "2026-10-01", plantName: "ban", plantSubtype: "g9" }, names: { plantName: "Banana", subtypeName: "G9" } }),
   ];
   const sowing = buildSowing(rows, today);
   assert.equal(sowing.overdue.plants, 100);
   assert.equal(sowing.today.plants, 40);
   assert.equal(sowing.future.plants, 70);
+  assert.equal(sowing.overdue.varieties.length, 1);
+  assert.equal(sowing.overdue.varieties[0].subtypeName, "Pandurang");
+  assert.equal(sowing.overdue.list.some((row) => row.plantName === "Banana"), false);
   assert.equal(sowingBucket("2026-12-04", today), "future");
 });
 
@@ -136,6 +146,7 @@ test("capacity is variety rows and alerts grow past four", () => {
       order({
         raw: { _id: String(index), orderStatus: "ACCEPTED", numberOfPlants: 1000, deliveryDate: "2026-11-01", plantName: "p", plantSubtype: name },
         names: { plantName: "Papaya", subtypeName: name },
+        sowingAllowed: true,
       })
     ),
     today
@@ -150,4 +161,148 @@ test("capacity is variety rows and alerts grow past four", () => {
   });
   assert.ok(alerts.length > 4);
   assert.ok(alerts.every((line) => line.text.includes("Sowing overdue") || line.text.includes("none reported")));
+  assert.equal(alerts.some((line) => line.kind === "capacity" || line.kind === "out"), false);
+});
+
+function covered(name, extra = {}) {
+  return order({
+    raw: {
+      _id: extra.id || name,
+      orderStatus: extra.status || "ACCEPTED",
+      numberOfPlants: extra.plants || 1000,
+      deliveryDate: extra.delivery || "2026-12-20",
+      plantName: extra.plantId || "p",
+      plantSubtype: extra.subtypeId || "s",
+      sowingDone: extra.sowingDone === true,
+      sowingCoverSources: [
+        {
+          batchId: "b1",
+          plants: extra.plants || 1000,
+          plantReadyDate: extra.ready || "2026-12-18",
+          sowingName: name,
+          readyPlants: extra.readyPlants === true,
+        },
+      ],
+    },
+    names: { farmerName: "Patil", plantName: extra.plant || "Papaya", subtypeName: "Taiwan" },
+    sowingAllowed: true,
+  });
+}
+
+test("ready fresh and ready pingat warn when not dispatched, plain fresh does not", () => {
+  assert.equal(isAlreadyReadySowingName("Ready Fresh"), true);
+  assert.equal(isAlreadyReadySowingName("Ready pingat"), true);
+  assert.equal(isAlreadyReadySowingName("Fresh"), false);
+  const alerts = buildAlerts({
+    sowing: buildSowing([], today),
+    dispatch: buildDispatch([]),
+    attendance: buildAttendance([{ section: "secondary", totalWorkers: 1 }, { section: "primary", totalWorkers: 1 }, { section: "machine", totalWorkers: 1 }]),
+    covered: [covered("Ready Fresh"), covered("Ready pingat", { id: "ping" }), covered("Fresh", { id: "fresh" })],
+    today,
+  });
+  const booked = alerts.filter((line) => line.kind === "ready_sowing_booked");
+  assert.equal(booked.length, 1);
+  assert.match(booked[0].text, /Rope mothi/i);
+  assert.equal(alerts.some((line) => line.text.includes("Fresh") && line.kind === "ready_sowing_booked"), false);
+});
+
+test("ready date far from delivery warns, and a date inside the window does not", () => {
+  assert.equal(readyGapFar(-49, "Papaya"), true);
+  assert.equal(readyGapFar(-19, "Watermelon"), true);
+  assert.equal(readyGapFar(-2, "Papaya"), false);
+  const far = covered("07 Nov", { ready: "2026-11-01", delivery: "2026-12-20", plant: "Watermelon" });
+  const near = covered("07 Nov", { id: "near", ready: "2026-12-18", delivery: "2026-12-20" });
+  const alerts = buildAlerts({
+    sowing: buildSowing([], today),
+    dispatch: buildDispatch([]),
+    attendance: buildAttendance([{ section: "secondary", totalWorkers: 1 }, { section: "primary", totalWorkers: 1 }, { section: "machine", totalWorkers: 1 }]),
+    covered: [far, near],
+    today,
+  });
+  const gaps = alerts.filter((line) => line.kind === "ready_gap_far");
+  assert.equal(gaps.length, 1);
+  assert.match(gaps[0].text, /Watermelon/);
+});
+
+test("dispatched with no sowing and no excess warns, excess cover does not", () => {
+  const bare = order({
+    raw: {
+      _id: "bare",
+      orderStatus: "DISPATCHED",
+      numberOfPlants: 800,
+      plantName: "chi",
+      plantSubtype: "tai",
+      statusChanges: [{ newStatus: "DISPATCHED", createdAt: new Date("2026-12-03T10:00:00+05:30") }],
+    },
+    names: { farmerName: "Sawant", plantName: "Chili", subtypeName: "Taiwan" },
+    sowingAllowed: true,
+    day: { start: today, end: today },
+  });
+  const excess = covered("07 Nov", { id: "ex", status: "DISPATCHED", plants: 500 });
+  const alerts = buildAlerts({
+    sowing: buildSowing([], today),
+    dispatch: buildDispatch([]),
+    attendance: buildAttendance([{ section: "secondary", totalWorkers: 1 }, { section: "primary", totalWorkers: 1 }, { section: "machine", totalWorkers: 1 }]),
+    dispatchedUnsown: [bare, excess],
+    today,
+  });
+  const lines = alerts.filter((line) => line.kind === "dispatched_unsown");
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].plants, 800);
+  assert.match(lines[0].text, /may be short/);
+});
+
+test("cancelled groups by variety and keeps the reason, rejected is not a cancel", () => {
+  const day = { start: today, end: today };
+  const cancelled = order({
+    raw: {
+      _id: "c1",
+      numberOfPlants: 400,
+      plantName: "p",
+      plantSubtype: "a",
+      statusChanges: [{ newStatus: "CANCELLED", reason: "", notes: "farmer refused", createdAt: new Date("2026-12-03T09:00:00+05:30") }],
+    },
+    names: { farmerName: "More", plantName: "Papaya", subtypeName: "Taiwan" },
+    day,
+  });
+  const temp = order({
+    raw: {
+      _id: "c2",
+      numberOfPlants: 100,
+      plantName: "p",
+      plantSubtype: "a",
+      statusChanges: [{ newStatus: "TEMPORARY_CANCELLED", reason: "date change", createdAt: new Date("2026-12-03T11:00:00+05:30") }],
+    },
+    names: { farmerName: "Jadhav", plantName: "Papaya", subtypeName: "Taiwan" },
+    day,
+  });
+  const rejected = order({
+    raw: {
+      _id: "r1",
+      numberOfPlants: 50,
+      statusChanges: [{ newStatus: "REJECTED", reason: "no", createdAt: new Date("2026-12-03T09:00:00+05:30") }],
+    },
+    names: { plantName: "Papaya", subtypeName: "Taiwan" },
+    day,
+  });
+  assert.equal(cancelled.cancelReason, "farmer refused");
+  assert.equal(cancelled.cancelTag, "Cancel");
+  assert.equal(temp.cancelTag, "Temp");
+  assert.equal(rejected.cancelTag, "");
+  const pack = buildCancelled([cancelled, temp].filter((row) => row.cancelTag));
+  assert.equal(pack.orders, 2);
+  assert.equal(pack.plants, 500);
+  assert.equal(pack.varieties.length, 1);
+  assert.match(pack.varieties[0].reasonNote, /farmer refused/);
+  assert.match(pack.varieties[0].reasonNote, /date change/);
+  const alerts = buildAlerts({
+    sowing: buildSowing([], today),
+    dispatch: buildDispatch([]),
+    attendance: buildAttendance([{ section: "secondary", totalWorkers: 1 }, { section: "primary", totalWorkers: 1 }, { section: "machine", totalWorkers: 1 }]),
+    cancelled: pack,
+    today,
+  });
+  const line = alerts.find((row) => row.kind === "cancelled");
+  assert.match(line.text, /farmer refused/);
+  assert.equal(line.plants, 500);
 });
