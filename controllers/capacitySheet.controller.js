@@ -3,7 +3,7 @@ import moment from "moment";
 import PlantCms from "../models/plantCms.model.js";
 import PlantSlot from "../models/slots.model.js";
 import Order from "../models/order.model.js";
-import { availableCardGroups, excessWindowForPlant, loadBedExcessAdjustments, nameKey } from "../utility/bedExcessSplit.js";
+import { availableCardGroups, excessWindowForPlant, loadBedExcessAdjustments, loadBoardSowingEntries, nameKey } from "../utility/bedExcessSplit.js";
 import { applySowingGapBoardMetrics } from "../utility/sowingGapSummaryMetrics.js";
 import {
   getNativeDeliveryCohortOrders,
@@ -43,6 +43,7 @@ import { createShortTtlCache } from "../utility/shortTtlCache.js";
 import {
   boardExcessForVariety,
   capacityBoardIncludeBatch,
+  excessSlotsFromEntries,
   futureReadyBoardSlots,
 } from "../utility/capacityBoardExcess.js";
 import { excessLinesForVariety } from "../modules/sowingEntries/excessLinesForVariety.js";
@@ -513,7 +514,11 @@ export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFS
     loadSheetContext({ from, to }),
     loadShedStockPayload(),
   ]);
-  const adjustByBatch = await loadBedExcessAdjustments((plants || []).map((plant) => plant._id));
+  const plantIds = (plants || []).map((plant) => plant._id);
+  const [adjustByBatch, boardEntries] = await Promise.all([
+    loadBedExcessAdjustments(plantIds),
+    loadBoardSowingEntries(plantIds),
+  ]);
 
   const bufferByPlant = sowingBufferByPlant(plants);
   const metricsBySlot = applySowingGapBoardMetrics(slots, orders, bufferByPlant, { todayYmd });
@@ -542,12 +547,19 @@ export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFS
     const window = excessWindowForPlant(plant.name);
     for (const card of availableCardGroups(plant.subtypes || [])) {
       const memberKeys = card.members.map((subtype) => varietyKey(String(plant._id), String(subtype._id)));
+      const memberIds = new Set(card.members.map((subtype) => String(subtype._id || "")));
       const varietySlots = memberKeys.flatMap((key) => slotsByVariety.get(key) || []);
       const memberOrders = memberKeys.flatMap((key) => ordersByVariety.get(key) || []);
       const bufferPct = bufferByPlant.get(String(plant._id)) || 0;
       const openOrders = uncoveredWaitingOrders(memberOrders, varietySlots);
+      const entrySlots = excessSlotsFromEntries(
+        boardEntries.filter(
+          (entry) => String(entry.plantId) === String(plant._id) && memberIds.has(String(entry.subtypeId))
+        ),
+        todayYmd
+      );
       const { excessBySlot, byFutureReady, slotIdsByReady, placedBySlot } = boardExcessForVariety(
-        varietySlots,
+        entrySlots,
         bufferPct,
         includeBatch,
         todayYmd,
@@ -566,12 +578,27 @@ export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFS
           booked: num(metrics.totalBookedPlants),
           gap: Math.max(0, num(metrics.bookedUncoveredPlants) - placed),
           // Only ready-today-or-earlier free stays on the delivery slot (not Nov-ready in Now).
-          excess: excessBySlot.get(slotId) || 0,
+          excess: 0,
           mortality: num(metrics.sowedExpectedMortality),
           pendingDispatch: pendingBySlot.get(slotId) || 0,
           sowedElsewhere: num(metrics.sowedElsewhere),
         };
       });
+      subtypeSlots.push(
+        ...entrySlots
+          .map((slot) => ({
+            slotId: slot.slotId,
+            startDay: slot.slotStartDay,
+            endDay: slot.slotEndDay,
+            booked: 0,
+            gap: 0,
+            excess: excessBySlot.get(slot.slotId) || 0,
+            mortality: 0,
+            pendingDispatch: 0,
+            sowedElsewhere: 0,
+          }))
+          .filter((slot) => slot.excess !== 0)
+      );
       subtypeSlots.push(...futureReadyBoardSlots(byFutureReady, slotIdsByReady));
       const readyDays = num(card.plantReadyDays);
       const row = buildBoardRow({

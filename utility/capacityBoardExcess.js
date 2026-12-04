@@ -24,6 +24,8 @@ function ymdToDmy(ymd) {
  */
 export function batchCountsOnCapacityBoard(batch, { todayYmd } = {}) {
   if (!batch || batch.isIrrelevant) return false;
+  // Current sowing entries stay even when the ready date is older than the lookback.
+  if (batch.keepReady) return true;
   const lookback = OVERDUE_LOOKBACK_DAYS;
   if (lookback == null || !todayYmd) return true;
   const ready = dmyToYmd(batch.plantReadyDate);
@@ -150,6 +152,62 @@ export function boardExcessForVariety(
     slotIdsByReady.set(ready, ids);
   }
   return { excessBySlot, byFutureReady, slotIdsByReady, placedBySlot };
+}
+
+function entryBatch(entry) {
+  return {
+    batchId: String(entry.sourceBatchId || entry._id || ""),
+    plantsSowed: entry.plantsSowed || 0,
+    destroyedPlants: entry.destroyedPlants || 0,
+    orderCoveredPlants: entry.orderCoveredPlants || 0,
+    noMortalityReserve: Boolean(entry.noMortalityReserve),
+    isIrrelevant: false,
+    keepReady: true,
+    plantReadyDate: entry.plantReadyDate || "",
+    sowingBufferPct: entry.sowingBufferPct,
+    mortalityMovedToExcess: entry.mortalityMovedToExcess || 0,
+    excessMovedToMortality: entry.excessMovedToMortality || 0,
+    plantsMarkedSellable: entry.plantsMarkedSellable || 0,
+    excessAllocations: entry.excessAllocations || [],
+    linkedOrderIds: entry.linkedOrderIds || [],
+  };
+}
+
+/**
+ * Available excess reads the sowing entry, not the slot batch.
+ * Already-ready entries share one slot so a short and a surplus add before the UI clips them.
+ * A later ready date stays on that day. Irrelevant entries are left out.
+ */
+export function excessSlotsFromEntries(entries, todayYmd) {
+  const yesterday = ymdToDmy(ymdMinusDays(todayYmd, 1));
+  const readyBatches = [];
+  const slots = [];
+  for (const entry of entries || []) {
+    if (!entry || entry.isIrrelevant) continue;
+    const batch = entryBatch(entry);
+    const readyYmd = dmyToYmd(entry.plantReadyDate);
+    const future = Boolean(readyYmd && todayYmd && readyYmd > todayYmd);
+    if (!future) {
+      readyBatches.push(batch);
+      continue;
+    }
+    const day = String(entry.plantReadyDate || "");
+    slots.push({
+      slotId: `entry:${entry._id || entry.sourceBatchId || slots.length}`,
+      slotStartDay: day,
+      slotEndDay: day,
+      sowingBatches: [batch],
+    });
+  }
+  if (readyBatches.length && yesterday) {
+    slots.unshift({
+      slotId: "sowing-ready",
+      slotStartDay: yesterday,
+      slotEndDay: yesterday,
+      sowingBatches: readyBatches,
+    });
+  }
+  return slots;
 }
 
 export { ymdToDmy };

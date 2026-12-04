@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   batchCountsOnCapacityBoard,
+  boardExcessForVariety,
+  excessSlotsFromEntries,
   futureReadyBoardSlots,
   splitBoardExcessByReady,
 } from "../utility/capacityBoardExcess.js";
@@ -124,4 +126,49 @@ test("board metrics drop old and irrelevant excess", () => {
   assert.equal(metrics.get("fresh").excessAvailableForBooking, 10000);
   assert.equal(metrics.get("old").excessAvailableForBooking, 0);
   assert.equal(metrics.get("skip").excessAvailableForBooking, 0);
+});
+
+test("Available excess uses the sowing entry, not the stale slot sowed count", () => {
+  const todayYmd = "2026-12-04";
+  const entries = [
+    {
+      _id: "ready",
+      sourceBatchId: "batch-ready",
+      plantsSowed: 166305,
+      orderCoveredPlants: 32000,
+      sowingBufferPct: 12,
+      plantReadyDate: "01-12-2026",
+    },
+    {
+      _id: "later",
+      sourceBatchId: "batch-later",
+      plantsSowed: 104013,
+      orderCoveredPlants: 0,
+      sowingBufferPct: 12,
+      plantReadyDate: "17-12-2026",
+    },
+    {
+      _id: "old",
+      sourceBatchId: "batch-old",
+      plantsSowed: 50000,
+      orderCoveredPlants: 0,
+      sowingBufferPct: 12,
+      plantReadyDate: "09-11-2026",
+      isIrrelevant: true,
+    },
+  ];
+  const slots = excessSlotsFromEntries(entries, todayYmd);
+  const adjust = new Map([
+    ["batch-ready", { coveredOutFromCoveredStock: 6000, coveredOutFromOtherStock: 0, otherOrderOutFromThisBed: 0 }],
+  ]);
+  const { excessBySlot, byFutureReady } = boardExcessForVariety(
+    slots,
+    12,
+    (batch) => batchCountsOnCapacityBoard(batch, { todayYmd }),
+    todayYmd,
+    adjust
+  );
+  assert.equal(excessBySlot.get("sowing-ready"), 114348);
+  assert.equal(byFutureReady.get("2026-12-17"), 91531);
+  assert.equal(slots.some((slot) => slot.sowingBatches.some((batch) => batch.batchId === "batch-old")), false);
 });

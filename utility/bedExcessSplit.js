@@ -329,3 +329,16 @@ export async function loadBedExcessAdjustments(plantIds) {
     : [];
   return dispatchExcessAdjustments(entries, orders);
 }
+
+/** Sowing rows Available uses for excess. The slot batch sowed count is not the source. */
+export async function loadBoardSowingEntries(plantIds) {
+  const ids = [...new Set((plantIds || []).map(idStr).filter((id) => mongoose.Types.ObjectId.isValid(id)))].map(
+    (id) => new mongoose.Types.ObjectId(id)
+  );
+  if (!ids.length) return [];
+  return SowingEntry.find({ plantId: { $in: ids } })
+    .select(
+      "plantId subtypeId sourceBatchId plantsSowed destroyedPlants orderCoveredPlants plantReadyDate sowingBufferPct mortalityMovedToExcess excessMovedToMortality plantsMarkedSellable noMortalityReserve isIrrelevant"
+    )
+    .lean();
+}
