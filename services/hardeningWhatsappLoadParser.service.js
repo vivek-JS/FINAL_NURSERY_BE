@@ -367,6 +367,11 @@ function crateWord(n) {
   return Number(n) === 1 ? "crate" : "crates";
 }
 
+function waBold(text) {
+  const value = String(text || "").trim();
+  return value ? `*${value}*` : "";
+}
+
 function plantsPerCrate(piece) {
   const crates = Number(piece.crates) || 0;
   const plants = Number(piece.plants) || 0;
@@ -436,10 +441,10 @@ export function formatVarietyCratesReply(transportId, rows, { vehicleNumber = ""
     shown += 1;
     const label = [row.plant, row.variety].filter(Boolean).join(" · ") || "Variety";
     lines.push("");
-    lines.push(label);
-    lines.push(`${fmtCount(summary.fullCrates)} ${crateWord(summary.fullCrates)}`);
+    lines.push(waBold(label));
+    lines.push(waBold(`${fmtCount(summary.fullCrates)} ${crateWord(summary.fullCrates)}`));
     lines.push(`${fmtCount(summary.loosePlants)} loose plants`);
-    lines.push(`Total ${fmtCount(summary.totalCrates)} ${crateWord(summary.totalCrates)}`);
+    lines.push(waBold(`Total ${fmtCount(summary.totalCrates)} ${crateWord(summary.totalCrates)}`));
     grandCrates += summary.totalCrates;
   }
   if (!shown) {
@@ -448,7 +453,7 @@ export function formatVarietyCratesReply(transportId, rows, { vehicleNumber = ""
   }
   if (shown > 1) {
     lines.push("");
-    lines.push(`Total ${fmtCount(grandCrates)} ${crateWord(grandCrates)}`);
+    lines.push(waBold(`Total ${fmtCount(grandCrates)} ${crateWord(grandCrates)}`));
   }
   return lines.join("\n");
 }

@@ -157,15 +157,15 @@ test("variety-wise crates reply groups full and partial crates", () => {
     },
   ]);
   assert.match(text, /^TID 1215/);
-  assert.match(text, /टरबूज · प्रचंड/);
-  assert.match(text, /10 crates/);
+  assert.match(text, /\*टरबूज · प्रचंड\*/);
+  assert.match(text, /\*10 crates\*/);
   assert.match(text, /40 loose plants/);
-  assert.match(text, /Total 11 crates/);
-  assert.match(text, /पपई · RB15/);
-  assert.match(text, /4 crates/);
+  assert.match(text, /\*Total 11 crates\*/);
+  assert.match(text, /\*पपई · RB15\*/);
+  assert.match(text, /\*4 crates\*/);
   assert.match(text, /0 loose plants/);
-  assert.match(text, /Total 4 crates/);
-  assert.match(text, /Total 15 crates/);
+  assert.match(text, /\*Total 4 crates\*/);
+  assert.match(text, /\*Total 15 crates\*/);
 });
 
 test("after crates: banana batch, sowing dates, ready, and Sowing", () => {
