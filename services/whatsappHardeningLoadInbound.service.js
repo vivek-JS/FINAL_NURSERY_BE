@@ -5,6 +5,7 @@ import {
   looksLikeHardeningLoadMessage,
   parseCancelDispatchCommand,
   parseCrateFollowMessage,
+  parseDirectDispatchLoad,
   parseDispatchCratesQuery,
   parseLoadedMenuChoice,
   parseHardeningWhatsappMessage,
@@ -216,6 +217,15 @@ export async function handleHardeningLoadInboundMessage(msg) {
 
   // A quoted / tagged dispatch message selects that vehicle only.
   pinQuotedSlip(msg);
+
+  // "D 1482" with the load on the next line loads that vehicle immediately.
+  if (text) {
+    const direct = parseDirectDispatchLoad(text);
+    if (direct) {
+      const done = await handleDirectDispatchLoad(msg, direct);
+      if (done?.handled) return done;
+    }
+  }
 
   const sessionEarly = getSession(chatJid);
   if (
@@ -481,6 +491,57 @@ async function handleLoadedMenuText(msg, session, text) {
     return { handled: true, reason: "loaded_empty" };
   }
   return { handled: false };
+}
+
+async function handleDirectDispatchLoad(msg, direct) {
+  const chatJid = chatKeyOf(msg);
+  if (direct.kind === "invalid") {
+    await replyChat(msg, `TID ${direct.transportId}\nपुरंदर RB1601 4200`);
+    return { handled: true, reason: "direct_dispatch_invalid", transportId: direct.transportId };
+  }
+  if (direct.kind === "sowing_list") {
+    const listed = await listDispatchActiveSowings({
+      transportId: direct.transportId,
+      plant: direct.plant,
+      variety: direct.variety,
+    });
+    setSession(chatJid, {
+      type: "hardening_sowing_menu",
+      transportId: listed.transportId || direct.transportId,
+      dispatchId: listed.dispatchId || "",
+      candidates: listed.candidates || [],
+    });
+    await replyChat(msg, listed.reply);
+    return { handled: true, reason: "direct_sowing_list", transportId: direct.transportId };
+  }
+  try {
+    const applied = await applyCrateFollowLoad({
+      transportId: direct.transportId,
+      lines: direct.lines,
+    });
+    let reply = applied.reply;
+    if (msg.type === "image" && String(reply).includes("✅")) {
+      try {
+        const media = typeof msg.downloadMedia === "function" ? await msg.downloadMedia() : null;
+        const saved = await saveDispatchLoadPhoto({
+          transportId: direct.transportId,
+          buffer: media?.buffer,
+        });
+        reply = saved.reply;
+      } catch (err) {
+        reply = `${reply}\n❌ Photo not saved. ${err?.message || err}`;
+      }
+    }
+    setSession(chatJid, {
+      type: "hardening_crate_follow",
+      transportId: direct.transportId,
+      dispatchId: "",
+    });
+    await replyChat(msg, reply);
+  } catch (err) {
+    await replyChat(msg, `❌ ${err?.message || err}`);
+  }
+  return { handled: true, reason: "direct_dispatch_load", transportId: direct.transportId };
 }
 
 async function handleCrateFollowText(msg, session, text) {

@@ -306,6 +306,40 @@ export function parseDispatchCratesQuery(text) {
   return null;
 }
 
+/**
+ * "D 1482" on the first line and the load under it.
+ *   D 1482
+ *   पुरंदर RB1601 4200
+ * A plain "D 1482" stays a crate lookup.
+ * @returns {{ transportId: string, kind: 'load', lines: Array } | { transportId: string, kind: 'sowing_list', plant: string, variety: string } | { transportId: string, kind: 'invalid' } | null}
+ */
+export function parseDirectDispatchLoad(text) {
+  const raw = String(text || "").trim();
+  if (!raw || !/\n/.test(raw)) return null;
+  const rows = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (rows.length < 2) return null;
+  const head = parseDispatchCratesQuery(rows[0]);
+  if (!head) return null;
+  const lines = [];
+  for (const row of rows.slice(1)) {
+    const parsed = parseCrateFollowMessage(row);
+    if (parsed?.kind === "sowing_list" && !lines.length) {
+      return {
+        transportId: head.transportId,
+        kind: "sowing_list",
+        plant: parsed.plant,
+        variety: parsed.variety,
+      };
+    }
+    if (parsed?.kind !== "load" || !parsed.lines?.length) {
+      return { transportId: head.transportId, kind: "invalid" };
+    }
+    lines.push(...parsed.lines);
+  }
+  if (!lines.length) return { transportId: head.transportId, kind: "invalid" };
+  return { transportId: head.transportId, kind: "load", lines };
+}
+
 function fmtCount(n) {
   return (Number(n) || 0).toLocaleString("en-IN");
 }

@@ -13,6 +13,7 @@ import {
   formatVarietyCratesReply,
   parseCancelDispatchCommand,
   parseCrateFollowMessage,
+  parseDirectDispatchLoad,
   parseDispatchCratesQuery,
   transportIdFromCrateSlip,
   parseLoadedMenuChoice,
@@ -139,6 +140,17 @@ test("D 1215 is a transport id, not a load", () => {
   assert.deepEqual(parseDispatchCratesQuery("डी १२१५"), { transportId: "1215" });
   assert.equal(parseDispatchCratesQuery("Done"), null);
   assert.equal(parseDispatchCratesQuery(LOAD_SAMPLE), null);
+});
+
+test("D 1482 with the shed line under it is a direct load", () => {
+  const direct = parseDirectDispatchLoad("d 1482\nपुरंदर RB1601 4200");
+  assert.equal(direct.kind, "load");
+  assert.equal(direct.transportId, "1482");
+  assert.equal(direct.lines[0].shed, "पुरंदर");
+  assert.equal(direct.lines[0].qty, 4200);
+  assert.equal(batchNumbersMatch(direct.lines[0].batchNumber, "RB 1601"), true);
+  assert.equal(parseDirectDispatchLoad("D 1482"), null);
+  assert.equal(parseDirectDispatchLoad("D 1482\nSowing").kind, "sowing_list");
 });
 
 test("variety-wise crates reply groups full and partial crates", () => {
