@@ -19,6 +19,11 @@ async function routeInbound(raw) {
   }
   if (msg.fromMe || msg.isStatus) return;
 
+  // stock WM / stock P from any number, before the load handlers.
+  const { handleExcessStockInboundMessage } = await import("../whatsappExcessStockInbound.service.js");
+  const excessStock = await handleExcessStockInboundMessage(msg).catch(logError("Excess stock inbound"));
+  if (excessStock?.handled) return;
+
   // Group chats: rope-return (hardening) → Lagwad → Village Attendance → Sowing.
   if (String(msg.chatJid || "").endsWith("@g.us")) {
     const [
