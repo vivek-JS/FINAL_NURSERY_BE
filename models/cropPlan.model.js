@@ -46,6 +46,13 @@ const cropPlanSchema = new Schema(
     },
     expectedPlantingDate: { type: Date, default: null },
     nextFollowUpDate: { type: Date, default: null },
+    /** Last telecaller outcome: NOT_YET | CALL_LATER | NO_ANSWER */
+    lastOutcome: {
+      type: String,
+      enum: ["NOT_YET", "CALL_LATER", "NO_ANSWER"],
+      default: null,
+    },
+    lastOutcomeAt: { type: Date, default: null },
     attemptNo: { type: Number, default: 0 },
     assignedAgentId: { type: Schema.Types.ObjectId, ref: "User", default: null },
     lagwadHistory: { type: [lagwadHistorySchema], default: [] },

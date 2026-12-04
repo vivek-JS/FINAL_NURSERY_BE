@@ -21,6 +21,16 @@ function range(day) {
   return { $gte: start, $lt: addDaysIST(start, 1) };
 }
 
+/** Due for action today: no follow-up parked in the future. */
+function dueTodayClause(today, tomorrow) {
+  return {
+    $or: [
+      { nextFollowUpDate: null },
+      { nextFollowUpDate: { $lt: tomorrow } },
+    ],
+  };
+}
+
 export async function callsToday(filter = "all") {
   const today = todayStartIST();
   const yesterday = addDaysIST(today, -1);
@@ -30,24 +40,50 @@ export async function callsToday(filter = "all") {
 
   let query = base;
   if (filter === "dispatchTomorrow") {
-    query = { ...base, dispatchDate: range(tomorrow), status: { $in: OPEN } };
+    query = { ...base, dispatchDate: range(tomorrow), status: { $in: OPEN }, ...dueTodayClause(today, tomorrow) };
   } else if (filter === "dispatchYesterday") {
-    query = { ...base, dispatchDate: range(yesterday), status: { $in: OPEN } };
+    query = { ...base, dispatchDate: range(yesterday), status: { $in: OPEN }, ...dueTodayClause(today, tomorrow) };
   } else if (filter === "lagwadMissing") {
+    // Fresh lagwad queue — exclude parked NOT_YET / CALL_LATER / NO_ANSWER until follow-up day.
     query = {
       status: "PENDING",
       lagwadDate: null,
+      lastOutcome: null,
       dispatchDate: { $gte: windowStart, $lte: today },
+      ...dueTodayClause(today, tomorrow),
     };
   } else if (filter === "retry") {
+    // Anything due again today after a prior outcome.
     query = {
-      status: { $in: ["PENDING", "NOT_PLANTED"] },
-      nextFollowUpDate: { $ne: null, $lt: addDaysIST(today, 1) },
+      status: { $in: ["PENDING", "NOT_PLANTED", "PLANTED"] },
+      lastOutcome: { $in: ["NOT_YET", "CALL_LATER", "NO_ANSWER"] },
+      nextFollowUpDate: { $ne: null, $lt: tomorrow },
+    };
+  } else if (filter === "notYet") {
+    // Tab: लागवड झाली नाही (parked + due)
+    query = {
+      status: "NOT_PLANTED",
+      lastOutcome: "NOT_YET",
+      dispatchDate: { $gte: SEASON_START, $lt: tomorrow },
+    };
+  } else if (filter === "callLater") {
+    query = {
+      status: { $in: OPEN },
+      lastOutcome: "CALL_LATER",
+      dispatchDate: { $gte: SEASON_START, $lt: tomorrow },
+    };
+  } else if (filter === "noAnswer") {
+    query = {
+      status: { $in: ["PENDING", "NOT_PLANTED", "UNREACHABLE"] },
+      lastOutcome: "NO_ANSWER",
+      dispatchDate: { $gte: SEASON_START, $lt: tomorrow },
     };
   } else {
+    // Main today list — drop farmers parked to tomorrow after outcome.
     query = {
       status: { $in: OPEN },
       dispatchDate: { $gte: SEASON_START, $lt: tomorrow },
+      ...dueTodayClause(today, tomorrow),
     };
   }
 
@@ -88,6 +124,11 @@ export async function callsToday(filter = "all") {
       status: plan.status,
       attemptNo: plan.attemptNo || 0,
       nextFollowUpDate: plan.nextFollowUpDate || null,
+      lastOutcome: plan.lastOutcome || null,
+      lastOutcomeAt: plan.lastOutcomeAt || null,
+      parkedUntilTomorrow: Boolean(
+        plan.nextFollowUpDate && startOfDayIST(plan.nextFollowUpDate).getTime() >= tomorrow.getTime()
+      ),
       plantingDose: planting,
       doseChips,
       overdue: overdueBanner(doseChips, today),

@@ -4,6 +4,10 @@ import { addDaysIST, startOfDayIST, todayStartIST } from "./istDay.js";
 
 const MAX_ATTEMPTS = 3;
 
+/**
+ * Tap outcome → save status, park farmer until nextFollowUp (default tomorrow).
+ * They drop off today's main list and show under outcome tabs until due again.
+ */
 export async function recordOutcome({ cropPlanId, userId, outcome, expectedDate, followUpDate, notes, durationSec, lat, lng }) {
   const plan = await CropPlan.findById(cropPlanId);
   if (!plan) {
@@ -19,18 +23,18 @@ export async function recordOutcome({ cropPlanId, userId, outcome, expectedDate,
 
   const key = String(outcome || "").toUpperCase();
   let callType = "OUTBOUND_PLANTING_CHECK";
-  let nextFollowUp = null;
+  const tomorrow = addDaysIST(todayStartIST(), 1);
+  let nextFollowUp = tomorrow;
 
   if (key === "NOT_YET") {
     plan.status = "NOT_PLANTED";
-    plan.expectedPlantingDate = expectedDate ? startOfDayIST(expectedDate) : null;
-    nextFollowUp = plan.expectedPlantingDate || addDaysIST(todayStartIST(), 1);
+    plan.expectedPlantingDate = expectedDate ? startOfDayIST(expectedDate) : tomorrow;
+    nextFollowUp = plan.expectedPlantingDate || tomorrow;
   } else if (key === "CALL_LATER") {
-    const when = startOfDayIST(followUpDate) || addDaysIST(todayStartIST(), 1);
-    nextFollowUp = when;
+    nextFollowUp = startOfDayIST(followUpDate) || tomorrow;
     callType = "FOLLOW_UP";
     if (plan.status === "PLANTED") {
-      /* keep planted; this is only a follow-up */
+      /* keep planted; follow-up only */
     } else if (plan.status !== "NOT_PLANTED") {
       plan.status = "PENDING";
     }
@@ -41,7 +45,10 @@ export async function recordOutcome({ cropPlanId, userId, outcome, expectedDate,
       plan.status = "UNREACHABLE";
       nextFollowUp = null;
     } else {
-      nextFollowUp = addDaysIST(todayStartIST(), 1);
+      nextFollowUp = tomorrow;
+      if (plan.status !== "NOT_PLANTED" && plan.status !== "PLANTED") {
+        plan.status = "PENDING";
+      }
     }
   } else {
     const error = new Error("Outcome must be Not Yet, Call Later, or No Answer");
@@ -50,6 +57,8 @@ export async function recordOutcome({ cropPlanId, userId, outcome, expectedDate,
   }
 
   plan.nextFollowUpDate = nextFollowUp;
+  plan.lastOutcome = key;
+  plan.lastOutcomeAt = new Date();
   await plan.save();
 
   await CallTask.create({
@@ -71,6 +80,7 @@ export async function recordOutcome({ cropPlanId, userId, outcome, expectedDate,
     id: plan._id,
     status: plan.status,
     attemptNo: plan.attemptNo,
+    lastOutcome: plan.lastOutcome,
     nextFollowUpDate: plan.nextFollowUpDate,
     expectedPlantingDate: plan.expectedPlantingDate,
   };

@@ -6,7 +6,16 @@ import { applyLagwadDate } from "../services/telecaller/applyLagwadDate.js";
 import { recordOutcome } from "../services/telecaller/recordOutcome.js";
 import { queueDoseSend } from "../services/telecaller/sendDose.js";
 
-const FILTERS = new Set(["all", "dispatchYesterday", "dispatchTomorrow", "lagwadMissing", "retry"]);
+const FILTERS = new Set([
+  "all",
+  "dispatchYesterday",
+  "dispatchTomorrow",
+  "lagwadMissing",
+  "retry",
+  "notYet",
+  "callLater",
+  "noAnswer",
+]);
 
 function fail(res, error) {
   const status = error.statusCode || 500;

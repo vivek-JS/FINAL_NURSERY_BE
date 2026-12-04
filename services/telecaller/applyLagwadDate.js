@@ -101,6 +101,9 @@ async function writeLagwad(session, { cropPlanId, schedule, lagwad, userId, reas
   const tasks = [...byNo.values()].sort((a, b) => a.doseNo - b.doseNo);
   plan.lagwadDate = lagwad;
   plan.status = "PLANTED";
+  plan.lastOutcome = null;
+  plan.lastOutcomeAt = null;
+  plan.nextFollowUpDate = null;
   plan.doseChips = chipsFromTasks(tasks).map(({ chip, ...rest }) => rest);
   plan.lagwadHistory.push({
     date: lagwad,
