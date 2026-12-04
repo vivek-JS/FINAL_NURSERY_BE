@@ -239,6 +239,54 @@ async function applySowingSelections(dispatchDoc, row, options, selections, rema
   return { ok: true, result };
 }
 
+function fullCratePlantCount(dispatchDoc, row) {
+  const pieces = piecesFromCrates((dispatchDoc.plantsDetails || [])[row.plantRowIndex]?.crates);
+  let per = 0;
+  for (const piece of pieces) {
+    const crates = Number(piece.crates) || 0;
+    const plants = Number(piece.plants) || 0;
+    if (crates < 1 || plants < 1) continue;
+    per = Math.max(per, Math.round(plants / crates));
+  }
+  return per;
+}
+
+/** "1 19 krate + 106" is variety 1, 19 full crates plus 106 loose plants. */
+async function applyCrateAndLooseLoad({ dispatchDoc, openRows, line }) {
+  const index = Number(line.varietyIndex) || (openRows.length === 1 ? 1 : 0);
+  const row = openRows[index - 1];
+  if (!row) {
+    const choices = openRows.map((item, i) => `${i + 1} ${item.subtypeName || item.plantName}`).join(", ");
+    return `❌ which variety? ${choices || "none left"}`;
+  }
+  const per = fullCratePlantCount(dispatchDoc, row);
+  const crates = Math.max(0, Number(line.crateCount) || 0);
+  const loose = Math.max(0, Number(line.loosePlants) || 0);
+  if (per < 1) return `❌ ${lineLabel(row, line)} — crate size is missing`;
+  const qty = crates * per + loose;
+  if (qty < 1) return `❌ ${lineLabel(row, line)} — how many plants?`;
+  const label = `${crates} crates + ${loose}`;
+  if (!row.sowingAllowed) {
+    return `❌ ${lineLabel(row, line)} — send the batch, e.g. पुरंदर RB1811 ${qty}`;
+  }
+  let options;
+  try {
+    options = await listSowBatchOptionsForDispatch(dispatchDoc._id, row.plantRowIndex);
+  } catch (err) {
+    return `❌ ${lineLabel(row, line)} — ${err?.message || err}`;
+  }
+  const batches = (options.batches || []).filter((batch) => (Number(batch.availablePlants ?? batch.freePlants) || 0) > 0);
+  const allocated = takeFromBatches(batches, qty);
+  if (!allocated.ok) return `❌ ${lineLabel(row, line)} — ${allocated.note}`;
+  try {
+    const saved = await applySowingSelections(dispatchDoc, row, options, allocated.selections, `WA crates ${line.raw || ""}`);
+    if (!saved.ok) return `❌ ${lineLabel(row, line)} — ${saved.note}`;
+    return `✅ ${lineLabel(row, line)}\n${label} — ${fmt(qty)}`;
+  } catch (err) {
+    return `❌ ${lineLabel(row, line)} — ${err?.message || err}`;
+  }
+}
+
 /**
  * Load the vehicle from the message that follows D <transport id>.
  * Banana uses the batch. Sowing crops use dates, and "ready" is ready stock.
@@ -249,8 +297,24 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
   if (vehicleIsCancelled(dispatchDoc)) return { reply: cancelledFillReply(dispatchDoc) };
   const plantRows = await plantRowsForDispatch(dispatchDoc);
   const notes = [];
+  const { lines: loadedLines } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
+  const loadedByRow = new Map();
+  for (const loaded of loadedLines || []) {
+    const index = Number(loaded.plantRowIndex);
+    loadedByRow.set(index, (loadedByRow.get(index) || 0) + (Number(loaded.plants) || 0));
+  }
+  const openRows = plantRows.filter((row) => {
+    const need = plantsOnDetail(dispatchDoc, row);
+    const loaded = loadedByRow.get(row.plantRowIndex) || 0;
+    return need > 0 && need - loaded > Math.floor(need * 0.02);
+  });
 
   for (const line of lines || []) {
+    if (line.crateCount != null || line.loosePlants != null) {
+      const note = await applyCrateAndLooseLoad({ dispatchDoc, plantRows, openRows, line });
+      notes.push(note);
+      continue;
+    }
     let loadLine = line;
     if (!line.plant && line.batchNumber) {
       const fromBatch = await plantRowForBatch(plantRows, line.batchNumber);

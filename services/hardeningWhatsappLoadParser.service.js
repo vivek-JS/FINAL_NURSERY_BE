@@ -574,6 +574,8 @@ export function parseLooseSowingDate(token) {
 
 /**
  * After the crate reply:
+ *   1 19 krate + 106
+ *   1 19 क्रेट + 106
  *   पुरंदर RB1811 3300
  *   पुरंदर RB1811 3300 रोपे केळी
  *   केळी R123
@@ -587,6 +589,9 @@ export function parseCrateFollowMessage(text) {
   if (/^(?:load|लोड|return|वापस|d|dispatch)\b/i.test(raw)) return null;
   const ascii = clean(devanagariToAsciiDigits(raw));
   if (!ascii) return null;
+
+  const crates = parseCrateAndLooseReply(ascii);
+  if (crates) return { kind: "load", lines: [crates] };
 
   const sowing = ascii.match(SOWING_LIST_RE);
   if (sowing) {
@@ -665,6 +670,31 @@ export function parseCrateFollowMessage(text) {
   }
   if (!lines.length) return null;
   return { kind: "load", lines };
+}
+
+const CRATE_WORD_RE = "(?:crates?|krates?|क्रेट्स|क्रेटे|क्रेट|क्रॅट)";
+
+/** "1 19 krate + 106" or "19 क्रेट + 106" → variety, crates, and loose plants. */
+function parseCrateAndLooseReply(text) {
+  const match = clean(text).match(
+    new RegExp(`^(?:(\\d+)\\s+)?(\\d+)\\s*${CRATE_WORD_RE}\\s*\\+\\s*(\\d+)\\s*(?:loose(?:\\s*plants?)?|रोपे|रोप)?$`, "i")
+  );
+  if (!match) return null;
+  const crateCount = toInt(match[2]);
+  const loosePlants = toInt(match[3]);
+  if (crateCount < 1 && loosePlants < 1) return null;
+  return {
+    plant: "",
+    variety: "",
+    varietyIndex: match[1] ? toInt(match[1]) : 0,
+    batchNumber: "",
+    qty: 0,
+    picks: [],
+    shed: "",
+    crateCount,
+    loosePlants,
+    raw: clean(text),
+  };
 }
 
 function parseShedBatchQtyLead(lead) {

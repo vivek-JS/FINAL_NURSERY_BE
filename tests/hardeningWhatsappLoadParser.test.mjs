@@ -286,6 +286,25 @@ test("partial load names what is still left", async () => {
   assert.match(full, /^गाडी भरली/);
 });
 
+test("crates plus loose plants is a variety load", () => {
+  const line = parseCrateFollowMessage("1 19 krate + 106").lines[0];
+  assert.equal(line.varietyIndex, 1);
+  assert.equal(line.crateCount, 19);
+  assert.equal(line.loosePlants, 106);
+  assert.equal(line.qty, 0);
+
+  const marathi = parseCrateFollowMessage("1 19 क्रेट + 106").lines[0];
+  assert.equal(marathi.varietyIndex, 1);
+  assert.equal(marathi.crateCount, 19);
+  assert.equal(marathi.loosePlants, 106);
+
+  const plain = parseCrateFollowMessage("19 crates + 106").lines[0];
+  assert.equal(plain.varietyIndex, 0);
+  assert.equal(plain.crateCount, 19);
+  assert.equal(plain.loosePlants, 106);
+  assert.equal(parseCrateFollowMessage("1 1200 2 1000"), null);
+});
+
 test("a quoted crate slip keeps that transport", () => {
   const slip = [
     "TID 1485",

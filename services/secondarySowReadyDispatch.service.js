@@ -332,11 +332,53 @@ export async function restoreSowReadySlotAvailable({
   return { restored: qty, availablePlants: next, slotId: String(slotId) };
 }
 
+function sowingLedgerBatchNumber(plant, subtype) {
+  const name = [plant?.name, subtype?.name].map((part) => String(part || "").trim()).filter(Boolean).join(" ");
+  return name || `Sow ${String(subtype?._id || plant?._id || "")}`;
+}
+
+/** One DispatchBatch per sowing variety that has no lagwad batch. Reused on every load. */
+async function ensureSowingLedgerBatch(plant, subtype, plantId, subtypeId, session) {
+  let batchNumber = sowingLedgerBatchNumber(plant, subtype);
+  let batch = await DispatchBatch.findOne({ batchNumber }).session(session || null);
+  if (batch) {
+    const samePlant = !batch.plantCmsId || String(batch.plantCmsId) === String(plantId);
+    const sameSubtype = !batch.plantSubtypeId || String(batch.plantSubtypeId) === String(subtypeId);
+    if (samePlant && sameSubtype) {
+      if (!batch.plantCmsId || !batch.plantSubtypeId) {
+        batch.plantCmsId = plantId;
+        batch.plantSubtypeId = subtypeId;
+        await batch.save({ session: session || undefined });
+      }
+      return batch;
+    }
+    batchNumber = `${batchNumber} ${String(subtypeId).slice(-6)}`;
+    batch = await DispatchBatch.findOne({ batchNumber }).session(session || null);
+    if (batch) return batch;
+  }
+  const days = Math.max(1, Math.floor(Number(subtype?.plantReadyDays) || 30));
+  const created = await DispatchBatch.create(
+    [
+      {
+        batchNumber,
+        dateAdded: new Date(),
+        primaryPlantReadyDays: days,
+        secondaryPlantReadyDays: days,
+        plantCmsId: plantId,
+        plantSubtypeId: subtypeId,
+        isActive: true,
+      },
+    ],
+    { session: session || undefined }
+  );
+  return created[0];
+}
+
 /**
- * PlantOutward for sow-ready loads stays on the lagwad DispatchBatch
- * (RB_1601, RB 312, …). A new SOWREADY-* batch is never created.
- * Optional dispatchBatchId pins that batch; otherwise the latest real batch
- * for this plant + subtype is used.
+ * PlantOutward for sow loads hangs on a DispatchBatch.
+ * A lagwad batch (RB_1601, RB 312, …) is used when this variety already has one.
+ * A sowing variety with no lagwad batch gets one stable ledger batch, named
+ * after the plant and variety, and every later load reuses it.
  */
 export async function ensureSowReadyPlantOutward(plantId, subtypeId, session, dispatchBatchId) {
   const plant = await PlantCms.findById(plantId).select("name subtypes").lean();
@@ -363,10 +405,7 @@ export async function ensureSowReadyPlantOutward(plantId, subtypeId, session, di
       .session(session || null);
   }
   if (!batch) {
-    throw new AppError(
-      "No lagwad batch for this plant. Use the existing batch (for example RB_1601) — a new batch is not created.",
-      400
-    );
+    batch = await ensureSowingLedgerBatch(plant, st, plantId, subtypeId, session);
   }
 
   let po = await PlantOutward.findOne({ batchId: batch._id }).session(session || null);
