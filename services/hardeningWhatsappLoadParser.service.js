@@ -428,6 +428,18 @@ export function summarizeVarietyCrates(pieces) {
  * Variety-wise reply: full crates, loose plants, total crates.
  * rows: [{ plant, variety, pieces: [{ cavityName, crates, plants }] }]
  */
+export function formatVarietyBlock(plant, variety, pieces) {
+  const summary = summarizeVarietyCrates(pieces);
+  if (summary.totalCrates < 1 && summary.loosePlants < 1) return "";
+  const label = [plant, variety].filter(Boolean).join(" · ") || "Variety";
+  return [
+    waBold(label),
+    waBold(`${fmtCount(summary.fullCrates)} ${crateWord(summary.fullCrates)}`),
+    `${fmtCount(summary.loosePlants)} loose plants`,
+    waBold(`Total ${fmtCount(summary.totalCrates)} ${crateWord(summary.totalCrates)}`),
+  ].join("\n");
+}
+
 export function formatVarietyCratesReply(transportId, rows, { vehicleNumber = "", driverName = "" } = {}) {
   const lines = [`TID ${transportId}`];
   const vehicle = String(vehicleNumber || "").trim();
@@ -442,16 +454,12 @@ export function formatVarietyCratesReply(transportId, rows, { vehicleNumber = ""
   let grandCrates = 0;
   let shown = 0;
   for (const row of list) {
-    const summary = summarizeVarietyCrates(row.pieces);
-    if (summary.totalCrates < 1 && summary.loosePlants < 1) continue;
+    const block = formatVarietyBlock(row.plant, row.variety, row.pieces);
+    if (!block) continue;
     shown += 1;
-    const label = [row.plant, row.variety].filter(Boolean).join(" · ") || "Variety";
     lines.push("");
-    lines.push(waBold(label));
-    lines.push(waBold(`${fmtCount(summary.fullCrates)} ${crateWord(summary.fullCrates)}`));
-    lines.push(`${fmtCount(summary.loosePlants)} loose plants`);
-    lines.push(waBold(`Total ${fmtCount(summary.totalCrates)} ${crateWord(summary.totalCrates)}`));
-    grandCrates += summary.totalCrates;
+    lines.push(block);
+    grandCrates += summarizeVarietyCrates(row.pieces).totalCrates;
   }
   if (!shown) {
     lines.push("No crates on this dispatch.");

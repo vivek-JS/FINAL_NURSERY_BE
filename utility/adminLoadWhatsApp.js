@@ -1,5 +1,7 @@
 import Order from "../models/order.model.js";
+import Dispatch from "../models/dispatch.model.js";
 import {
+  formatVarietyBlock,
   formatVarietyCratesReply,
   piecesFromCrates,
   splitDispatchPlantLabel,
@@ -92,7 +94,7 @@ export function parseLoadDetail(detail) {
 
 export function buildLoadSlipMessage(
   dispatch,
-  { plants = 0, detail = "", villages = [], updated = false } = {}
+  { plants = 0, detail = "", villages = [], updated = false, remaining = "" } = {}
 ) {
   const parsed = parseLoadDetail(detail);
   const qty = Math.max(0, Math.floor(Number(plants) || 0));
@@ -101,17 +103,93 @@ export function buildLoadSlipMessage(
   const driver = mobile && name && !name.includes(mobile) ? `${name} (${mobile})` : name || mobile;
   const places = [...new Set(villages.map((v) => String(v || "").trim()).filter(Boolean))];
   const loadLine = parsed.lines.join(", ");
+  const left = String(remaining || "").trim();
+  const heading = left ? "अजून भरायचे बाकी" : parsed.updated || updated ? "अपडेटेड गाडी" : "गाडी भरली";
   return [
-    parsed.updated || updated ? "अपडेटेड गाडी" : "गाडी भरली",
+    heading,
     line("टोकन", dispatch?.transportId),
     line("गाडी", dispatch?.vehicleNumber),
     line("ड्रायव्हर", driver),
     places.length ? `गाव: ${places.join(", ")}` : "",
     loadLine,
     qty > 0 ? `एकूण ${qty} रोपे` : "",
+    left,
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+function plantsOnPieces(pieces) {
+  return (pieces || []).reduce((sum, piece) => sum + (Number(piece.plants) || 0), 0);
+}
+
+function piecesForRemainingPlants(pieces, leftPlants) {
+  const total = plantsOnPieces(pieces);
+  const left = Math.max(0, Math.floor(Number(leftPlants) || 0));
+  if (left >= total) return pieces;
+  const per = Math.max(
+    0,
+    ...(pieces || []).map((piece) => {
+      const crates = Number(piece.crates) || 0;
+      const plants = Number(piece.plants) || 0;
+      return crates > 0 && plants > 0 ? Math.round(plants / crates) : 0;
+    })
+  );
+  if (per < 1) return [{ cavityName: "", crates: 0, plants: left }];
+  const full = Math.floor(left / per);
+  const loose = left % per;
+  const out = [];
+  if (full > 0) out.push({ cavityName: "", crates: full, plants: full * per });
+  if (loose > 0) out.push({ cavityName: "", crates: 1, plants: loose });
+  return out;
+}
+
+/** Varieties still short, as crate lines. Empty when the vehicle is full. */
+export async function remainingVarietyCrates(dispatch) {
+  const rows = Array.isArray(dispatch?.plantsDetails) ? dispatch.plantsDetails : [];
+  const details = Array.isArray(dispatch?.orderDispatchDetails) ? dispatch.orderDispatchDetails : [];
+  if (!rows.length) return "";
+  const orderIds = details.map((row) => row?.orderId).filter(Boolean);
+  const orders = orderIds.length
+    ? await Order.find({ _id: { $in: orderIds } }).select("plantName plantSubtype").lean()
+    : [];
+  const plantOf = new Map(
+    orders.map((order) => [
+      String(order._id),
+      { plantId: String(order.plantName || ""), subTypeId: String(order.plantSubtype || "") },
+    ])
+  );
+  const blocks = [];
+  rows.forEach((row, index) => {
+    const plantId = String(row.plantId || "");
+    const subTypeId = String(row.subTypeId || "");
+    let loaded = 0;
+    let matched = 0;
+    for (const detail of details) {
+      const meta = plantOf.get(String(detail?.orderId || ""));
+      const samePlant = meta && plantId && meta.plantId === plantId && (!subTypeId || !meta.subTypeId || meta.subTypeId === subTypeId);
+      const sameIndex = !meta && details.length === rows.length && details[index] === detail;
+      if (!samePlant && !sameIndex) continue;
+      matched += 1;
+      loaded += Math.max(0, Number(detail?.shedLoadedQuantity) || 0);
+    }
+    if (!matched && details.length === rows.length) {
+      loaded = Math.max(0, Number(details[index]?.shedLoadedQuantity) || 0);
+    }
+    const need = Math.max(0, Number(row.quantity ?? row.totalPlants) || 0);
+    const left = need - loaded;
+    if (need > 0 && left <= Math.floor(need * 0.02)) return;
+    if (left <= 0) return;
+    const pieces = piecesFromCrates(row.crates);
+    const split = splitDispatchPlantLabel(row.name);
+    const block = formatVarietyBlock(
+      split.plant || "",
+      split.variety || "",
+      loaded > 0 ? piecesForRemainingPlants(pieces, left) : pieces
+    );
+    if (block) blocks.push(block);
+  });
+  return blocks.join("\n\n");
 }
 
 async function villagesOf(dispatch) {
@@ -232,12 +310,17 @@ export function scheduleAdminLoadWhatsApp(
   setImmediate(() => {
     void (async () => {
       let villages = [];
+      let source = dispatch;
+      let remaining = "";
       try {
-        villages = await villagesOf(dispatch);
+        const fresh = dispatch?._id ? await Dispatch.findById(dispatch._id).lean() : null;
+        if (fresh) source = fresh;
+        villages = await villagesOf(source);
+        remaining = await remainingVarietyCrates(source);
       } catch (err) {
         console.error("[adminLoadWhatsApp] village", err?.message || err);
       }
-      const body = buildLoadSlipMessage(dispatch, { plants, detail, villages });
+      const body = buildLoadSlipMessage(source, { plants, detail, villages, remaining });
       await Promise.all(targets.map((target) => sendSlip(target, body, images)));
     })().catch((err) => {
       reportWhatsAppTransportFailure(err, "admin-load");

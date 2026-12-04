@@ -269,6 +269,23 @@ test("a bare batch number is RB, while CB and SB must be written", () => {
   assert.equal(sowing.picks[0].qty, 1200);
 });
 
+test("partial load names what is still left", async () => {
+  const { buildLoadSlipMessage } = await import("../utility/adminLoadWhatsApp.js");
+  const partial = buildLoadSlipMessage(
+    { transportId: "1485", vehicleNumber: "MH19CX2721" },
+    { plants: 3300, detail: "Banana · G9 · Purandar (पुरंदर) (6)/RB 1811:3300", remaining: "*Watermelon · Navkiran*\n*19 crates*" }
+  );
+  assert.match(partial, /^अजून भरायचे बाकी/);
+  assert.match(partial, /एकूण 3300 रोपे/);
+  assert.match(partial, /\*Watermelon · Navkiran\*/);
+  assert.doesNotMatch(partial, /गाडी भरली/);
+  const full = buildLoadSlipMessage(
+    { transportId: "1485" },
+    { plants: 5800, detail: "Banana · G9 · Purandar/RB 1811:3300" }
+  );
+  assert.match(full, /^गाडी भरली/);
+});
+
 test("a quoted crate slip keeps that transport", () => {
   const slip = [
     "TID 1485",
