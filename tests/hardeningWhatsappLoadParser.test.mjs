@@ -8,6 +8,8 @@ import {
   parseHardeningWhatsappMessage,
   parseLoadEditReply,
   extractBatchFromBlob,
+  formatVarietyCratesReply,
+  parseDispatchCratesQuery,
   parseStockListQuery,
   parseSowingPickReply,
   splitPlantVariety,
@@ -121,6 +123,44 @@ TID: 3695
   assert.match(res.lines[0].batchNumber, /RB_?1601/i);
   const pulled = extractBatchFromBlob("केळी G9 Batch RB_1601");
   assert.match(pulled.batchNumber, /RB_?1601/i);
+});
+
+test("D 1215 is a transport id, not a load", () => {
+  assert.deepEqual(parseDispatchCratesQuery("D 1215"), { transportId: "1215" });
+  assert.deepEqual(parseDispatchCratesQuery("d:1215"), { transportId: "1215" });
+  assert.deepEqual(parseDispatchCratesQuery("D1215"), { transportId: "1215" });
+  assert.deepEqual(parseDispatchCratesQuery("dispatch 1215"), { transportId: "1215" });
+  assert.deepEqual(parseDispatchCratesQuery("डी १२१५"), { transportId: "1215" });
+  assert.equal(parseDispatchCratesQuery("Done"), null);
+  assert.equal(parseDispatchCratesQuery(LOAD_SAMPLE), null);
+});
+
+test("variety-wise crates reply groups full and partial crates", () => {
+  const text = formatVarietyCratesReply("1215", [
+    {
+      plant: "टरबूज",
+      variety: "प्रचंड",
+      pieces: [
+        { cavityName: "126 Cavity", crates: 10, plants: 1260 },
+        { cavityName: "126 Cavity", crates: 1, plants: 40 },
+      ],
+    },
+    {
+      plant: "पपई",
+      variety: "RB15",
+      pieces: [{ cavityName: "120 Cavity", crates: 4, plants: 480 }],
+    },
+  ]);
+  assert.match(text, /^TID 1215/);
+  assert.match(text, /टरबूज · प्रचंड/);
+  assert.match(text, /10 crates/);
+  assert.match(text, /40 loose plants/);
+  assert.match(text, /Total 11 crates/);
+  assert.match(text, /पपई · RB15/);
+  assert.match(text, /4 crates/);
+  assert.match(text, /0 loose plants/);
+  assert.match(text, /Total 4 crates/);
+  assert.match(text, /Total 15 crates/);
 });
 
 test("parseStockListQuery list stock प्रचंड", () => {

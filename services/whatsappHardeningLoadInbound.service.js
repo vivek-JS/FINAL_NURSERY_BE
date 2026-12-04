@@ -3,6 +3,7 @@
  */
 import {
   looksLikeHardeningLoadMessage,
+  parseDispatchCratesQuery,
   parseHardeningWhatsappMessage,
   parseLoadEditReply,
   parseStockListQuery,
@@ -16,6 +17,7 @@ import {
   listActiveSowingsStock,
   listLoadedForTransport,
   processHardeningParsed,
+  replyDispatchVarietyCrates,
   unloadForEdit,
   fmt,
 } from "./whatsappHardeningLoadApply.service.js";
@@ -145,6 +147,17 @@ export async function handleHardeningLoadInboundMessage(msg) {
     // If whitelist empty, allow all for easier first test; otherwise enforce
     if (wl.size > 0 && senderPhone && !wl.has(senderPhone)) {
       return { handled: false, reason: "not_whitelisted" };
+    }
+  }
+
+  // "D 1215" — variety-wise crates for this transport. Checked before a pick session
+  // so the command is not read as a sowing number.
+  if (text) {
+    const crateQuery = parseDispatchCratesQuery(text);
+    if (crateQuery) {
+      const reply = await replyDispatchVarietyCrates(crateQuery.transportId);
+      await replyChat(msg, reply);
+      return { handled: true, reason: "dispatch_crates", transportId: crateQuery.transportId };
     }
   }
 

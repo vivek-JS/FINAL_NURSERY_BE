@@ -7,7 +7,10 @@ import SowingEntry from "../models/sowingEntry.model.js";
 import WhatsAppHardeningLoadPending from "../models/whatsappHardeningLoadPending.model.js";
 import {
   datesMatchLoose,
+  formatVarietyCratesReply,
   isBananaPlantName,
+  piecesFromCrates,
+  splitDispatchPlantLabel,
 } from "./hardeningWhatsappLoadParser.service.js";
 import { batchNumbersMatch } from "./lagwadWhatsappSlipParser.service.js";
 import DispatchBatch from "../models/dispatchBatch.model.js";
@@ -133,6 +136,47 @@ async function plantRowsForDispatch(dispatchDoc) {
       quantity: Number(p.quantity ?? p.totalPlants ?? 0) || 0,
       sowingAllowed: Boolean(cms?.sowingAllowed),
     };
+  });
+}
+
+/**
+ * "D 1215" reply: crates on this transport, grouped by variety.
+ */
+export async function replyDispatchVarietyCrates(transportId) {
+  const id = String(transportId || "").trim();
+  const dispatchDoc = await findDispatchActiveByIdOrTransport(id);
+  if (!dispatchDoc) return `❌ Transport not found: ${id}`;
+
+  const details = Array.isArray(dispatchDoc.plantsDetails) ? dispatchDoc.plantsDetails : [];
+  const plantIds = [...new Set(details.map((r) => String(r.plantId || "")).filter(Boolean))];
+  const plants = plantIds.length
+    ? await PlantCms.find({ _id: { $in: plantIds } })
+        .select("name subtypes._id subtypes.name")
+        .lean()
+    : [];
+  const byId = new Map(plants.map((p) => [String(p._id), p]));
+  const grouped = new Map();
+
+  for (const row of details) {
+    const cms = byId.get(String(row.plantId || ""));
+    const st = (cms?.subtypes || []).find((x) => String(x._id) === String(row.subTypeId));
+    const split = splitDispatchPlantLabel(row.name);
+    const plant = cms?.name || split.plant || "";
+    const variety = st?.name || split.variety || "";
+    const key = `${plant}\0${variety}`;
+    const pieces = piecesFromCrates(row.crates);
+    if (!pieces.length) {
+      const plantsOnly = Number(row.totalPlants ?? row.quantity) || 0;
+      if (plantsOnly > 0) pieces.push({ cavityName: "", crates: 0, plants: plantsOnly });
+    }
+    if (!pieces.length) continue;
+    const cur = grouped.get(key) || { plant, variety, pieces: [] };
+    cur.pieces.push(...pieces);
+    grouped.set(key, cur);
+  }
+
+  return formatVarietyCratesReply(String(dispatchDoc.transportId || id), [...grouped.values()], {
+    vehicleNumber: dispatchDoc.vehicleNumber || "",
   });
 }
 

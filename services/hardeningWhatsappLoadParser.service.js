@@ -281,6 +281,176 @@ export function parseSowingPickReply(text) {
  * "list stock प्रचंड" / "stock prachand" / "स्टॉक टरबूज प्रचंड"
  * @returns {{ plant: string, variety: string } | null}
  */
+/**
+ * "D 1215" / "D:1215" / "dispatch 1215" — transport id lookup.
+ * The whole message is the command. "D" is not a load.
+ * @returns {{ transportId: string } | null}
+ */
+export function parseDispatchCratesQuery(text) {
+  const raw = String(text || "");
+  if (!raw.trim() || /\n/.test(raw)) return null;
+  const ascii = clean(devanagariToAsciiDigits(raw));
+  if (!ascii) return null;
+  const spaced = ascii.match(
+    /^(?:d|डी|dispatch)(?:\s*[-–:=]\s*|\s+)#?([A-Za-z0-9][A-Za-z0-9_\-./]*)\s*$/i
+  );
+  if (spaced) return { transportId: spaced[1] };
+  const tight = ascii.match(/^(?:d|डी)(\d{2,})\s*$/i);
+  if (tight) return { transportId: tight[1] };
+  return null;
+}
+
+function fmtCount(n) {
+  return (Number(n) || 0).toLocaleString("en-IN");
+}
+
+/** "Watermelon -> Prachand" → { plant, variety } */
+export function splitDispatchPlantLabel(name) {
+  const parts = String(name || "")
+    .split(/\s*(?:->|→)\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length >= 2) return { plant: parts[0], variety: parts.slice(1).join(" ") };
+  return { plant: "", variety: parts[0] || "" };
+}
+
+function pieceKey(piece) {
+  const crates = Number(piece.crates) || 0;
+  const plants = Number(piece.plants) || 0;
+  const per = crates > 0 && plants > 0 ? Math.round(plants / crates) : 0;
+  return `${piece.cavityName || ""}\0${per}\0${crates > 0 ? "c" : "p"}`;
+}
+
+export function mergeCratePieces(pieces) {
+  const map = new Map();
+  for (const piece of pieces || []) {
+    const crates = Number(piece.crates) || 0;
+    const plants = Number(piece.plants) || 0;
+    if (crates < 1 && plants < 1) continue;
+    const row = {
+      cavityName: String(piece.cavityName || "").trim(),
+      crates,
+      plants,
+    };
+    const key = pieceKey(row);
+    const cur = map.get(key);
+    if (!cur) map.set(key, row);
+    else {
+      cur.crates += crates;
+      cur.plants += plants;
+    }
+  }
+  return [...map.values()];
+}
+
+/** Crate rows on one plant/variety. crateDetails win over the parent totals. */
+export function piecesFromCrates(crates) {
+  const out = [];
+  for (const crate of crates || []) {
+    const cavityName = String(crate?.cavityName || "").trim();
+    const details = Array.isArray(crate?.crateDetails) ? crate.crateDetails : [];
+    const usable = details.filter(
+      (d) => (Number(d?.crateCount) || 0) > 0 || (Number(d?.plantCount) || 0) > 0
+    );
+    const source = usable.length
+      ? usable.map((d) => ({
+          crates: Number(d.crateCount) || 0,
+          plants: Number(d.plantCount) || 0,
+        }))
+      : [{ crates: Number(crate?.crateCount) || 0, plants: Number(crate?.plantCount) || 0 }];
+    for (const row of source) out.push({ cavityName, ...row });
+  }
+  return mergeCratePieces(out);
+}
+
+function crateWord(n) {
+  return Number(n) === 1 ? "crate" : "crates";
+}
+
+function plantsPerCrate(piece) {
+  const crates = Number(piece.crates) || 0;
+  const plants = Number(piece.plants) || 0;
+  if (crates < 1 || plants < 1) return 0;
+  return Math.round(plants / crates);
+}
+
+/**
+ * Full crates are the packed lines. A shorter line on the same cavity is the loose plants,
+ * and that incomplete crate still counts in the total.
+ */
+export function summarizeVarietyCrates(pieces) {
+  const groups = new Map();
+  for (const piece of mergeCratePieces(pieces)) {
+    const key = piece.cavityName || "";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(piece);
+  }
+  let fullCrates = 0;
+  let loosePlants = 0;
+  let looseCrates = 0;
+  for (const group of groups.values()) {
+    const maxPer = Math.max(0, ...group.map(plantsPerCrate));
+    for (const piece of group) {
+      const crates = Number(piece.crates) || 0;
+      const plants = Number(piece.plants) || 0;
+      const per = plantsPerCrate(piece);
+      if (crates < 1 && plants > 0) {
+        loosePlants += plants;
+        continue;
+      }
+      if (maxPer > 0 && per > 0 && per < maxPer) {
+        loosePlants += plants;
+        looseCrates += crates;
+      } else {
+        fullCrates += crates;
+      }
+    }
+  }
+  return {
+    fullCrates,
+    loosePlants,
+    totalCrates: fullCrates + looseCrates,
+  };
+}
+
+/**
+ * Variety-wise reply: full crates, loose plants, total crates.
+ * rows: [{ plant, variety, pieces: [{ cavityName, crates, plants }] }]
+ */
+export function formatVarietyCratesReply(transportId, rows, { vehicleNumber = "" } = {}) {
+  const lines = [`TID ${transportId}`];
+  const vehicle = String(vehicleNumber || "").trim();
+  if (vehicle) lines.push(vehicle);
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) {
+    lines.push("No crates on this dispatch.");
+    return lines.join("\n");
+  }
+  let grandCrates = 0;
+  let shown = 0;
+  for (const row of list) {
+    const summary = summarizeVarietyCrates(row.pieces);
+    if (summary.totalCrates < 1 && summary.loosePlants < 1) continue;
+    shown += 1;
+    const label = [row.plant, row.variety].filter(Boolean).join(" · ") || "Variety";
+    lines.push("");
+    lines.push(label);
+    lines.push(`${fmtCount(summary.fullCrates)} ${crateWord(summary.fullCrates)}`);
+    lines.push(`${fmtCount(summary.loosePlants)} loose plants`);
+    lines.push(`Total ${fmtCount(summary.totalCrates)} ${crateWord(summary.totalCrates)}`);
+    grandCrates += summary.totalCrates;
+  }
+  if (!shown) {
+    lines.push("No crates on this dispatch.");
+    return lines.join("\n");
+  }
+  if (shown > 1) {
+    lines.push("");
+    lines.push(`Total ${fmtCount(grandCrates)} ${crateWord(grandCrates)}`);
+  }
+  return lines.join("\n");
+}
+
 export function parseStockListQuery(text) {
   const ascii = clean(devanagariToAsciiDigits(text));
   if (!ascii) return null;
