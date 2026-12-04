@@ -102,7 +102,10 @@ export async function postPublishSchedule(req, res) {
 export async function getCallsToday(req, res) {
   try {
     const filter = FILTERS.has(req.query.filter) ? req.query.filter : "all";
-    const data = await callsToday(filter);
+    const crop = ["banana", "papaya", "all"].includes(String(req.query.crop || "").toLowerCase())
+      ? String(req.query.crop).toLowerCase()
+      : "all";
+    const data = await callsToday(filter, crop);
     return res.json(generateResponse("Success", "Calls", data));
   } catch (error) {
     return fail(res, error);

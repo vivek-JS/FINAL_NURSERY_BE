@@ -137,24 +137,41 @@ export async function applyLagwadDate({ cropPlanId, lagwadDate, userId, reason, 
     throw error;
   }
 
+  // Prefer published schedule; if not published yet, still save lagwad (no dose tasks).
   const schedule = await DoseSchedule.findOne({
     plantId: plan.plantId,
     subtypeId: plan.subtypeId,
     status: "PUBLISHED",
   }).lean();
-  if (!schedule) {
-    const error = new Error("Schedule not published for this variety");
-    error.statusCode = 422;
-    throw error;
-  }
 
-  const tasks = await withTxn((session) =>
-    writeLagwad(session, { cropPlanId: plan._id, schedule, lagwad, userId, reason, lat, lng })
-  );
+  let tasks = [];
+  if (schedule?.doses?.length) {
+    tasks = await withTxn((session) =>
+      writeLagwad(session, { cropPlanId: plan._id, schedule, lagwad, userId, reason, lat, lng })
+    );
+  } else {
+    // Lagwad-only save — dose schedule can be published later and applied on next edit/publish.
+    plan.lagwadDate = lagwad;
+    plan.status = "PLANTED";
+    plan.lastOutcome = null;
+    plan.lastOutcomeAt = null;
+    plan.nextFollowUpDate = null;
+    plan.doseChips = [];
+    plan.lagwadHistory.push({
+      date: lagwad,
+      changedBy: userId || null,
+      changedAt: new Date(),
+      reason: reason || "Planted on call (schedule not published yet)",
+      lat: Number.isFinite(Number(lat)) ? Number(lat) : null,
+      lng: Number.isFinite(Number(lng)) ? Number(lng) : null,
+    });
+    await plan.save();
+  }
 
   const fresh = await CropPlan.findById(plan._id).lean();
   return {
     plan: publicPlan(fresh),
     doses: tasks.map((task) => publicDose(task)),
+    scheduleMissing: !schedule,
   };
 }

@@ -6,14 +6,25 @@ import { decorateChips, overdueBanner } from "./doseChips.js";
 import { fillMessage, inputSummary } from "./scheduleRules.js";
 
 const OPEN = ["PENDING", "PLANTED", "NOT_PLANTED"];
-const DOSE_CROPS = { varietyLabel: { $regex: "banana|केळ|kela|papaya|पपई", $options: "i" } };
 const SEASON_START = startOfDayIST("2026-11-22T00:00:00+05:30");
 
-function doseCropsSince(query) {
+const CROP_REGEX = {
+  banana: /banana|केळ|kela|केळी/i,
+  papaya: /papaya|पपई|papai/i,
+  all: /banana|केळ|kela|केळी|papaya|पपई|papai/i,
+};
+
+function cropFilter(crop = "all") {
+  const key = String(crop || "all").toLowerCase();
+  const re = CROP_REGEX[key] || CROP_REGEX.all;
+  return { varietyLabel: { $regex: re.source, $options: "i" } };
+}
+
+function doseCropsSince(query, crop = "all") {
   const dispatch = { ...(query.dispatchDate || {}) };
   const current = dispatch.$gte ? new Date(dispatch.$gte).getTime() : 0;
   dispatch.$gte = new Date(Math.max(SEASON_START.getTime(), current));
-  return { ...query, ...DOSE_CROPS, dispatchDate: dispatch };
+  return { ...query, ...cropFilter(crop), dispatchDate: dispatch };
 }
 
 function range(day) {
@@ -31,12 +42,15 @@ function dueTodayClause(today, tomorrow) {
   };
 }
 
-export async function callsToday(filter = "all") {
+export async function callsToday(filter = "all", crop = "all") {
   const today = todayStartIST();
   const yesterday = addDaysIST(today, -1);
   const tomorrow = addDaysIST(today, 1);
   const windowStart = addDaysIST(today, -30);
   const base = { status: { $ne: "CANCELLED" } };
+  const cropKey = ["banana", "papaya"].includes(String(crop || "").toLowerCase())
+    ? String(crop).toLowerCase()
+    : "all";
 
   let query = base;
   if (filter === "dispatchTomorrow") {
@@ -60,11 +74,12 @@ export async function callsToday(filter = "all") {
       nextFollowUpDate: { $ne: null, $lt: tomorrow },
     };
   } else if (filter === "notYet") {
-    // Tab: लागवड झाली नाही (parked + due)
+    // Tab: लागवड झाली नाही (parked + due). Include legacy rows missing lastOutcome.
     query = {
       status: "NOT_PLANTED",
-      lastOutcome: "NOT_YET",
+      lagwadDate: null,
       dispatchDate: { $gte: SEASON_START, $lt: tomorrow },
+      $or: [{ lastOutcome: "NOT_YET" }, { lastOutcome: null }, { lastOutcome: { $exists: false } }],
     };
   } else if (filter === "callLater") {
     query = {
@@ -87,7 +102,7 @@ export async function callsToday(filter = "all") {
     };
   }
 
-  query = doseCropsSince(query);
+  query = doseCropsSince(query, cropKey);
   const [rows, pendingCount] = await Promise.all([
     CropPlan.find(query).sort({ dispatchDate: 1, farmerName: 1 }).lean(),
     CropPlan.countDocuments(query),
@@ -146,7 +161,7 @@ export async function callsToday(filter = "all") {
   });
 
   // pendingCount is full DB match; cards is the full list (no artificial 200 cap).
-  return { pendingCount, cards, returnedCount: cards.length };
+  return { pendingCount, cards, returnedCount: cards.length, crop: cropKey };
 }
 
 function doseChipFor(task, today) {
