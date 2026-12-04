@@ -281,6 +281,12 @@ export function parseSowingPickReply(text) {
  * "list stock प्रचंड" / "stock prachand" / "स्टॉक टरबूज प्रचंड"
  * @returns {{ plant: string, variety: string } | null}
  */
+/** "TID 1485" on a quoted crate slip. */
+export function transportIdFromCrateSlip(text) {
+  const match = String(text || "").match(/(?:^|\n)\s*TID\s+#?([A-Za-z0-9][A-Za-z0-9_\-./]*)/i);
+  return match ? match[1] : "";
+}
+
 /**
  * "D 1215" / "D:1215" / "dispatch 1215" — transport id lookup.
  * The whole message is the command. "D" is not a load.

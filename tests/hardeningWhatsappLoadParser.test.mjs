@@ -14,6 +14,7 @@ import {
   parseCancelDispatchCommand,
   parseCrateFollowMessage,
   parseDispatchCratesQuery,
+  transportIdFromCrateSlip,
   parseLoadedMenuChoice,
   parseStockListQuery,
   parseSowingPickReply,
@@ -266,6 +267,20 @@ test("a bare batch number is RB, while CB and SB must be written", () => {
   const sowing = parseCrateFollowMessage("टरबूज प्रचंड 26/11 1200").lines[0];
   assert.equal(sowing.batchNumber, "");
   assert.equal(sowing.picks[0].qty, 1200);
+});
+
+test("a quoted crate slip keeps that transport", () => {
+  const slip = [
+    "TID 1485",
+    "MH19CX2721",
+    "Banana · G9",
+    "137 crates",
+    "Watermelon · Navkiran",
+    "19 crates",
+    "Total 158 crates",
+  ].join("\n");
+  assert.equal(transportIdFromCrateSlip(slip), "1485");
+  assert.equal(transportIdFromCrateSlip("पुरंदर RB1811 3300"), "");
 });
 
 test("shed then batch then plant count loads that shed", () => {

@@ -68,6 +68,8 @@ export async function toInboundMessage(raw, { socket, sendText }) {
     content?.extendedTextMessage?.contextInfo ||
     content?.imageMessage?.contextInfo ||
     null;
+  const quotedContent = ctx?.quotedMessage ? normalizeMessageContent(ctx.quotedMessage) : null;
+  const quotedType = quotedContent ? getContentType(quotedContent) : undefined;
 
   return {
     id: { id: key.id, _serialized: key.id },
@@ -78,6 +80,7 @@ export async function toInboundMessage(raw, { socket, sendText }) {
     isStatus: isJidStatusBroadcast(chatJid),
     hasMedia: MEDIA_TYPES.has(type),
     quotedId: ctx?.stanzaId || null,
+    quotedBody: extractText(quotedContent, quotedType),
     type: type === "conversation" || type === "extendedTextMessage" ? "chat" : String(type || "unknown").replace(/Message$/, ""),
     _data: { notifyName: pushName, pushname: pushName },
     getContact: async () => ({

@@ -11,6 +11,7 @@ import {
   parseLoadEditReply,
   parseStockListQuery,
   parseSowingPickReply,
+  transportIdFromCrateSlip,
 } from "./hardeningWhatsappLoadParser.service.js";
 import {
   applyCrateFollowLoad,
@@ -125,6 +126,19 @@ function pinQuotedDispatch(msg) {
   return getSession(chatJid);
 }
 
+/** A reply to the crate slip keeps that vehicle, even if the process restarted. */
+function pinQuotedSlip(msg) {
+  if (pinQuotedDispatch(msg)) return;
+  const quoted = String(msg?.quotedBody || "");
+  const transportId = transportIdFromCrateSlip(quoted);
+  if (!transportId) return;
+  setSession(chatKeyOf(msg), {
+    type: /गाडी लोड झाली आहे/.test(quoted) ? "hardening_loaded_menu" : "hardening_crate_follow",
+    transportId,
+    dispatchId: "",
+  });
+}
+
 function clearSession(chatKey) {
   sessions.delete(chatKey);
 }
@@ -201,7 +215,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
   }
 
   // A quoted / tagged dispatch message selects that vehicle only.
-  pinQuotedDispatch(msg);
+  pinQuotedSlip(msg);
 
   const sessionEarly = getSession(chatJid);
   if (
@@ -509,11 +523,15 @@ async function handleCrateFollowText(msg, session, text) {
   }
 
   if (parsed?.kind === "load") {
-    const applied = await applyCrateFollowLoad({
-      transportId: session.transportId,
-      lines: parsed.lines,
-    });
-    await replyChat(msg, applied.reply);
+    try {
+      const applied = await applyCrateFollowLoad({
+        transportId: session.transportId,
+        lines: parsed.lines,
+      });
+      await replyChat(msg, applied.reply);
+    } catch (err) {
+      await replyChat(msg, `❌ ${err?.message || err}`);
+    }
     return { handled: true, reason: "crate_follow_load" };
   }
 
