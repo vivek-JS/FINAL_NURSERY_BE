@@ -399,11 +399,13 @@ export function summarizeVarietyCrates(pieces) {
   let fullCrates = 0;
   let loosePlants = 0;
   let looseCrates = 0;
+  let totalPlants = 0;
   for (const group of groups.values()) {
     const maxPer = Math.max(0, ...group.map(plantsPerCrate));
     for (const piece of group) {
       const crates = Number(piece.crates) || 0;
       const plants = Number(piece.plants) || 0;
+      totalPlants += plants;
       const per = plantsPerCrate(piece);
       if (crates < 1 && plants > 0) {
         loosePlants += plants;
@@ -420,6 +422,7 @@ export function summarizeVarietyCrates(pieces) {
   return {
     fullCrates,
     loosePlants,
+    totalPlants,
     totalCrates: fullCrates + looseCrates,
   };
 }
@@ -437,7 +440,10 @@ export function formatVarietyBlock(plant, variety, pieces) {
     waBold(`${fmtCount(summary.fullCrates)} ${crateWord(summary.fullCrates)}`),
     `${fmtCount(summary.loosePlants)} loose plants`,
     waBold(`Total ${fmtCount(summary.totalCrates)} ${crateWord(summary.totalCrates)}`),
-  ].join("\n");
+    summary.totalPlants > 0 ? waBold(`${fmtCount(summary.totalPlants)} plants`) : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export function formatVarietyCratesReply(transportId, rows, { vehicleNumber = "", driverName = "" } = {}) {
@@ -452,6 +458,7 @@ export function formatVarietyCratesReply(transportId, rows, { vehicleNumber = ""
     return lines.join("\n");
   }
   let grandCrates = 0;
+  let grandPlants = 0;
   let shown = 0;
   for (const row of list) {
     const block = formatVarietyBlock(row.plant, row.variety, row.pieces);
@@ -459,7 +466,9 @@ export function formatVarietyCratesReply(transportId, rows, { vehicleNumber = ""
     shown += 1;
     lines.push("");
     lines.push(block);
-    grandCrates += summarizeVarietyCrates(row.pieces).totalCrates;
+    const summary = summarizeVarietyCrates(row.pieces);
+    grandCrates += summary.totalCrates;
+    grandPlants += summary.totalPlants;
   }
   if (!shown) {
     lines.push("No crates on this dispatch.");
@@ -468,6 +477,7 @@ export function formatVarietyCratesReply(transportId, rows, { vehicleNumber = ""
   if (shown > 1) {
     lines.push("");
     lines.push(waBold(`Total ${fmtCount(grandCrates)} ${crateWord(grandCrates)}`));
+    if (grandPlants > 0) lines.push(waBold(`${fmtCount(grandPlants)} plants`));
   }
   return lines.join("\n");
 }
