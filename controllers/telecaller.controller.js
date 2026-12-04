@@ -33,6 +33,7 @@ export async function getDoseSchedules(req, res) {
       version: row.version,
       status: row.status,
       doseCount: row.doses?.length || 0,
+      plantingDose: row.plantingDose || null,
       doses: row.doses || [],
       publishedAt: row.publishedAt,
       updatedAt: row.updatedAt,
@@ -49,6 +50,7 @@ export async function postDoseSchedule(req, res) {
       plantId: req.body.plantId,
       subtypeId: req.body.subtypeId,
       doses: req.body.doses,
+      plantingDose: req.body.plantingDose,
       userId: req.user?._id,
     });
     return res.status(201).json(generateResponse("Success", "Draft saved", saved));
@@ -65,6 +67,7 @@ export async function putDoseSchedule(req, res) {
       plantId: req.body.plantId,
       subtypeId: req.body.subtypeId,
       doses: req.body.doses,
+      plantingDose: req.body.plantingDose,
       userId: req.user?._id,
     });
     return res.json(generateResponse("Success", "Draft saved", saved));

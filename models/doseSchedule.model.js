@@ -43,6 +43,22 @@ const doseSchema = new Schema(
   { _id: false }
 );
 
+/** D0 — at-planting WhatsApp, before lagwad is recorded (not in 1..N dose table). */
+const plantingDoseSchema = new Schema(
+  {
+    title: {
+      mr: { type: String, default: "D0 · लागवड करताना", trim: true },
+      en: { type: String, default: "D0 · At planting", trim: true },
+    },
+    messages: {
+      mr: { type: String, default: "" },
+      hi: { type: String, default: "" },
+      en: { type: String, default: "" },
+    },
+  },
+  { _id: false }
+);
+
 const doseScheduleSchema = new Schema(
   {
     plantId: { type: Schema.Types.ObjectId, ref: "PlantCms", required: true },
@@ -56,6 +72,7 @@ const doseScheduleSchema = new Schema(
       default: "DRAFT",
       index: true,
     },
+    plantingDose: { type: plantingDoseSchema, default: () => ({}) },
     doses: { type: [doseSchema], default: [] },
     publishedAt: { type: Date, default: null },
     publishedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

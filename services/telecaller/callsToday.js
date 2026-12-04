@@ -1,5 +1,6 @@
 import CropPlan from "../../models/cropPlan.model.js";
 import DoseTask from "../../models/doseTask.model.js";
+import DoseSchedule from "../../models/doseSchedule.model.js";
 import { addDaysIST, formatIstDay, startOfDayIST, todayStartIST } from "./istDay.js";
 import { decorateChips, overdueBanner } from "./doseChips.js";
 import { fillMessage, inputSummary } from "./scheduleRules.js";
@@ -55,8 +56,11 @@ export async function callsToday(filter = "all") {
     CropPlan.find(query).sort({ dispatchDate: 1, farmerName: 1 }).lean(),
     CropPlan.countDocuments(query),
   ]);
-  const doseByPlan = await actionDoses(rows, today);
-  const taskMeta = await doseTaskMeta(rows);
+  const [doseByPlan, taskMeta, plantingByVariety] = await Promise.all([
+    actionDoses(rows, today),
+    doseTaskMeta(rows),
+    plantingDoseByVariety(rows),
+  ]);
 
   const cards = rows.map((plan) => {
     const key = String(plan._id);
@@ -70,6 +74,7 @@ export async function callsToday(filter = "all") {
       };
     });
     const bundle = doseByPlan.get(key) || { actionDoses: [], nextDose: null };
+    const planting = plantingByVariety.get(`${plan.plantId}:${plan.subtypeId}`) || null;
     return {
       id: plan._id,
       orderNo: plan.orderNo,
@@ -83,6 +88,7 @@ export async function callsToday(filter = "all") {
       status: plan.status,
       attemptNo: plan.attemptNo || 0,
       nextFollowUpDate: plan.nextFollowUpDate || null,
+      plantingDose: planting,
       doseChips,
       overdue: overdueBanner(doseChips, today),
       actionDose: bundle.actionDoses[0] || null,
@@ -177,6 +183,33 @@ function doseText(task, plan) {
     acre: "",
     next_dose_date: "",
   }).trim();
+}
+
+async function plantingDoseByVariety(plans) {
+  const out = new Map();
+  const pairs = new Map();
+  for (const plan of plans) {
+    if (!plan.plantId || !plan.subtypeId) continue;
+    pairs.set(`${plan.plantId}:${plan.subtypeId}`, {
+      plantId: plan.plantId,
+      subtypeId: plan.subtypeId,
+    });
+  }
+  if (!pairs.size) return out;
+  const or = [...pairs.values()].map((row) => ({ plantId: row.plantId, subtypeId: row.subtypeId }));
+  const schedules = await DoseSchedule.find({ status: "PUBLISHED", $or: or })
+    .select("plantId subtypeId plantingDose")
+    .lean();
+  for (const schedule of schedules) {
+    const msg = String(schedule.plantingDose?.messages?.mr || schedule.plantingDose?.messages?.en || "").trim();
+    if (!msg) continue;
+    out.set(`${schedule.plantId}:${schedule.subtypeId}`, {
+      titleMr: schedule.plantingDose?.title?.mr || "D0 · लागवड करताना",
+      titleEn: schedule.plantingDose?.title?.en || "D0 · At planting",
+      message: msg,
+    });
+  }
+  return out;
 }
 
 /** All dose tasks → id + filled WhatsApp text, for tapping D1…Dn chips. */
