@@ -59,6 +59,7 @@ export async function callsToday(filter = "all") {
 
   const cards = rows.map((plan) => {
     const doseChips = decorateChips(plan.doseChips || [], today);
+    const bundle = doseByPlan.get(String(plan._id)) || { actionDoses: [], nextDose: null };
     return {
       id: plan._id,
       orderNo: plan.orderNo,
@@ -73,7 +74,9 @@ export async function callsToday(filter = "all") {
       attemptNo: plan.attemptNo || 0,
       doseChips,
       overdue: overdueBanner(doseChips, today),
-      actionDose: doseByPlan.get(String(plan._id)) || null,
+      actionDose: bundle.actionDoses[0] || null,
+      actionDoses: bundle.actionDoses,
+      nextDose: bundle.nextDose,
     };
   });
 
@@ -86,6 +89,27 @@ export async function callsToday(filter = "all") {
 
   // pendingCount is full DB match; cards is the full list (no artificial 200 cap).
   return { pendingCount, cards, returnedCount: cards.length };
+}
+
+function doseChipFor(task, today) {
+  const day = startOfDayIST(task.dueDate);
+  if (!day) return "LOCKED";
+  if (day.getTime() < today.getTime()) return "OVERDUE";
+  if (day.getTime() === today.getTime()) return "DUE";
+  return "LOCKED";
+}
+
+function toActionDose(task, plan, today) {
+  return {
+    id: task._id,
+    doseNo: task.doseNo,
+    dueDate: task.dueDate,
+    offsetDays: task.snapshot?.offsetDays ?? null,
+    titleMr: task.snapshot?.title?.mr || task.snapshot?.stage || "",
+    titleEn: task.snapshot?.title?.en || task.snapshot?.stage || "",
+    chip: doseChipFor(task, today),
+    message: doseText(task, plan),
+  };
 }
 
 async function actionDoses(plans, today) {
@@ -106,30 +130,24 @@ async function actionDoses(plans, today) {
   }
   const plansById = new Map(plans.map((plan) => [String(plan._id), plan]));
   for (const [key, list] of grouped) {
-    list.sort((a, b) => new Date(a.dueDate || 0) - new Date(b.dueDate || 0));
-    const due = list.find((task) => {
-      const day = startOfDayIST(task.dueDate);
-      return day && day.getTime() <= today.getTime();
-    });
-    const task = due || list[0];
+    list.sort((a, b) => (a.doseNo || 0) - (b.doseNo || 0));
     const plan = plansById.get(key);
-    const titleMr = task.snapshot?.title?.mr || task.snapshot?.stage || "";
-    const titleEn = task.snapshot?.title?.en || task.snapshot?.stage || "";
-    found.set(key, {
-      id: task._id,
-      doseNo: task.doseNo,
-      dueDate: task.dueDate,
-      offsetDays: task.snapshot?.offsetDays ?? null,
-      titleMr,
-      titleEn,
-      chip: (() => {
+    const actionable = list
+      .filter((task) => {
         const day = startOfDayIST(task.dueDate);
-        if (!day) return "LOCKED";
-        if (day.getTime() < today.getTime()) return "OVERDUE";
-        if (day.getTime() === today.getTime()) return "DUE";
-        return "LOCKED";
-      })(),
-      message: doseText(task, plan),
+        return day && day.getTime() <= today.getTime();
+      })
+      .map((task) => toActionDose(task, plan, today));
+    const lastOpen = actionable.length ? actionable[actionable.length - 1].doseNo : 0;
+    const upcoming = list.find((task) => {
+      const day = startOfDayIST(task.dueDate);
+      if (!day) return false;
+      if (actionable.some((row) => String(row.id) === String(task._id))) return false;
+      return (task.doseNo || 0) > lastOpen || day.getTime() > today.getTime();
+    });
+    found.set(key, {
+      actionDoses: actionable,
+      nextDose: upcoming ? toActionDose(upcoming, plan, today) : null,
     });
   }
   return found;

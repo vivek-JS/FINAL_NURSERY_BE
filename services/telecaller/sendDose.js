@@ -84,8 +84,8 @@ async function deliver(taskId, logId) {
   }
 }
 
-/** Claims the dose and returns. WhatsApp runs after the response. */
-export async function queueDoseSend({ doseTaskId, user, reason }) {
+/** Claims the dose and returns. WhatsApp runs after the response unless markOnly. */
+export async function queueDoseSend({ doseTaskId, user, reason, markOnly = false }) {
   const task = await DoseTask.findById(doseTaskId);
   if (!task) throw httpError("Dose not found", 404);
   if (!["PENDING", "FAILED"].includes(task.status)) throw httpError("This dose was already sent", 409);
@@ -98,7 +98,7 @@ export async function queueDoseSend({ doseTaskId, user, reason }) {
   }
 
   const template = String(task.snapshot?.messages?.mr || task.snapshot?.messages?.en || "").trim();
-  if (!template) throw httpError("This dose has no farmer message", 422);
+  if (!template && !markOnly) throw httpError("This dose has no farmer message", 422);
 
   const claimed = await DoseTask.findOneAndUpdate(
     { _id: task._id, status: { $in: ["PENDING", "FAILED"] } },
@@ -113,6 +113,17 @@ export async function queueDoseSend({ doseTaskId, user, reason }) {
     { new: true }
   );
   if (!claimed) throw httpError("This dose was already sent", 409);
+
+  if (markOnly) {
+    await DoseMessageLog.create({
+      doseTaskId: claimed._id,
+      channel: "WHATSAPP",
+      status: "SENT",
+      errorReason: "Marked sent from telecaller (manual WhatsApp)",
+    });
+    await refreshDoseChips([claimed.cropPlanId]);
+    return { ...publicDose(claimed), markOnly: true };
+  }
 
   const log = await DoseMessageLog.create({
     doseTaskId: claimed._id,

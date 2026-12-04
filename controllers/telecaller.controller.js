@@ -152,12 +152,14 @@ export async function postCallOutcome(req, res) {
 export async function postSendDose(req, res) {
   try {
     if (!requireId(res, req.params.id)) return undefined;
+    const markOnly = Boolean(req.body?.markOnly);
     const data = await queueDoseSend({
       doseTaskId: req.params.id,
       user: req.user,
       reason: req.body.reason,
+      markOnly,
     });
-    return res.json(generateResponse("Success", "Dose queued", data));
+    return res.json(generateResponse("Success", markOnly ? "Dose marked sent" : "Dose queued", data));
   } catch (error) {
     return fail(res, error);
   }
