@@ -159,7 +159,7 @@ export async function replyDispatchVarietyCrates(transportId) {
   const plantIds = [...new Set(details.map((r) => String(r.plantId || "")).filter(Boolean))];
   const plants = plantIds.length
     ? await PlantCms.find({ _id: { $in: plantIds } })
-        .select("name subtypes._id subtypes.name")
+        .select("name sowingAllowed subtypes._id subtypes.name")
         .lean()
     : [];
   const byId = new Map(plants.map((p) => [String(p._id), p]));
@@ -192,6 +192,7 @@ export async function replyDispatchVarietyCrates(transportId) {
     transportId: String(dispatchDoc.transportId || id),
     transportStatus: String(dispatchDoc.transportStatus || ""),
     vehicleName: String(dispatchDoc.vehicleName || ""),
+    sowingAllowed: details.length > 0 && details.every((row) => Boolean(byId.get(String(row.plantId || ""))?.sowingAllowed)),
   };
 }
 

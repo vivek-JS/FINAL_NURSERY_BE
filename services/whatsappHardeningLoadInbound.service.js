@@ -268,7 +268,9 @@ export async function handleHardeningLoadInboundMessage(msg) {
             lines: slip.lines,
           });
         } else {
-          reply = `${opened.reply}\n\nNext:\nकेळी R123\n26/11 1200 12/12 1300 ready 1200\nor reply Sowing`;
+          if (opened.sowingAllowed) {
+            reply = `${opened.reply}\n\nNext:\n26/11 1200 12/12 1300 ready 1200\nor reply Sowing`;
+          }
           setSession(chatJid, {
             type: "hardening_crate_follow",
             transportId: opened.transportId,
@@ -448,10 +450,10 @@ async function handleLoadedMenuText(msg, session, text) {
       transportId: session.transportId,
       dispatchId: session.dispatchId,
     });
-    await replyChat(
-      msg,
-      [`TID ${session.transportId}`, "रोपे वाढवा", "केळी R123 500", "26/11 1200 12/12 500 ready 200", "or reply Sowing"].join("\n")
-    );
+    const opened = await replyDispatchVarietyCrates(session.transportId);
+    const lines = [`TID ${session.transportId}`, "रोपे वाढवा", "केळी R123 500"];
+    if (opened.sowingAllowed) lines.push("26/11 1200 12/12 500 ready 200", "or reply Sowing");
+    await replyChat(msg, lines.join("\n"));
     return { handled: true, reason: "loaded_increase" };
   }
   if (choice === 3) {
