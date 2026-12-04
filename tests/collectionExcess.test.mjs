@@ -61,6 +61,47 @@ test("only ready days inside the delivery window are free", () => {
   assert.equal(data.entries[0].offsetDays, 0);
 });
 
+test("ready Pingat stays in the list after the past window", () => {
+  const data = collectionExcessRows(
+    [
+      {
+        _id: "pingat-old",
+        requestNumber: "SR-PINGAT",
+        sowingName: "Pingat Ready",
+        plantReadyDate: "19-11-2026",
+        excessPlants: 4000,
+      },
+      {
+        _id: "sowing-old",
+        requestNumber: "SR-OLD",
+        sowingName: "07 Nov",
+        plantReadyDate: "19-11-2026",
+        excessPlants: 900,
+      },
+      {
+        _id: "pingat-future",
+        requestNumber: "SR-LATER",
+        sowingName: "Ready pingat",
+        plantReadyDate: "20-12-2026",
+        excessPlants: 500,
+      },
+      {
+        _id: "pingat-sowday",
+        requestNumber: "",
+        sowingName: "Ready pingat",
+        sowDay: "2026-12-01",
+        excessPlants: 7000,
+      },
+    ],
+    { deliveryDate: "2026-12-04", windowDays: 3, pastWindowDays: 12 }
+  );
+  const ids = data.entries.map((row) => row.entryId);
+  assert.deepEqual(ids, ["pingat-sowday", "pingat-old"]);
+  assert.equal(data.entries[1].sowingName, "Pingat Ready");
+  assert.equal(data.entries[1].offsetDays, -15);
+  assert.equal(data.totalFree, 11000);
+});
+
 test("released cover on this order is free again", () => {
   const released = releasedPlantsForEntry(
     { sourceBatchId: "batch-a", requestNumber: "SR-ZERO" },

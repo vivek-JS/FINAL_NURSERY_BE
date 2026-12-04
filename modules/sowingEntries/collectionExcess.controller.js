@@ -11,6 +11,7 @@ import { coverSubtypeIds } from "./complementaryCover.js";
 
 const ENTRY_FIELDS = [
   "requestNumber",
+  "sowingName",
   "plantName",
   "subtypeName",
   "sowingDate",
