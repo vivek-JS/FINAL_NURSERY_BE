@@ -168,14 +168,39 @@ export async function recordSecondaryOutwardOnLedger(session, payload) {
   }
 
   const prevTotal = Number(doc.totalAvailablePlants) || 0;
-  const line = (doc.fifoLines || []).find(
+  let line = (doc.fifoLines || []).find(
     (l) => String(l.secondaryInwardId) === String(secondaryInwardId)
   );
 
   if (!line) {
-    throw new AppError(
-      "FIFO line not found for this secondary inward — ledger may need backfill",
-      400
+    const po = await PlantOutward.findOne({
+      batchId: dispatchBatchId,
+      "secondaryInward._id": secondaryInwardId,
+    })
+      .session(session)
+      .select("secondaryInward")
+      .exec();
+    const si = po?.secondaryInward?.id(secondaryInwardId);
+    if (!si) {
+      throw new AppError(
+        "FIFO line not found for this secondary inward — ledger may need backfill",
+        400
+      );
+    }
+    const current = Math.trunc(Number(si.availableQuantity) || 0);
+    const seededRemaining = current + qty;
+    line = {
+      secondaryInwardId: si._id,
+      plantOutwardId: po._id,
+      secondaryInwardDate: si.secondaryInwardDate || new Date(),
+      remainingPlants: seededRemaining,
+      initialPlants: Math.max(1, seededRemaining),
+      ...(si.size ? { size: si.size } : {}),
+    };
+    await SecondaryDispatchAvailability.updateOne(
+      { _id: doc._id, "fifoLines.secondaryInwardId": { $ne: si._id } },
+      { $push: { fifoLines: line } },
+      { session }
     );
   }
 

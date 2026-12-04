@@ -363,7 +363,7 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
 
   if (!notes.length) return { reply: "Send a batch, sowing dates, or Sowing." };
   return {
-    reply: [`TID ${dispatchDoc.transportId}`, ...notes, "", "फोटो पाठवा"].join("\n"),
+    reply: [`TID ${dispatchDoc.transportId}`, ...notes].join("\n"),
   };
 }
 
@@ -618,7 +618,7 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
     }
   }
   return {
-    reply: [`TID ${dispatchDoc.transportId}`, ...notes, "", "फोटो पाठवा"].join("\n"),
+    reply: [`TID ${dispatchDoc.transportId}`, ...notes].join("\n"),
   };
 }
 
