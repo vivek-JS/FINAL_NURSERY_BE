@@ -555,6 +555,7 @@ export function parseLooseSowingDate(token) {
 
 /**
  * After the crate reply:
+ *   पुरंदर RB1811 3300
  *   पुरंदर RB1811 3300 रोपे केळी
  *   केळी R123
  *   टरबूज प्रचंड 26/11 1200 12/12 1300 ready 1200
@@ -582,6 +583,26 @@ export function parseCrateFollowMessage(text) {
   let hit;
   while ((hit = re.exec(ascii)) !== null) {
     marks.push({ index: hit.index + hit[0].indexOf(hit[1]), word: hit[1] });
+  }
+
+  if (!marks.length) {
+    const shedOnly = parseShedBatchQtyLead(ascii);
+    if (shedOnly && /^(?:RB|CB|SB)/i.test(shedOnly.batchNumber)) {
+      return {
+        kind: "load",
+        lines: [
+          {
+            plant: "केळी",
+            variety: "",
+            batchNumber: shedOnly.batchNumber,
+            qty: shedOnly.qty,
+            picks: [],
+            shed: shedOnly.shed,
+            raw: ascii,
+          },
+        ],
+      };
+    }
   }
 
   const chunks = [];

@@ -285,6 +285,14 @@ test("shed then batch then plant count loads that shed", () => {
   const front = parseCrateFollowMessage("3000 रोपे केळी RB मिक्स").lines[0];
   assert.equal(front.shed, "");
   assert.equal(front.qty, 3000);
+
+  const noPlant = parseCrateFollowMessage("पुरंदर RB1811 3300").lines[0];
+  assert.equal(noPlant.plant, "केळी");
+  assert.equal(noPlant.shed, "पुरंदर");
+  assert.equal(noPlant.qty, 3300);
+  assert.equal(noPlant.variety, "");
+  assert.equal(batchNumbersMatch(noPlant.batchNumber, "RB 1811"), true);
+  assert.equal(parseCrateFollowMessage("1 1200 2 1000"), null);
 });
 
 test("cancel D names the transport and bare cancel does not", () => {
