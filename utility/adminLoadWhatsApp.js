@@ -201,9 +201,13 @@ export function buildAdminDispatchMessage(dispatch, { cancelled = false } = {}) 
     .join("\n");
 }
 
+function adminNumberTargets() {
+  return getAdminNumbersFromEnv().filter((target) => !isGroupJid(target));
+}
+
 /** After create or cancel, tell the admin numbers. Never throws. */
 export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = {}) {
-  const targets = loadSlipTargets();
+  const targets = adminNumberTargets();
   if (!targets.length || !dispatch) return;
   const body = buildAdminDispatchMessage(dispatch, { cancelled });
   setImmediate(() => {
@@ -214,12 +218,15 @@ export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = 
   });
 }
 
-/** Load slip to WHATSAPP_ADMIN_NUMBERS from the scanned session. Never throws. */
+/** Test recipient only. The load group stays quiet until this is opened up. */
+const LOAD_SLIP_TEST_NUMBER = "7588686453";
+
+/** Load slip to the test admin number. Never the group. Never throws. */
 export function scheduleAdminLoadWhatsApp(
   dispatch,
   { plants = 0, detail = "", photos = [] } = {}
 ) {
-  const targets = loadSlipTargets();
+  const targets = [LOAD_SLIP_TEST_NUMBER];
   if (!targets.length) return;
   const images = photos.map(imageOf).filter(Boolean);
   setImmediate(() => {

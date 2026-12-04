@@ -362,6 +362,9 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
   }
 
   if (!notes.length) return { reply: "Send a batch, sowing dates, or Sowing." };
+  if (notes.some((note) => note.startsWith("✅"))) {
+    await notifyAdminsOfHardeningLoad(dispatchDoc);
+  }
   return {
     reply: [`TID ${dispatchDoc.transportId}`, ...notes].join("\n"),
   };
@@ -499,6 +502,16 @@ export async function loadedVehicleSlip(transportId, mode = "menu") {
   };
 }
 
+async function notifyAdminsOfHardeningLoad(dispatchDoc) {
+  const { lines, totalPlants } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
+  const plantRows = await plantRowsForDispatch(dispatchDoc);
+  scheduleAdminLoadWhatsApp(dispatchDoc, {
+    plants: totalPlants,
+    detail: adminLoadDetail(lines, plantRows),
+    adminsOnly: true,
+  });
+}
+
 function adminLoadDetail(lines, plantRows) {
   return (lines || [])
     .map((line) => {
@@ -530,6 +543,7 @@ export async function saveDispatchLoadPhoto({ transportId, buffer }) {
     plants: totalPlants,
     detail: adminLoadDetail(lines, plantRows),
     photos: [{ buffer, mimetype: "image/jpeg", originalname: "load.jpg" }],
+    adminsOnly: true,
   });
   return { reply: slip.loaded ? slip.reply : `✅ Photo saved on TID ${dispatchDoc.transportId}` };
 }
@@ -616,6 +630,9 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
     } catch (err) {
       notes.push(`❌ ${err?.message || err}`);
     }
+  }
+  if (notes.some((note) => note.startsWith("✅"))) {
+    await notifyAdminsOfHardeningLoad(dispatchDoc);
   }
   return {
     reply: [`TID ${dispatchDoc.transportId}`, ...notes].join("\n"),
