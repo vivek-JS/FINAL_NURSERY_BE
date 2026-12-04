@@ -3,7 +3,7 @@ import moment from "moment";
 import PlantCms from "../models/plantCms.model.js";
 import PlantSlot from "../models/slots.model.js";
 import Order from "../models/order.model.js";
-import { loadBedExcessAdjustments } from "../utility/bedExcessSplit.js";
+import { availableCardGroups, excessWindowForPlant, loadBedExcessAdjustments, nameKey } from "../utility/bedExcessSplit.js";
 import { applySowingGapBoardMetrics } from "../utility/sowingGapSummaryMetrics.js";
 import {
   getNativeDeliveryCohortOrders,
@@ -445,6 +445,23 @@ function groupByVariety(list, plantOf, subtypeOf) {
   return map;
 }
 
+function stockForMembers(stockByVariety, plantId, members) {
+  const parts = (members || [])
+    .map((subtype) => stockByVariety.get(varietyKey(plantId, String(subtype?._id || ""))))
+    .filter(Boolean);
+  if (!parts.length) return undefined;
+  if (parts.length === 1) return parts[0];
+  return {
+    ...parts[0],
+    plantId,
+    subtypeId: String(members[0]?._id || parts[0].subtypeId || ""),
+    subtypeName: members[0]?.name || parts[0].subtypeName || "",
+    inShed: parts.reduce((sum, part) => sum + num(part.inShed), 0),
+    readyNow: parts.reduce((sum, part) => sum + num(part.readyNow), 0),
+    batches: parts.flatMap((part) => part.batches || []),
+  };
+}
+
 function deliveryReadyYmd(order) {
   if (!order?.deliveryDate) return "";
   const day = moment(order.deliveryDate).utcOffset(IST_OFFSET);
@@ -522,18 +539,21 @@ export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFS
   const stockByVariety = shedStockByVariety(shedPayload);
   const rows = [];
   for (const plant of plants) {
-    for (const subtype of plant.subtypes || []) {
-      const key = varietyKey(String(plant._id), String(subtype._id));
+    const window = excessWindowForPlant(plant.name);
+    for (const card of availableCardGroups(plant.subtypes || [])) {
+      const memberKeys = card.members.map((subtype) => varietyKey(String(plant._id), String(subtype._id)));
+      const varietySlots = memberKeys.flatMap((key) => slotsByVariety.get(key) || []);
+      const memberOrders = memberKeys.flatMap((key) => ordersByVariety.get(key) || []);
       const bufferPct = bufferByPlant.get(String(plant._id)) || 0;
-      const varietySlots = slotsByVariety.get(key) || [];
-      const openOrders = uncoveredWaitingOrders(ordersByVariety.get(key) || [], varietySlots);
+      const openOrders = uncoveredWaitingOrders(memberOrders, varietySlots);
       const { excessBySlot, byFutureReady, slotIdsByReady, placedBySlot } = boardExcessForVariety(
         varietySlots,
         bufferPct,
         includeBatch,
         todayYmd,
         adjustByBatch,
-        openOrders
+        openOrders,
+        window
       );
       const subtypeSlots = varietySlots.map((slot) => {
         const slotId = String(slot.slotId);
@@ -553,14 +573,19 @@ export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFS
         };
       });
       subtypeSlots.push(...futureReadyBoardSlots(byFutureReady, slotIdsByReady));
-      const readyDays = num(subtype.plantReadyDays);
-      const row = buildBoardRow({ slots: subtypeSlots, today, stock: stockByVariety.get(key), groupDays: group });
+      const readyDays = num(card.plantReadyDays);
+      const row = buildBoardRow({
+        slots: subtypeSlots,
+        today,
+        stock: stockForMembers(stockByVariety, String(plant._id), card.members),
+        groupDays: group,
+      });
       if (!boardRowHasNumbers(row) && !subtypeSlots.some((slot) => num(slot.gap) > 0)) continue;
       rows.push({
         plantId: String(plant._id),
         plantName: plant.name,
-        subtypeId: String(subtype._id),
-        subtypeName: subtype.name,
+        subtypeId: card.subtypeId,
+        subtypeName: card.subtypeName,
         sowingAllowed: true,
         plantReadyDays: readyDays,
         dueSow: dueSowItems({ slots: subtypeSlots, today, readyDays }),
@@ -571,8 +596,12 @@ export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFS
 
   // Crops not sown here (e.g. banana) still sit in sheds: list them as stock-only rows.
   const listed = new Set(rows.map((row) => varietyKey(row.plantId, row.subtypeId)));
+  const pairedPlantIds = new Set(
+    rows.filter((row) => nameKey(row.subtypeName) === "pandurang").map((row) => String(row.plantId))
+  );
   for (const [key, stock] of stockByVariety) {
     if (listed.has(key) || stock.inShed < 1) continue;
+    if (nameKey(stock.subtypeName) === "gh15" && pairedPlantIds.has(String(stock.plantId))) continue;
     rows.push({
       plantId: stock.plantId,
       plantName: stock.plantName || "Unknown plant",

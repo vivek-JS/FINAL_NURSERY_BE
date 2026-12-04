@@ -2,9 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { bedExcess, excessFieldsForBatch } from "../utility/sowingBatchExcessStamp.js";
 import {
+  availableCardGroups,
   coverNegativeExcess,
   coverOpenOrders,
   dispatchExcessAdjustments,
+  excessWindowForPlant,
 } from "../utility/bedExcessSplit.js";
 import { boardExcessForVariety } from "../utility/capacityBoardExcess.js";
 
@@ -196,6 +198,41 @@ test("the part of an uncovered order the window cannot hold stays on the nearest
   const byDay = excessByReady(covered);
   assert.equal(byDay.get("2026-12-04"), -200);
   assert.equal(byDay.get("2026-12-01"), 500);
+});
+
+test("papaya delivery on 10 Dec is covered from 5 Dec through 25 Dec", () => {
+  assert.deepEqual(excessWindowForPlant("Papaya"), { daysBefore: 5, daysAfter: 15 });
+  const { rows: covered } = coverOpenOrders(
+    [
+      { id: "dec4", readyYmd: "2026-12-04", excess: 100 },
+      { id: "dec5", readyYmd: "2026-12-05", excess: 40 },
+      { id: "dec25", readyYmd: "2026-12-25", excess: 80 },
+      { id: "dec26", readyYmd: "2026-12-26", excess: 100 },
+    ],
+    [{ id: "order", readyYmd: "2026-12-10", plants: 100, slotId: "delivery" }],
+    excessWindowForPlant("Papaya")
+  );
+  const byDay = excessByReady(covered);
+  assert.equal(byDay.get("2026-12-05"), 0);
+  assert.equal(byDay.get("2026-12-25"), 20);
+  assert.equal(byDay.get("2026-12-04"), 100);
+  assert.equal(byDay.get("2026-12-26"), 100);
+});
+
+test("Pandurang and GH 15 share one card under the Pandurang name", () => {
+  const groups = availableCardGroups([
+    { _id: "gh", name: "GH 15", plantReadyDays: 45 },
+    { _id: "pan", name: "Pandurang", plantReadyDays: 45 },
+    { _id: "tw", name: "Taiwan", plantReadyDays: 40 },
+  ]);
+  assert.deepEqual(
+    groups.map((group) => group.subtypeName),
+    ["Pandurang", "Taiwan"]
+  );
+  assert.deepEqual(
+    groups[0].members.map((row) => row.name),
+    ["Pandurang", "GH 15"]
+  );
 });
 
 test("board excess uses the dispatch source, then the ready window", () => {

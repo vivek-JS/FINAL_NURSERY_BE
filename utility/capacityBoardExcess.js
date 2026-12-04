@@ -107,7 +107,8 @@ export function boardExcessForVariety(
   includeBatch = null,
   todayYmd = "",
   adjustByBatchId = null,
-  openOrders = null
+  openOrders = null,
+  window = null
 ) {
   const rows = [];
   for (const slot of slots || []) {
@@ -131,8 +132,8 @@ export function boardExcessForVariety(
       });
     }
   }
-  const borrowed = coverNegativeExcess(rows);
-  const { rows: adjusted, placedBySlot } = coverOpenOrders(borrowed, openOrders);
+  const borrowed = coverNegativeExcess(rows, window);
+  const { rows: adjusted, placedBySlot } = coverOpenOrders(borrowed, openOrders, window);
   const excessBySlot = new Map();
   const byFutureReady = new Map();
   const slotIdsByReady = new Map();

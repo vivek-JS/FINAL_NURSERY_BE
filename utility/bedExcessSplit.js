@@ -9,6 +9,55 @@ const idStr = (v) => (v == null || v === "" ? "" : String(v?._id ?? v));
 export const BORROW_DAYS_BEFORE = 3;
 /** ...and this many days after. 5 Dec is covered by 2 Dec through 15 Dec. */
 export const BORROW_DAYS_AFTER = 10;
+/** Papaya. A 10 Dec delivery is covered from 5 Dec through 25 Dec. */
+export const PAPAYA_DAYS_BEFORE = 5;
+export const PAPAYA_DAYS_AFTER = 15;
+
+export function nameKey(name) {
+  return String(name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+}
+
+export function excessWindowForPlant(plantName) {
+  if (nameKey(plantName) === "papaya") {
+    return { daysBefore: PAPAYA_DAYS_BEFORE, daysAfter: PAPAYA_DAYS_AFTER };
+  }
+  return { daysBefore: BORROW_DAYS_BEFORE, daysAfter: BORROW_DAYS_AFTER };
+}
+
+/**
+ * Pandurang and GH 15 are one Available card. The card keeps the Pandurang name.
+ * Every other subtype stays on its own card.
+ */
+export function availableCardGroups(subtypes) {
+  const list = Array.isArray(subtypes) ? subtypes : [];
+  const pandurang = list.find((row) => nameKey(row?.name) === "pandurang");
+  const gh15 = list.find((row) => nameKey(row?.name) === "gh15");
+  const pair = Boolean(pandurang && gh15);
+  const groups = [];
+  for (const subtype of list) {
+    const key = nameKey(subtype?.name);
+    if (pair && key === "gh15") continue;
+    if (pair && key === "pandurang") {
+      groups.push({
+        subtypeId: String(pandurang._id || ""),
+        subtypeName: pandurang.name || "Pandurang",
+        plantReadyDays: pandurang.plantReadyDays,
+        members: [pandurang, gh15],
+      });
+      continue;
+    }
+    groups.push({
+      subtypeId: String(subtype?._id || ""),
+      subtypeName: subtype?.name || "",
+      plantReadyDays: subtype?.plantReadyDays,
+      members: [subtype],
+    });
+  }
+  return groups;
+}
 
 function ymdUtc(ymd) {
   const match = String(ymd || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -39,9 +88,11 @@ function byNearestReady(anchor) {
   };
 }
 
-function rowsInWindow(items, readyYmd, { positiveOnly = false, except = null } = {}) {
-  const start = addReadyDays(readyYmd, -BORROW_DAYS_BEFORE);
-  const end = addReadyDays(readyYmd, BORROW_DAYS_AFTER);
+function rowsInWindow(items, readyYmd, { positiveOnly = false, except = null, daysBefore, daysAfter } = {}) {
+  const before = Number.isFinite(Number(daysBefore)) ? Number(daysBefore) : BORROW_DAYS_BEFORE;
+  const after = Number.isFinite(Number(daysAfter)) ? Number(daysAfter) : BORROW_DAYS_AFTER;
+  const start = addReadyDays(readyYmd, -before);
+  const end = addReadyDays(readyYmd, after);
   return items
     .filter(
       (row) =>
@@ -178,7 +229,7 @@ export function dispatchExcessAdjustments(entries, orders = []) {
  * Donors are ready from 3 days before through 10 days after. Nearest date first.
  * An equal distance uses the earlier date. A donor is not taken below zero.
  */
-export function coverNegativeExcess(rows) {
+export function coverNegativeExcess(rows, window = null) {
   const items = (rows || []).map((row, index) => ({
     ...row,
     _index: index,
@@ -195,7 +246,7 @@ export function coverNegativeExcess(rows) {
     );
 
   for (const short of shorts) {
-    const donors = rowsInWindow(items, short.readyYmd, { positiveOnly: true, except: short });
+    const donors = rowsInWindow(items, short.readyYmd, { positiveOnly: true, except: short, ...window });
     for (const donor of donors) {
       if (short.excess >= 0) break;
       const give = Math.min(donor.excess, -short.excess);
@@ -212,7 +263,7 @@ export function coverNegativeExcess(rows) {
  * first. Anything the window cannot hold stays on the nearest sowing in that window.
  * Plants with no sowing in the window are returned as still open, keyed by slot.
  */
-export function coverOpenOrders(rows, demands) {
+export function coverOpenOrders(rows, demands, window = null) {
   const items = (rows || []).map((row, index) => ({
     ...row,
     _index: index,
@@ -232,13 +283,13 @@ export function coverOpenOrders(rows, demands) {
 
   for (const demand of queue) {
     let need = demand.plants;
-    for (const donor of rowsInWindow(items, demand.readyYmd, { positiveOnly: true })) {
+    for (const donor of rowsInWindow(items, demand.readyYmd, { positiveOnly: true, ...window })) {
       if (need < 1) break;
       const give = Math.min(donor.excess, need);
       donor.excess -= give;
       need -= give;
     }
-    const nearest = rowsInWindow(items, demand.readyYmd)[0];
+    const nearest = rowsInWindow(items, demand.readyYmd, window || {})[0];
     if (need > 0 && nearest) {
       nearest.excess -= need;
       need = 0;
