@@ -23,13 +23,13 @@ test("reply lists Ready then each date", () => {
     { isReady: false, remaining: 1600, miniJumbo: 0, key: "2026-12-07" },
     { isReady: false, remaining: 0, miniJumbo: 0, key: "2026-12-19" },
   ]);
-  assert.equal(block, "*SImbha*\nReady - 36,495\n07/12 - 1,600");
-  const text = formatExcessStockReply("Watermelon", [block, ""]);
-  assert.match(text, /^\*Watermelon\*/);
-  assert.match(text, /Ready - 36,495/);
-  assert.match(text, /07\/12 - 1,600/);
+  assert.equal(block, "*SImbha*\n*Ready* - 36,495\n*07/12* - 1,600");
+  const text = formatExcessStockReply("टरबूज", [block, ""]);
+  assert.match(text, /^\*टरबूज — बुकिंग घेऊ शकतो\*/);
+  assert.match(text, /\*Ready\* - 36,495/);
+  assert.match(text, /\*07\/12\* - 1,600/);
 });
 
-test("empty plant says no free stock", () => {
-  assert.equal(formatExcessStockReply("Papaya", []), "*Papaya*\nNo free stock.");
+test("empty plant says no booking", () => {
+  assert.equal(formatExcessStockReply("पपई", []), "*पपई*\nबुकिंग नाही.");
 });

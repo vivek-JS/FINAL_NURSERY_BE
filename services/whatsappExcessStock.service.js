@@ -11,8 +11,8 @@ import { coverYmd, excessDisplayCards } from "../utility/virtualCover.js";
 import { availableCardGroups, excessWindowForPlant, loadBedExcessAdjustments } from "../utility/bedExcessSplit.js";
 
 const PLANTS = [
-  { id: "watermelon", title: "Watermelon", keys: ["wm", "watermelon"] },
-  { id: "papaya", title: "Papaya", keys: ["p", "papaya"] },
+  { id: "watermelon", title: "Watermelon", heading: "टरबूज", keys: ["wm", "watermelon"] },
+  { id: "papaya", title: "Papaya", heading: "पपई", keys: ["p", "papaya"] },
 ];
 
 const SELECT =
@@ -38,16 +38,21 @@ function dayLabel(ymd) {
   return `${day}/${month}`;
 }
 
+function stockLine(label, plants) {
+  return `*${label}* - ${fmt(plants)}`;
+}
+
 /** One variety block. Zero lines are left out. */
 export function formatVarietyStock(name, cards) {
   const lines = [];
   for (const card of cards || []) {
     if (card.isReady) {
-      if (card.remaining > 0) lines.push(`Ready - ${fmt(card.remaining)}`);
-      if (card.miniJumbo > 0) lines.push(`Mini Jumbo - ${fmt(card.miniJumbo)}`);
+      if (card.remaining > 0) lines.push(stockLine("Ready", card.remaining));
+      if (card.miniJumbo > 0) lines.push(stockLine("Mini Jumbo", card.miniJumbo));
       continue;
     }
-    if (card.remaining > 0 && card.key) lines.push(`${dayLabel(card.key)} - ${fmt(card.remaining)}`);
+    const day = dayLabel(card.key);
+    if (card.remaining > 0 && day) lines.push(stockLine(day, card.remaining));
   }
   if (!lines.length) return "";
   return [`*${name}*`, ...lines].join("\n");
@@ -55,8 +60,8 @@ export function formatVarietyStock(name, cards) {
 
 export function formatExcessStockReply(title, blocks) {
   const body = (blocks || []).filter(Boolean);
-  if (!body.length) return `*${title}*\nNo free stock.`;
-  return `*${title}*\n\n${body.join("\n\n")}`;
+  if (!body.length) return `*${title}*\nबुकिंग नाही.`;
+  return `*${title} — बुकिंग घेऊ शकतो*\n\n${body.join("\n\n")}`;
 }
 
 function todayYmd() {
@@ -94,7 +99,7 @@ export async function buildExcessStockReply(plantQuery) {
   })
     .select("name subtypes._id subtypes.name")
     .lean();
-  if (!plant) return `*${plantQuery.title}*\nPlant not found.`;
+  if (!plant) return `*${plantQuery.heading}*\nPlant not found.`;
 
   const docs = await SowingEntry.find({ plantId: plant._id, isIrrelevant: { $ne: true } })
     .select(SELECT)
@@ -120,5 +125,5 @@ export async function buildExcessStockReply(plantQuery) {
     .sort((a, b) => b.plants - a.plants || a.name.localeCompare(b.name))
     .map((block) => formatVarietyStock(block.name, block.cards));
 
-  return formatExcessStockReply(plantQuery.title, blocks);
+  return formatExcessStockReply(plantQuery.heading, blocks);
 }
