@@ -253,6 +253,19 @@ test("dispatched with no sowing and no excess warns, excess cover does not", () 
   assert.match(lines[0].text, /may be short/);
 });
 
+test("order row keeps taluka, village, and booking date", () => {
+  const row = viewOrder(
+    { _id: "1", orderId: 2267, numberOfPlants: 3600, orderBookingDate: "2026-12-04", plantName: "ban", plantSubtype: "g9" },
+    { farmerName: "Pravin", plantName: "Banana", subtypeName: "G9", village: "Kale", taluka: "Shahuwadi" },
+    0,
+    null,
+    {}
+  );
+  assert.equal(row.village, "Kale");
+  assert.equal(row.taluka, "Shahuwadi");
+  assert.equal(row.bookingYmd, "2026-12-04");
+});
+
 test("call center counts calls done, farmers talked with, and messages sent", () => {
   const stats = buildCallCenter({
     outcomes: [

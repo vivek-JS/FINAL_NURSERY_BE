@@ -170,6 +170,8 @@ export function viewOrder(order, names, readyDays, _batchById, day = {}) {
     subtypeId: String(order.plantSubtype || ""),
     plantName: names?.plantName || "Crop",
     subtypeName: names?.subtypeName || "",
+    village: names?.village || "",
+    taluka: names?.taluka || "",
     plants: plantsOf(order),
     dispatchedPlants: dispatchedPlantsOnDay(order, start, end),
     status: order.orderStatus || "",

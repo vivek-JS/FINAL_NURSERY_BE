@@ -6,7 +6,9 @@ import PlantOutward from "../models/plantOutward.model.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import GadVillageAttendance from "../models/gadVillageAttendance.model.js";
 import CallTask from "../models/callTask.model.js";
+import CropPlan from "../models/cropPlan.model.js";
 import DoseMessageLog from "../models/doseMessageLog.model.js";
+import Village from "../models/village.model.js";
 import { getIstTodayYmd, istDayBoundsFromYmd, parseYmdRange, ORDER_EXCLUDED_STATUSES } from "../utility/istOrderDateStats.js";
 import {
   applySowingNames,
@@ -65,6 +67,9 @@ const ORDER_FIELDS = [
   "payment.paymentTiming",
   "payment.paymentStatus",
   "payment.paidAmount",
+  "orderFor.village",
+  "orderFor.taluka",
+  "orderFor.talukaName",
 ].join(" ");
 
 const LIST_CAP = 120;
@@ -97,6 +102,9 @@ function publicOrder(row) {
     out: row.out,
     cancelReason: row.cancelReason || "",
     cancelTag: row.cancelTag || "",
+    bookingYmd: row.bookingYmd || "",
+    village: row.village || "",
+    taluka: row.taluka || "",
   };
 }
 
@@ -107,17 +115,31 @@ function publicAlerts(alerts) {
   }));
 }
 
+function isObjectId(value) {
+  return /^[a-f\d]{24}$/i.test(String(value || ""));
+}
+
 async function nameMaps(orders) {
   const farmerIds = [...new Set(orders.map((order) => String(order.farmer || "")).filter(Boolean))];
   const dealerIds = [...new Set(orders.filter((order) => order.dealerOrder).map((order) => String(order.dealer || "")).filter(Boolean))];
   const [farmers, dealers, plantsByKeyMap] = await Promise.all([
-    farmerIds.length ? Farmer.find({ _id: { $in: farmerIds } }).select("name").lean() : [],
+    farmerIds.length ? Farmer.find({ _id: { $in: farmerIds } }).select("name village talukaName").lean() : [],
     dealerIds.length ? User.find({ _id: { $in: dealerIds } }).select("name").lean() : [],
     plantsByKey(),
   ]);
+  const villageIds = [...new Set(farmers.map((row) => String(row.village || "")).filter(isObjectId))];
+  const villages = villageIds.length ? await Village.find({ _id: { $in: villageIds } }).select("village").lean() : [];
+  const villageName = new Map(villages.map((row) => [String(row._id), row.village]));
   const farmerName = new Map(farmers.map((row) => [String(row._id), row.name]));
+  const farmerPlace = new Map(
+    farmers.map((row) => {
+      const raw = String(row.village || "");
+      const named = villageName.get(raw) || (isObjectId(raw) ? "" : raw);
+      return [String(row._id), { village: named, taluka: row.talukaName || "" }];
+    })
+  );
   const dealerName = new Map(dealers.map((row) => [String(row._id), row.name]));
-  return { farmerName, dealerName, plantsByKey: plantsByKeyMap };
+  return { farmerName, dealerName, farmerPlace, plantsByKey: plantsByKeyMap };
 }
 
 function snapshotPlant(order) {
@@ -141,12 +163,17 @@ function decorate(orders, names, day, batchIds = new Set()) {
     const farmerName = order.dealerOrder
       ? names.dealerName.get(String(order.dealer || "")) || "Dealer"
       : names.farmerName.get(String(order.farmer || "")) || "Farmer";
+    const place = names.farmerPlace?.get(String(order.farmer || "")) || {};
+    const bookedFor = order.orderFor || {};
+    const bookedVillage = String(bookedFor.village || "").trim();
     return viewOrder(
       order,
       {
         farmerName,
         plantName: plant.plantName || "Crop",
         subtypeName: plant.subtypeName || "",
+        village: (isObjectId(bookedVillage) ? "" : bookedVillage) || place.village || "",
+        taluka: String(bookedFor.talukaName || bookedFor.taluka || "").trim() || place.taluka || "",
       },
       plant.readyDays || 0,
       null,
@@ -159,9 +186,18 @@ function decorate(orders, names, day, batchIds = new Set()) {
   });
 }
 
+function callReason(outcome, notes) {
+  const written = String(notes || "").trim();
+  if (written) return written;
+  if (outcome === "NO_ANSWER") return "No answer";
+  if (outcome === "CALL_LATER") return "Call later";
+  if (outcome === "NOT_YET") return "Lagwad not yet";
+  return "Call";
+}
+
 async function callCenterStats(range) {
   try {
-    const [outcomes, messages] = await Promise.all([
+    const [outcomes, messages, tasks] = await Promise.all([
       CallTask.aggregate([
         { $match: { createdAt: { $gte: range.rangeStart, $lte: range.rangeEnd } } },
         { $group: { _id: "$outcome", calls: { $sum: 1 }, farmers: { $addToSet: "$farmerId" } } },
@@ -170,14 +206,37 @@ async function callCenterStats(range) {
         { $match: { sentAt: { $gte: range.rangeStart, $lte: range.rangeEnd }, status: "SENT" } },
         { $group: { _id: "$channel", count: { $sum: 1 } } },
       ]).option({ maxTimeMS: 2000 }),
+      CallTask.find({ createdAt: { $gte: range.rangeStart, $lte: range.rangeEnd } })
+        .select("cropPlanId outcome notes")
+        .sort({ createdAt: -1 })
+        .limit(120)
+        .lean()
+        .maxTimeMS(2000),
     ]);
-    return buildCallCenter({
+    const planIds = [...new Set(tasks.map((row) => String(row.cropPlanId || "")).filter(Boolean))];
+    const plans = planIds.length
+      ? await CropPlan.find({ _id: { $in: planIds } }).select("farmerName village lagwadDate status").lean()
+      : [];
+    const planById = new Map(plans.map((row) => [String(row._id), row]));
+    const stats = buildCallCenter({
       outcomes: outcomes.map((row) => ({ outcome: row._id, calls: row.calls, farmers: row.farmers })),
       messages: messages.map((row) => ({ channel: row._id, count: row.count, status: "SENT" })),
     });
+    stats.list = tasks.map((task) => {
+      const plan = planById.get(String(task.cropPlanId || ""));
+      return {
+        id: String(task._id),
+        farmerName: plan?.farmerName || "Farmer",
+        village: plan?.village || "",
+        outcome: task.outcome || "",
+        reason: callReason(task.outcome, task.notes),
+        lagwadDone: Boolean(plan?.lagwadDate) || plan?.status === "PLANTED",
+      };
+    });
+    return stats;
   } catch (error) {
     console.error("[ops-home] call center", error?.message || error);
-    return buildCallCenter();
+    return { ...buildCallCenter(), list: [] };
   }
 }
 
