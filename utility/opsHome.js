@@ -260,6 +260,40 @@ const ATTENDANCE = [
   { key: "machine", label: "Machine", section: "machine" },
 ];
 
+/** Telecaller day stats. Talked with is farmers reached, not no-answer attempts. */
+export function buildCallCenter({ outcomes = [], messages = [] } = {}) {
+  const talked = new Set();
+  let callsDone = 0;
+  let noAnswer = 0;
+  for (const row of outcomes) {
+    const count = Math.max(0, Number(row.calls) || 0);
+    callsDone += count;
+    if (row.outcome === "NO_ANSWER") {
+      noAnswer += count;
+      continue;
+    }
+    for (const id of row.farmers || []) {
+      if (id) talked.add(String(id));
+    }
+  }
+  let whatsapp = 0;
+  let sms = 0;
+  for (const row of messages) {
+    if (row.status && row.status !== "SENT") continue;
+    const count = Math.max(0, Number(row.count) || 0);
+    if (String(row.channel || "").toUpperCase() === "SMS") sms += count;
+    else whatsapp += count;
+  }
+  return {
+    callsDone,
+    talkedWith: talked.size,
+    noAnswer,
+    messagesSent: whatsapp + sms,
+    whatsapp,
+    sms,
+  };
+}
+
 export function buildAttendance(records) {
   return ATTENDANCE.map((section) => {
     const rows = (records || []).filter((row) => row.section === section.section && row.status !== "rejected");

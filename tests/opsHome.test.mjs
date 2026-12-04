@@ -5,6 +5,7 @@ import {
   buildAlerts,
   buildAttendance,
   buildBookings,
+  buildCallCenter,
   buildCancelled,
   buildCapacity,
   buildDispatch,
@@ -250,6 +251,27 @@ test("dispatched with no sowing and no excess warns, excess cover does not", () 
   assert.equal(lines.length, 1);
   assert.equal(lines[0].plants, 800);
   assert.match(lines[0].text, /may be short/);
+});
+
+test("call center counts calls done, farmers talked with, and messages sent", () => {
+  const stats = buildCallCenter({
+    outcomes: [
+      { outcome: "NOT_YET", calls: 2, farmers: ["f1", "f1"] },
+      { outcome: "CALL_LATER", calls: 1, farmers: ["f2"] },
+      { outcome: "NO_ANSWER", calls: 3, farmers: ["f3", "f4"] },
+    ],
+    messages: [
+      { channel: "WHATSAPP", count: 4, status: "SENT" },
+      { channel: "SMS", count: 1, status: "SENT" },
+      { channel: "WHATSAPP", count: 9, status: "FAILED" },
+    ],
+  });
+  assert.equal(stats.callsDone, 6);
+  assert.equal(stats.talkedWith, 2);
+  assert.equal(stats.noAnswer, 3);
+  assert.equal(stats.messagesSent, 5);
+  assert.equal(stats.whatsapp, 4);
+  assert.equal(stats.sms, 1);
 });
 
 test("cancelled groups by variety and keeps the reason, rejected is not a cancel", () => {

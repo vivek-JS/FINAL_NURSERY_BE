@@ -5,12 +5,15 @@ import PlantCms from "../models/plantCms.model.js";
 import PlantOutward from "../models/plantOutward.model.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import GadVillageAttendance from "../models/gadVillageAttendance.model.js";
+import CallTask from "../models/callTask.model.js";
+import DoseMessageLog from "../models/doseMessageLog.model.js";
 import { getIstTodayYmd, istDayBoundsFromYmd, parseYmdRange, ORDER_EXCLUDED_STATUSES } from "../utility/istOrderDateStats.js";
 import {
   applySowingNames,
   buildAlerts,
   buildAttendance,
   buildBookings,
+  buildCallCenter,
   buildCancelled,
   buildCapacity,
   buildDispatch,
@@ -156,6 +159,28 @@ function decorate(orders, names, day, batchIds = new Set()) {
   });
 }
 
+async function callCenterStats(range) {
+  try {
+    const [outcomes, messages] = await Promise.all([
+      CallTask.aggregate([
+        { $match: { createdAt: { $gte: range.rangeStart, $lte: range.rangeEnd } } },
+        { $group: { _id: "$outcome", calls: { $sum: 1 }, farmers: { $addToSet: "$farmerId" } } },
+      ]).option({ maxTimeMS: 2000 }),
+      DoseMessageLog.aggregate([
+        { $match: { sentAt: { $gte: range.rangeStart, $lte: range.rangeEnd }, status: "SENT" } },
+        { $group: { _id: "$channel", count: { $sum: 1 } } },
+      ]).option({ maxTimeMS: 2000 }),
+    ]);
+    return buildCallCenter({
+      outcomes: outcomes.map((row) => ({ outcome: row._id, calls: row.calls, farmers: row.farmers })),
+      messages: messages.map((row) => ({ channel: row._id, count: row.count, status: "SENT" })),
+    });
+  } catch (error) {
+    console.error("[ops-home] call center", error?.message || error);
+    return buildCallCenter();
+  }
+}
+
 async function secondaryOutLines(range) {
   try {
     return await PlantOutward.aggregate([
@@ -266,7 +291,7 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
   const allowedPlantIds = await sowingAllowedPlantIds();
   const sowPlant = allowedPlantIds.length ? { plantName: { $in: allowedPlantIds } } : { plantName: { $in: [] } };
   const started = Date.now();
-  const [dispatchedOrders, bookingOrders, sowingOrders, coveredOrders, cancelledOrders, deliveryOrders, attendanceRecords, outwardLines] =
+  const [dispatchedOrders, bookingOrders, sowingOrders, coveredOrders, cancelledOrders, deliveryOrders, attendanceRecords, outwardLines, callCenter] =
     await Promise.all([
       Order.find({
         statusChanges: {
@@ -326,6 +351,7 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
         .lean(),
       GadVillageAttendance.find({ status: "approved", date: today }).select("section totalWorkers villages").lean(),
       secondaryOutLines(range),
+      callCenterStats(range),
     ]);
   const queried = Date.now();
   const outwardOrderIds = [...new Set(outwardLines.map((line) => String(line.orderId || "")).filter(Boolean))];
@@ -450,6 +476,7 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
         varieties: capVarieties(cancelled.varieties),
       },
       attendance,
+      callCenter,
       sowing: {
         overdue: { ...capList(sowing.overdue), varieties: capVarieties(sowing.overdue.varieties) },
         today: { ...capList(sowing.today), varieties: capVarieties(sowing.today.varieties) },
