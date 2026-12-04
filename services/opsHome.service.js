@@ -2,7 +2,7 @@ import Order from "../models/order.model.js";
 import Farmer from "../models/farmer.model.js";
 import User from "../models/user.model.js";
 import PlantCms from "../models/plantCms.model.js";
-import PlantSlot from "../models/slots.model.js";
+import PlantOutward from "../models/plantOutward.model.js";
 import GadVillageAttendance from "../models/gadVillageAttendance.model.js";
 import { getIstTodayYmd, istDayBoundsFromYmd, parseYmdRange, ORDER_EXCLUDED_STATUSES } from "../utility/istOrderDateStats.js";
 import {
@@ -29,11 +29,17 @@ const ORDER_FIELDS = [
   "plantName",
   "plantSubtype",
   "sowingDone",
+  "sowingDoneAt",
+  "sowingPartialCover.at",
   "sowingCoverSources.sowingDate",
   "sowingCoverSources.batchId",
   "sowingDispatchFrom.sowingDate",
   "sowingDispatchFrom.batchId",
   "sowBatchLinks.batchId",
+  "dispatchHistory.date",
+  "dispatchHistory.quantity",
+  "statusChanges.newStatus",
+  "statusChanges.createdAt",
   "plantLineItems.plantName",
   "plantLineItems.plantSubtype",
   "plantLineItems.plantNameSnapshot",
@@ -63,29 +69,6 @@ async function nameMaps(orders) {
   return { farmerName, dealerName, plantsByKey: plantsByKeyMap };
 }
 
-async function batchMap(orders) {
-  const ids = [];
-  for (const order of orders) {
-    for (const row of order.sowingCoverSources || []) if (row.batchId) ids.push(row.batchId);
-    for (const row of order.sowingDispatchFrom || []) if (row.batchId) ids.push(row.batchId);
-    for (const row of order.sowBatchLinks || []) if (row.batchId) ids.push(row.batchId);
-  }
-  const unique = [...new Set(ids.map(String))];
-  if (!unique.length) return new Map();
-  const wanted = new Set(unique);
-  const slots = await PlantSlot.find({ "sowingBatches._id": { $in: unique } })
-    .select("sowingBatches._id sowingBatches.out sowingBatches.sowingDate")
-    .lean();
-  const map = new Map();
-  for (const slot of slots) {
-    for (const batch of slot.sowingBatches || []) {
-      const id = String(batch._id || "");
-      if (wanted.has(id)) map.set(id, { out: batch.out || "", sowingDate: batch.sowingDate || "" });
-    }
-  }
-  return map;
-}
-
 function snapshotPlant(order) {
   const lines = order.plantLineItems || [];
   const line =
@@ -101,7 +84,7 @@ function snapshotPlant(order) {
   };
 }
 
-function decorate(orders, names, batches) {
+function decorate(orders, names, day, batchIds = new Set()) {
   return orders.map((order) => {
     const plant = names.plantsByKey.get(`${order.plantName}|${order.plantSubtype}`) || snapshotPlant(order);
     const farmerName = order.dealerOrder
@@ -115,9 +98,46 @@ function decorate(orders, names, batches) {
         subtypeName: plant.subtypeName || "",
       },
       plant.readyDays || 0,
-      batches
+      null,
+      {
+        ...day,
+        sowingAllowed: Boolean(plant.sowingAllowed),
+        batchAssigned: batchIds.has(String(order._id)),
+      }
     );
   });
+}
+
+function dmyKeys(dateKeys) {
+  return (dateKeys || []).map((ymd) => {
+    const [year, month, day] = ymd.split("-");
+    return `${day}-${month}-${year}`;
+  });
+}
+
+async function batchAssignedIds(range) {
+  try {
+  const rows = await PlantOutward.aggregate([
+    {
+      $match: {
+        "secondaryInward.linkedOrderId": { $ne: null },
+        "secondaryInward.secondaryInwardDate": { $gte: range.rangeStart, $lte: range.rangeEnd },
+      },
+    },
+    { $unwind: "$secondaryInward" },
+    {
+      $match: {
+        "secondaryInward.linkedOrderId": { $ne: null },
+        "secondaryInward.secondaryInwardDate": { $gte: range.rangeStart, $lte: range.rangeEnd },
+      },
+    },
+    { $group: { _id: "$secondaryInward.linkedOrderId" } },
+  ]).option({ maxTimeMS: 1500 });
+  return new Set(rows.map((row) => String(row._id || "")).filter(Boolean));
+  } catch (error) {
+    console.error("[ops-home] batch", error?.message || error);
+    return new Set();
+  }
 }
 
 let plantCatalog = { at: 0, map: new Map() };
@@ -125,8 +145,8 @@ let plantCatalog = { at: 0, map: new Map() };
 async function plantsByKey() {
   if (plantCatalog.map.size && Date.now() - plantCatalog.at < 10 * 60_000) return plantCatalog.map;
   const plants = await PlantCms.find({})
-    .select("name subtypes._id subtypes.name subtypes.plantReadyDays")
-    .lean();
+      .select("name sowingAllowed subtypes._id subtypes.name subtypes.plantReadyDays")
+      .lean();
   const map = new Map();
   for (const plant of plants) {
     for (const subtype of plant.subtypes || []) {
@@ -134,6 +154,7 @@ async function plantsByKey() {
         plantName: plant.name || "Crop",
         subtypeName: subtype.name || "",
         readyDays: Number(subtype.plantReadyDays) || 0,
+        sowingAllowed: Boolean(plant.sowingAllowed),
       });
     }
   }
@@ -154,9 +175,34 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
   const open = { orderStatus: { $nin: ORDER_EXCLUDED_STATUSES } };
   const sowFrom = istDayBoundsFromYmd(shiftYmd(today, -200)).start;
   const sowTo = istDayBoundsFromYmd(shiftYmd(today, 220)).end;
+  const sowDays = [...new Set([...dmyKeys(range.dateKeys), ...range.dateKeys])];
   const started = Date.now();
-  const [deliveryOrders, bookingOrders, sowingOrders, attendanceRecords] = await Promise.all([
-    Order.find({ ...open, deliveryDate: { $gte: range.rangeStart, $lte: range.rangeEnd } })
+  const [dispatchedOrders, assignedSowingOrders, bookingOrders, sowingOrders, attendanceRecords, batchIds] = await Promise.all([
+    Order.find({
+      $or: [
+        { "dispatchHistory.date": { $gte: range.rangeStart, $lte: range.rangeEnd } },
+        {
+          statusChanges: {
+            $elemMatch: {
+              newStatus: { $in: ["DISPATCHED", "COMPLETED"] },
+              createdAt: { $gte: range.rangeStart, $lte: range.rangeEnd },
+            },
+          },
+        },
+      ],
+    })
+      .select(ORDER_FIELDS)
+      .limit(3000)
+      .lean(),
+    Order.find({
+      ...open,
+      $or: [
+        { sowingDoneAt: { $gte: range.rangeStart, $lte: range.rangeEnd } },
+        { "sowingPartialCover.at": { $gte: range.rangeStart, $lte: range.rangeEnd } },
+        { "sowingCoverSources.sowingDate": { $in: sowDays } },
+        { "sowingDispatchFrom.sowingDate": { $in: sowDays } },
+      ],
+    })
       .select(ORDER_FIELDS)
       .limit(3000)
       .lean(),
@@ -173,14 +219,20 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
       .limit(3000)
       .lean(),
     GadVillageAttendance.find({ status: "approved", date: today }).select("section totalWorkers villages").lean(),
+    batchAssignedIds(range),
   ]);
   const queried = Date.now();
-
-  const all = [...deliveryOrders, ...bookingOrders, ...sowingOrders];
-  const [names, batches] = await Promise.all([nameMaps(all), batchMap(deliveryOrders)]);
-  const dispatch = buildDispatch(decorate(deliveryOrders, names, batches));
-  const bookings = buildBookings(decorate(bookingOrders, names, batches));
-  const sowing = buildSowing(decorate(sowingOrders, names, batches), today);
+  const known = new Set([...dispatchedOrders, ...assignedSowingOrders].map((order) => String(order._id)));
+  const missingBatchIds = [...batchIds].filter((id) => !known.has(id));
+  const batchOrders = missingBatchIds.length
+    ? await Order.find({ _id: { $in: missingBatchIds } }).select(ORDER_FIELDS).limit(3000).lean()
+    : [];
+  const dayOrders = [...dispatchedOrders, ...assignedSowingOrders, ...batchOrders];
+  const names = await nameMaps([...dayOrders, ...bookingOrders, ...sowingOrders]);
+  const day = { start: range.startYmd, end: range.endYmd };
+  const dispatch = buildDispatch(decorate(dayOrders, names, day, batchIds));
+  const bookings = buildBookings(decorate(bookingOrders, names, {}));
+  const sowing = buildSowing(decorate(sowingOrders, names, {}), today);
   const attendance = buildAttendance(attendanceRecords);
   const capacity = buildCapacity([]);
   const alerts = buildAlerts({ sowing, dispatch, attendance, capacity, bookings, today });
@@ -190,8 +242,12 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
     "ms",
     "queries",
     queried - started,
-    "delivery",
-    deliveryOrders.length,
+    "dispatched",
+    dispatchedOrders.length,
+    "sowingAssigned",
+    assignedSowingOrders.length,
+    "batch",
+    batchIds.size,
     "booking",
     bookingOrders.length,
     "sowing",
@@ -207,6 +263,8 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
       alertSource: "rules",
       dispatch: {
         dispatched: capList(dispatch.dispatched),
+        sowing: capList(dispatch.sowing),
+        batch: capList(dispatch.batch),
         out: capList(dispatch.out),
         notOut: capList(dispatch.notOut),
       },

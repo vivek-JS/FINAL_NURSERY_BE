@@ -14,34 +14,56 @@ export function istYmd(value) {
   return m.isValid() ? m.format("YYYY-MM-DD") : "";
 }
 
-function filled(value) {
-  return String(value || "").trim() !== "";
+export function ymdInRange(ymd, start, end) {
+  return Boolean(ymd && start && end && ymd >= start && ymd <= end);
 }
 
-/** Office dispatch. Status only — a dispatched order is not automatically Out. */
-export function orderIsDispatched(order) {
-  return order?.orderStatus === "DISPATCHED" || order?.orderStatus === "COMPLETED";
+/** DD-MM-YYYY or YYYY-MM-DD or a Date → YYYY-MM-DD in IST. */
+export function anyDay(value) {
+  const text = String(value || "").trim();
+  if (/^\d{2}-\d{2}-\d{4}/.test(text)) {
+    const [day, month, year] = text.slice(0, 10).split("-");
+    return `${year}-${month}-${day}`;
+  }
+  return istYmd(value);
+}
+
+/** Dispatched that day: a dispatch leg, or the office status change, falls in the range. */
+export function orderIsDispatched(order, start, end) {
+  if (!start || !end) return false;
+  if ((order?.dispatchHistory || []).some((row) => ymdInRange(istYmd(row?.date), start, end))) return true;
+  return (order?.statusChanges || []).some(
+    (row) =>
+      (row?.newStatus === "DISPATCHED" || row?.newStatus === "COMPLETED") &&
+      ymdInRange(istYmd(row?.createdAt), start, end)
+  );
+}
+
+export function dispatchedPlantsOnDay(order, start, end) {
+  const quantity = (order?.dispatchHistory || [])
+    .filter((row) => ymdInRange(istYmd(row?.date), start, end))
+    .reduce((sum, row) => sum + (Number(row?.quantity) || 0), 0);
+  if (quantity > 0) return quantity;
+  return orderIsDispatched(order, start, end) ? plantsOf(order) : 0;
+}
+
+/** Sowing-allowed crops: sowing was recorded on this day. */
+export function sowingAssignedOnDay(order, start, end) {
+  if (!start || !end) return false;
+  if (ymdInRange(istYmd(order?.sowingDoneAt), start, end)) return true;
+  if ((order?.sowingPartialCover || []).some((row) => ymdInRange(istYmd(row?.at), start, end))) return true;
+  return [...(order?.sowingCoverSources || []), ...(order?.sowingDispatchFrom || [])].some((row) =>
+    ymdInRange(anyDay(row?.sowingDate), start, end)
+  );
 }
 
 /**
- * Out is the sowing batch. A leave day (`sowingBatches.out`) or a sowing date
- * on the batch or on the order's cover / dispatch link. Loaded alone is not Out.
+ * Out that day. Sowing-allowed plants count a sowing assignment.
+ * Every other plant counts a batch assignment.
  */
-export function orderIsOut(order, batchById = new Map()) {
-  const covers = order?.sowingCoverSources || [];
-  const froms = order?.sowingDispatchFrom || [];
-  if (covers.some((row) => filled(row?.sowingDate))) return true;
-  if (froms.some((row) => filled(row?.sowingDate))) return true;
-  const ids = [
-    ...covers.map((row) => row?.batchId),
-    ...froms.map((row) => row?.batchId),
-    ...(order?.sowBatchLinks || []).map((row) => row?.batchId),
-  ];
-  for (const id of ids) {
-    const batch = batchById.get(String(id || ""));
-    if (batch && (filled(batch.out) || filled(batch.sowingDate))) return true;
-  }
-  return false;
+export function orderIsOut(order, start, end, { sowingAllowed = false, batchAssigned = false } = {}) {
+  if (sowingAllowed) return sowingAssignedOnDay(order, start, end);
+  return Boolean(batchAssigned);
 }
 
 export function hasAdvance(order) {
@@ -107,8 +129,13 @@ function pack(rows) {
   return { orders: rows.length, plants: sumPlants(rows), list: rows };
 }
 
-export function viewOrder(order, names, readyDays, batchById) {
+export function viewOrder(order, names, readyDays, _batchById, day = {}) {
   const deliveryYmd = istYmd(order.deliveryDate);
+  const start = day.start || "";
+  const end = day.end || "";
+  const sowingAllowed = Boolean(day.sowingAllowed);
+  const sowing = sowingAllowed && sowingAssignedOnDay(order, start, end);
+  const batch = !sowingAllowed && Boolean(day.batchAssigned);
   return {
     id: String(order._id || order.id || ""),
     orderId: order.orderId ?? "",
@@ -118,6 +145,7 @@ export function viewOrder(order, names, readyDays, batchById) {
     plantName: names?.plantName || "Crop",
     subtypeName: names?.subtypeName || "",
     plants: plantsOf(order),
+    dispatchedPlants: dispatchedPlantsOnDay(order, start, end),
     status: order.orderStatus || "",
     deliveryYmd,
     bookingYmd: istYmd(order.orderBookingDate),
@@ -125,16 +153,24 @@ export function viewOrder(order, names, readyDays, batchById) {
     advanceAmount: advanceAmount(order),
     sowBy: sowByYmd(deliveryYmd, readyDays),
     sowingDone: Boolean(order.sowingDone),
-    dispatched: orderIsDispatched(order),
-    out: orderIsOut(order, batchById),
+    dispatched: orderIsDispatched(order, start, end),
+    assignment: sowing ? "sowing" : batch ? "batch" : "",
+    out: sowing || batch,
   };
 }
 
 export function buildDispatch(rows) {
+  const sowing = rows.filter((row) => row.assignment === "sowing");
+  const batch = rows.filter((row) => row.assignment === "batch");
+  const dispatched = rows
+    .filter((row) => row.dispatched)
+    .map((row) => ({ ...row, plants: row.dispatchedPlants || row.plants }));
   return {
-    dispatched: pack(rows.filter((row) => row.dispatched)),
-    out: pack(rows.filter((row) => row.out)),
-    notOut: pack(rows.filter((row) => !row.out)),
+    dispatched: pack(dispatched),
+    sowing: pack(sowing),
+    batch: pack(batch),
+    out: pack([...sowing, ...batch]),
+    notOut: pack([]),
   };
 }
 

@@ -18,51 +18,72 @@ import {
 const today = "2026-12-03";
 
 function order(partial) {
-  return viewOrder(partial.raw, partial.names, partial.readyDays || 0, partial.batches || new Map());
+  return viewOrder(partial.raw, partial.names, partial.readyDays || 0, partial.batches || new Map(), partial.day || {});
 }
 
-test("dispatched is office status and out is the sowing batch", () => {
-  const batches = new Map([["b1", { out: "03-12-2026", sowingDate: "" }]]);
+test("dispatched is that day's dispatch and out is that day's sowing or batch", () => {
+  const day = { start: today, end: today };
   const patil = order({
-    raw: { _id: "1", orderId: 411, orderStatus: "DISPATCHED", numberOfPlants: 16000, farmer: "f", plantName: "p", plantSubtype: "s" },
+    raw: {
+      _id: "1",
+      orderId: 411,
+      orderStatus: "ACCEPTED",
+      numberOfPlants: 16000,
+      dispatchHistory: [{ date: new Date("2026-12-03T08:30:00+05:30"), quantity: 16000 }],
+    },
     names: { farmerName: "Patil", plantName: "Watermelon", subtypeName: "Impact" },
+    day: { ...day, sowingAllowed: true },
   });
   const sawant = order({
     raw: {
       _id: "2",
       orderId: 412,
-      orderStatus: "DISPATCH_PROCESS",
-      vehicleLoaded: true,
+      orderStatus: "ACCEPTED",
       numberOfPlants: 10200,
-      sowingDispatchFrom: [{ batchId: "b1", sowingDate: "" }],
+      sowingDoneAt: new Date("2026-12-03T09:00:00+05:30"),
     },
     names: { farmerName: "Sawant", plantName: "Papaya", subtypeName: "Pandurang" },
-    batches,
+    day: { ...day, sowingAllowed: true },
   });
   const mane = order({
     raw: {
       _id: "3",
-      orderStatus: "DISPATCH_PROCESS",
-      vehicleLoaded: true,
+      orderStatus: "ACCEPTED",
       numberOfPlants: 8000,
-      sowingCoverSources: [{ batchId: "b2", sowingDate: "" }],
+      sowingCoverSources: [{ sowingDate: "02-12-2026" }],
     },
     names: { farmerName: "Mane", plantName: "Chili", subtypeName: "Bhujang" },
-    batches,
+    day: { ...day, sowingAllowed: true },
+  });
+  const banana = order({
+    raw: { _id: "4", orderStatus: "ACCEPTED", numberOfPlants: 5000 },
+    names: { farmerName: "Jadhav", plantName: "Banana", subtypeName: "G9" },
+    day: { ...day, sowingAllowed: false, batchAssigned: true },
   });
 
-  assert.equal(orderIsDispatched(patil) || patil.dispatched, true);
+  assert.equal(patil.dispatched, true);
   assert.equal(patil.out, false);
   assert.equal(sawant.dispatched, false);
-  assert.equal(sawant.out, true);
+  assert.equal(sawant.assignment, "sowing");
   assert.equal(mane.out, false);
-  assert.equal(orderIsOut({ sowingCoverSources: [{ sowingDate: "01-12-2026" }] }), true);
+  assert.equal(banana.assignment, "batch");
+  assert.equal(
+    orderIsOut(
+      { sowingCoverSources: [{ sowingDate: "03-12-2026" }] },
+      today,
+      today,
+      { sowingAllowed: true }
+    ),
+    true
+  );
+  assert.equal(orderIsDispatched({ orderStatus: "DISPATCHED" }, today, today), false);
 
-  const dispatch = buildDispatch([patil, sawant, mane]);
+  const dispatch = buildDispatch([patil, sawant, mane, banana]);
   assert.equal(dispatch.dispatched.orders, 1);
   assert.equal(dispatch.dispatched.plants, 16000);
-  assert.equal(dispatch.out.orders, 1);
-  assert.equal(dispatch.out.plants, 10200);
+  assert.equal(dispatch.sowing.plants, 10200);
+  assert.equal(dispatch.batch.plants, 5000);
+  assert.equal(dispatch.out.plants, 15200);
 });
 
 test("advance is a collected advance payment", () => {
