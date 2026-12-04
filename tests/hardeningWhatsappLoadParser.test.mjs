@@ -287,7 +287,7 @@ test("shed then batch then plant count loads that shed", () => {
   assert.equal(front.qty, 3000);
 
   const noPlant = parseCrateFollowMessage("पुरंदर RB1811 3300").lines[0];
-  assert.equal(noPlant.plant, "केळी");
+  assert.equal(noPlant.plant, "");
   assert.equal(noPlant.shed, "पुरंदर");
   assert.equal(noPlant.qty, 3300);
   assert.equal(noPlant.variety, "");

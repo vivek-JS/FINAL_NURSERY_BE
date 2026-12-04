@@ -592,7 +592,7 @@ export function parseCrateFollowMessage(text) {
         kind: "load",
         lines: [
           {
-            plant: "केळी",
+            plant: "",
             variety: "",
             batchNumber: shedOnly.batchNumber,
             qty: shedOnly.qty,

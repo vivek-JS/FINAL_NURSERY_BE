@@ -251,8 +251,21 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
   const notes = [];
 
   for (const line of lines || []) {
-    let { row, candidates } = matchPlantRow(plantRows, line);
-    if (!row && !line.plant) {
+    let loadLine = line;
+    if (!line.plant && line.batchNumber) {
+      const fromBatch = await plantRowForBatch(plantRows, line.batchNumber);
+      if (!fromBatch.ok) {
+        notes.push(`❌ ${fromBatch.note}`);
+        continue;
+      }
+      loadLine = {
+        ...line,
+        plant: fromBatch.row.plantName,
+        variety: fromBatch.row.subtypeName,
+      };
+    }
+    let { row, candidates } = matchPlantRow(plantRows, loadLine);
+    if (!row && !loadLine.plant) {
       const sowingRows = plantRows.filter((item) => item.sowingAllowed);
       if (sowingRows.length === 1) row = sowingRows[0];
     }
@@ -261,44 +274,44 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
       notes.push(
         choices.length
           ? `❌ ${line.plant || "Plant"} — which variety? ${choices.join(", ")}`
-          : `❌ ${line.plant || "Plant"} ${line.variety || ""} is not on TID ${dispatchDoc.transportId}`.trim()
+          : `❌ ${loadLine.plant || "Plant"} ${loadLine.variety || ""} is not on TID ${dispatchDoc.transportId}`.trim()
       );
       continue;
     }
 
     const banana =
       isBananaPlantName(row.plantName) ||
-      isBananaPlantName(line.plant) ||
-      (!row.sowingAllowed && Boolean(line.batchNumber));
+      isBananaPlantName(loadLine.plant) ||
+      (!row.sowingAllowed && Boolean(loadLine.batchNumber));
 
-    if (banana || line.batchNumber) {
-      if (!line.batchNumber) {
-        notes.push(`❌ ${lineLabel(row, line)} — send the batch, e.g. R123`);
+    if (banana || loadLine.batchNumber) {
+      if (!loadLine.batchNumber) {
+        notes.push(`❌ ${lineLabel(row, loadLine)} — send the batch, e.g. R123`);
         continue;
       }
-      const qty = line.qty || plantsOnDetail(dispatchDoc, row);
+      const qty = loadLine.qty || plantsOnDetail(dispatchDoc, row);
       if (qty < 1) {
-        notes.push(`❌ ${lineLabel(row, line)} — how many plants from ${line.batchNumber}?`);
+        notes.push(`❌ ${lineLabel(row, loadLine)} — how many plants from ${loadLine.batchNumber}?`);
         continue;
       }
       try {
         const resolved = await resolveLoadLine(dispatchDoc, plantRows, {
-          plant: line.plant || row.plantName,
-          variety: line.variety || row.subtypeName,
+          plant: loadLine.plant || row.plantName,
+          variety: loadLine.variety || row.subtypeName,
           qty,
-          batchNumber: line.batchNumber,
-          shed: line.shed || "",
+          batchNumber: loadLine.batchNumber,
+          shed: loadLine.shed || "",
           dateIso: "",
-          rawLine: line.raw || "",
+          rawLine: loadLine.raw || "",
         });
         if (resolved.status === "applied") {
-          const fromShed = line.shed ? `${line.shed} · ` : "";
-          notes.push(`✅ ${lineLabel(row, line)}\n${fromShed}Batch ${line.batchNumber} — ${fmt(qty)}`);
+          const fromShed = loadLine.shed ? `${loadLine.shed} · ` : "";
+          notes.push(`✅ ${lineLabel(row, loadLine)}\n${fromShed}Batch ${loadLine.batchNumber} — ${fmt(qty)}`);
         } else {
-          notes.push(`❌ ${lineLabel(row, line)} — ${resolved.note || "Batch load needs ERP"}`);
+          notes.push(`❌ ${lineLabel(row, loadLine)} — ${resolved.note || "Batch load needs ERP"}`);
         }
       } catch (err) {
-        notes.push(`❌ ${lineLabel(row, line)} — ${err?.message || err}`);
+        notes.push(`❌ ${lineLabel(row, loadLine)} — ${err?.message || err}`);
       }
       continue;
     }
@@ -639,6 +652,26 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
   return {
     reply: [`TID ${dispatchDoc.transportId}`, ...notes].join("\n"),
   };
+}
+
+async function plantRowForBatch(plantRows, batchNumber) {
+  const batches = await DispatchBatch.find({ isActive: { $ne: false } })
+    .select("_id batchNumber plantCmsId plantSubtypeId")
+    .lean();
+  const matches = batches.filter((batch) => batchNumbersMatch(batch.batchNumber, batchNumber));
+  if (!matches.length) return { ok: false, note: `Batch not found: ${batchNumber}` };
+  if (matches.length > 1) return { ok: false, note: `Multiple batches match ${batchNumber}` };
+  const batch = matches[0];
+  if (!batch.plantCmsId) return { ok: false, note: `Batch ${batch.batchNumber} has no plant` };
+  const rows = (plantRows || []).filter((row) => {
+    if (String(row.plantId || "") !== String(batch.plantCmsId)) return false;
+    if (batch.plantSubtypeId && String(row.subTypeId || "") !== String(batch.plantSubtypeId)) return false;
+    return true;
+  });
+  if (rows.length !== 1) {
+    return { ok: false, note: `Batch ${batch.batchNumber} is not on this vehicle` };
+  }
+  return { ok: true, batch, row: rows[0] };
 }
 
 function matchPlantRow(rows, line) {
@@ -1122,7 +1155,7 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
     dispatchId: dispatchDoc._id,
     plantRowIndex: row.plantRowIndex,
     inwardSelections,
-    shedLoads: [{ pollyhouse: line.shed, plants: line.qty }],
+    shedLoads: [{ pollyhouse: inwards[0].pollyhouse || line.shed, plants: line.qty }],
     directShedLoad: true,
     remarks: `WA LOAD banana/shed ${line.rawLine}`,
     deferAdminWhatsApp: true,
