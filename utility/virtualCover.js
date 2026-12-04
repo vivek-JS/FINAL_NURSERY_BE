@@ -1,4 +1,6 @@
 import moment from "moment";
+import { coverNegativeExcess } from "./bedExcessSplit.js";
+import { batchBookableExcess } from "./capacityBoardExcess.js";
 
 const intQty = (value) => Math.max(0, Math.floor(Number(value) || 0));
 
@@ -334,7 +336,7 @@ export function isMiniJumboName(name) {
 }
 
 function cardSowing(row) {
-  const remaining = intQty(row.virtualRemaining ?? row.remaining);
+  const remaining = Math.trunc(Number(row.virtualRemaining ?? row.remaining) || 0);
   return {
     requestNumber: row.requestNumber || "",
     sowingName: String(row.sowingName || "").trim(),
@@ -360,7 +362,7 @@ export function remainingCards(sowings, today) {
   const future = new Map();
   for (const row of sowings || []) {
     const card = cardSowing(row);
-    if (card.remaining < 1) continue;
+    if (!card.remaining) continue;
     const pastOrReady = !card.plantReadyDate || !todayKey || card.plantReadyDate <= todayKey;
     if (isMiniJumboName(card.sowingName) || pastOrReady) {
       ready.push(card);
@@ -398,4 +400,43 @@ export function remainingCards(sowings, today) {
     });
   }
   return cards;
+}
+
+/**
+ * Same cards as the Book screen, but each sowing contributes its excess:
+ * expected ready − covered + covered out from another bed − other order out from this bed.
+ * A short sowing borrows inside the plant's ready window before the cards are summed.
+ */
+export function excessDisplayCards(rows, today, adjustByBatch, window) {
+  const prepared = (rows || []).map((row, index) => {
+    const adjust = adjustByBatch?.get?.(String(row.batchId || "")) || {};
+    const excess = batchBookableExcess(
+      {
+        plantsSowed: row.plantsSowed,
+        destroyedPlants: row.destroyedPlants,
+        orderCoveredPlants: row.orderCoveredPlants,
+        sowingBufferPct: row.sowingBufferPct,
+        noMortalityReserve: row.noMortalityReserve,
+        mortalityMovedToExcess: row.mortalityMovedToExcess,
+        excessMovedToMortality: row.excessMovedToMortality,
+        plantsMarkedSellable: row.plantsMarkedSellable,
+        isIrrelevant: false,
+        keepReady: true,
+        coveredOutFromOtherStock: adjust.coveredOutFromOtherStock || 0,
+        otherOrderOutFromThisBed: adjust.otherOrderOutFromThisBed || 0,
+      },
+      row.sowingBufferPct || 0
+    );
+    return {
+      ...row,
+      id: row.batchId || row.requestNumber || String(index),
+      readyYmd: coverYmd(row.plantReadyDate),
+      excess,
+    };
+  });
+  const borrowed = coverNegativeExcess(prepared, window || null);
+  return remainingCards(
+    borrowed.map((row) => ({ ...row, remaining: row.excess })),
+    today
+  );
 }

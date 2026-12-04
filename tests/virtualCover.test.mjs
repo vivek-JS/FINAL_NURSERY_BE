@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allocateVirtualCover, applyVirtualOut, remainingCards } from "../utility/virtualCover.js";
+import { allocateVirtualCover, applyVirtualOut, excessDisplayCards, remainingCards } from "../utility/virtualCover.js";
 
 test("Fresh is deducted first even when order is covered from another sowing", () => {
   const sowings = [
@@ -220,4 +220,37 @@ test("past and ready share one card, Mini Jumbo is split, later dates stay", () 
       ["2026-12-20", 18450, 0],
     ]
   );
+});
+
+test("book cards use excess, so cover comes off and an own-bed out does not come off twice", () => {
+  const adjust = new Map([
+    ["ready-batch", { coveredOutFromCoveredStock: 6000, coveredOutFromOtherStock: 0, otherOrderOutFromThisBed: 0 }],
+  ]);
+  const cards = excessDisplayCards(
+    [
+      {
+        batchId: "ready-batch",
+        requestNumber: "SR202611090002",
+        plantsSowed: 166305,
+        orderCoveredPlants: 32000,
+        sowingBufferPct: 12,
+        plantReadyDate: "01-12-2026",
+      },
+      {
+        batchId: "later-batch",
+        requestNumber: "SR202611270015",
+        plantsSowed: 104013,
+        orderCoveredPlants: 0,
+        sowingBufferPct: 12,
+        plantReadyDate: "17-12-2026",
+      },
+    ],
+    "2026-12-04",
+    adjust,
+    { daysBefore: 3, daysAfter: 10 }
+  );
+  assert.equal(cards[0].key, "ready");
+  assert.equal(cards[0].remaining, 114348);
+  assert.equal(cards[1].key, "2026-12-17");
+  assert.equal(cards[1].remaining, 91531);
 });

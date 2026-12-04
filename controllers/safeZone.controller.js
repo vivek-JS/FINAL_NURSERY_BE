@@ -6,7 +6,8 @@ import Order from "../models/order.model.js";
 import { IST_OFFSET, deliveryDateToIstMoment } from "../utility/istSlotDate.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import { attachExcess, attachSowingRemaining, buildSafeZone, orderCoverSowings, orderSafeCover, parseSafeZoneTill, readyOnDay, safeZoneDeliveryMatch, safeZoneOrders, sowingDayFigures, sowingEntryRemaining } from "../utility/safeZone.js";
-import { coverYmd, remainingCards } from "../utility/virtualCover.js";
+import { coverYmd, excessDisplayCards } from "../utility/virtualCover.js";
+import { excessWindowForPlant, loadBedExcessAdjustments } from "../utility/bedExcessSplit.js";
 import { computeVirtualForVariety, dispatchedOrdersByVariety } from "../modules/sowingEntries/virtualSowingState.service.js";
 import { storedShownExcess } from "../utility/sowingBatchExcessStamp.js";
 
@@ -174,7 +175,7 @@ async function excessByVariety(plantIds, subtypeId, tillYmd) {
 }
 
 const REMAINING_SELECT =
-  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName plantsSowed destroyedPlants dispatchedPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve isIrrelevant";
+  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName plantsSowed destroyedPlants dispatchedPlants orderCoveredPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality plantsMarkedSellable noMortalityReserve isIrrelevant";
 
 function todayYmd() {
   return moment().utcOffset(IST_OFFSET).format("YYYY-MM-DD");
@@ -286,6 +287,14 @@ async function remainingSowingRows(plantIds, subtypeId) {
       expectedReady,
       dispatchedPlants,
       remaining,
+      plantsSowed: doc.plantsSowed,
+      destroyedPlants: doc.destroyedPlants || 0,
+      orderCoveredPlants: doc.orderCoveredPlants || 0,
+      sowingBufferPct: doc.sowingBufferPct,
+      noMortalityReserve: Boolean(doc.noMortalityReserve),
+      mortalityMovedToExcess: doc.mortalityMovedToExcess || 0,
+      excessMovedToMortality: doc.excessMovedToMortality || 0,
+      plantsMarkedSellable: doc.plantsMarkedSellable || 0,
     });
     grouped.set(key, rows);
   }
@@ -303,9 +312,10 @@ export const getVirtualCover = async (req, res) => {
     if (loaded.error) {
       return res.status(loaded.status || 400).json({ success: false, message: loaded.error });
     }
-    const [sowings, dispatchedByVariety] = await Promise.all([
+    const [sowings, dispatchedByVariety, adjustByBatch] = await Promise.all([
       remainingSowingRows(loaded.plantIds, req.query.subtypeId),
       dispatchedOrdersByVariety(loaded.plantIds, req.query.subtypeId),
+      loadBedExcessAdjustments(loaded.plantIds),
     ]);
     const byVariety = new Map();
     for (const line of loaded.lines) {
@@ -363,7 +373,12 @@ export const getVirtualCover = async (req, res) => {
           virtualOut: afterOut.totalOut,
           left: allocated.left,
           balance: allocated.balance,
-          cards: remainingCards(sowings.get(key) || [], today),
+          cards: excessDisplayCards(
+            sowings.get(key) || [],
+            today,
+            adjustByBatch,
+            excessWindowForPlant(row.plantName)
+          ),
           deliveries: allocated.orders,
         };
       })
