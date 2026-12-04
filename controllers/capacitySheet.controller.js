@@ -3,7 +3,7 @@ import moment from "moment";
 import PlantCms from "../models/plantCms.model.js";
 import PlantSlot from "../models/slots.model.js";
 import Order from "../models/order.model.js";
-import { availableCardGroups, excessWindowForPlant, loadBedExcessAdjustments, loadBoardSowingEntries, nameKey } from "../utility/bedExcessSplit.js";
+import { availableCardGroups, excessWindowForPlant, isPandurangGh15Card, loadBedExcessAdjustments, loadBoardSowingEntries, nameKey } from "../utility/bedExcessSplit.js";
 import { applySowingGapBoardMetrics } from "../utility/sowingGapSummaryMetrics.js";
 import {
   getNativeDeliveryCohortOrders,
@@ -624,7 +624,7 @@ export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFS
   // Crops not sown here (e.g. banana) still sit in sheds: list them as stock-only rows.
   const listed = new Set(rows.map((row) => varietyKey(row.plantId, row.subtypeId)));
   const pairedPlantIds = new Set(
-    rows.filter((row) => nameKey(row.subtypeName) === "pandurang").map((row) => String(row.plantId))
+    rows.filter((row) => isPandurangGh15Card(row.subtypeName)).map((row) => String(row.plantId))
   );
   for (const [key, stock] of stockByVariety) {
     if (listed.has(key) || stock.inShed < 1) continue;

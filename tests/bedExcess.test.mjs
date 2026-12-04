@@ -4,6 +4,7 @@ import { bedExcess, excessFieldsForBatch } from "../utility/sowingBatchExcessSta
 import {
   availableCardGroups,
   coverNegativeExcess,
+  pairPandurangRows,
   coverOpenOrders,
   dispatchExcessAdjustments,
   excessWindowForPlant,
@@ -219,7 +220,7 @@ test("papaya delivery on 10 Dec is covered from 5 Dec through 25 Dec", () => {
   assert.equal(byDay.get("2026-12-26"), 100);
 });
 
-test("Pandurang and GH 15 share one card under the Pandurang name", () => {
+test("Pandurang and GH 15 share one card labeled Pandurang + GH15", () => {
   const groups = availableCardGroups([
     { _id: "gh", name: "GH 15", plantReadyDays: 45 },
     { _id: "pan", name: "Pandurang", plantReadyDays: 45 },
@@ -227,12 +228,26 @@ test("Pandurang and GH 15 share one card under the Pandurang name", () => {
   ]);
   assert.deepEqual(
     groups.map((group) => group.subtypeName),
-    ["Pandurang", "Taiwan"]
+    ["Pandurang + GH15", "Taiwan"]
   );
   assert.deepEqual(
     groups[0].members.map((row) => row.name),
     ["Pandurang", "GH 15"]
   );
+});
+
+test("Excess rows for Pandurang and GH 15 become one line", () => {
+  const rows = pairPandurangRows([
+    { plantId: "papaya", subtypeId: "gh", subtypeName: "GH15", orders: [{ orderId: "g", plants: 10 }] },
+    { plantId: "papaya", subtypeId: "pan", subtypeName: "Pandurang", orders: [{ orderId: "p", plants: 20 }] },
+    { plantId: "papaya", subtypeId: "tw", subtypeName: "Taiwan", orders: [] },
+  ]);
+  assert.deepEqual(
+    rows.map((row) => row.subtypeName),
+    ["Pandurang + GH15", "Taiwan"]
+  );
+  assert.deepEqual(rows[0].subtypeIds, ["pan", "gh"]);
+  assert.equal(rows[0].orders.length, 2);
 });
 
 test("board excess uses the dispatch source, then the ready window", () => {

@@ -27,8 +27,16 @@ export function excessWindowForPlant(plantName) {
   return { daysBefore: BORROW_DAYS_BEFORE, daysAfter: BORROW_DAYS_AFTER };
 }
 
+/** One Excess line when both varieties exist on the same plant. */
+export const PANDURANG_GH15_LABEL = "Pandurang + GH15";
+
+export function isPandurangGh15Card(name) {
+  const key = nameKey(name);
+  return key === "pandurang" || key === "pandurang+gh15";
+}
+
 /**
- * Pandurang and GH 15 are one Available card. The card keeps the Pandurang name.
+ * Pandurang and GH 15 are one card, labeled Pandurang + GH15.
  * Every other subtype stays on its own card.
  */
 export function availableCardGroups(subtypes) {
@@ -43,7 +51,7 @@ export function availableCardGroups(subtypes) {
     if (pair && key === "pandurang") {
       groups.push({
         subtypeId: String(pandurang._id || ""),
-        subtypeName: pandurang.name || "Pandurang",
+        subtypeName: PANDURANG_GH15_LABEL,
         plantReadyDays: pandurang.plantReadyDays,
         members: [pandurang, gh15],
       });
@@ -57,6 +65,41 @@ export function availableCardGroups(subtypes) {
     });
   }
   return groups;
+}
+
+/** Fold Pandurang and GH 15 variety rows into one line. Other rows stay as they are. */
+export function pairPandurangRows(rows) {
+  const byPlant = new Map();
+  for (const row of rows || []) {
+    const plantId = String(row?.plantId || "");
+    const list = byPlant.get(plantId) || [];
+    list.push(row);
+    byPlant.set(plantId, list);
+  }
+  const paired = [];
+  for (const list of byPlant.values()) {
+    const pandurang = list.find((row) => nameKey(row?.subtypeName) === "pandurang");
+    const gh15 = list.find((row) => nameKey(row?.subtypeName) === "gh15");
+    const used = new Set();
+    if (pandurang && gh15) {
+      used.add(pandurang);
+      used.add(gh15);
+      paired.push({
+        ...pandurang,
+        subtypeName: PANDURANG_GH15_LABEL,
+        subtypeIds: [String(pandurang.subtypeId || ""), String(gh15.subtypeId || "")].filter(Boolean),
+        orders: [...(pandurang.orders || []), ...(gh15.orders || [])],
+      });
+    }
+    for (const row of list) {
+      if (used.has(row)) continue;
+      paired.push({
+        ...row,
+        subtypeIds: [String(row?.subtypeId || "")].filter(Boolean),
+      });
+    }
+  }
+  return paired;
 }
 
 function ymdUtc(ymd) {

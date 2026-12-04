@@ -7,7 +7,7 @@ import { IST_OFFSET, deliveryDateToIstMoment } from "../utility/istSlotDate.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import { attachExcess, attachSowingRemaining, buildSafeZone, orderCoverSowings, orderSafeCover, parseSafeZoneTill, readyOnDay, safeZoneDeliveryMatch, safeZoneOrders, sowingDayFigures, sowingEntryRemaining } from "../utility/safeZone.js";
 import { coverYmd, excessDisplayCards } from "../utility/virtualCover.js";
-import { excessWindowForPlant, loadBedExcessAdjustments } from "../utility/bedExcessSplit.js";
+import { excessWindowForPlant, loadBedExcessAdjustments, pairPandurangRows } from "../utility/bedExcessSplit.js";
 import { computeVirtualForVariety, dispatchedOrdersByVariety } from "../modules/sowingEntries/virtualSowingState.service.js";
 import { storedShownExcess } from "../utility/sowingBatchExcessStamp.js";
 
@@ -351,13 +351,16 @@ export const getVirtualCover = async (req, res) => {
       });
     }
     const today = todayYmd();
-    const varieties = [...byVariety.values()]
+    const varieties = pairPandurangRows([...byVariety.values()])
       .map((row) => {
+        const subtypeIds = row.subtypeIds?.length ? row.subtypeIds : [row.subtypeId];
         const key = `${row.plantId}|${row.subtypeId}`;
+        const sowingRows = subtypeIds.flatMap((id) => sowings.get(`${row.plantId}|${id}`) || []);
+        const dispatched = subtypeIds.flatMap((id) => dispatchedByVariety.get(`${row.plantId}|${id}`) || []);
         const plantReadyDays = loaded.names?.get?.(key)?.plantReadyDays || 0;
         const { afterOut, allocated } = computeVirtualForVariety(
-          sowings.get(key) || [],
-          dispatchedByVariety.get(key) || [],
+          sowingRows,
+          dispatched,
           row.orders,
           { today, plantReadyDays }
         );
@@ -374,7 +377,7 @@ export const getVirtualCover = async (req, res) => {
           left: allocated.left,
           balance: allocated.balance,
           cards: excessDisplayCards(
-            sowings.get(key) || [],
+            sowingRows,
             today,
             adjustByBatch,
             excessWindowForPlant(row.plantName)
