@@ -184,9 +184,13 @@ const computeSecondaryDispatchEligibility = (si, secondaryPlantReadyDays, todayS
 
 /** Build one suggestion row from a secondary inward + batch (shared by full scan + by-id). */
 const buildSecondaryInwardSuggestion = (po, si, batchLean, todayStart) => {
-  const avail = safeNonNegativeInt(safeMongooseNumber(si.availableQuantity), 0);
-  if (avail < 1) return null;
-  if ((si.transferStatus ?? "available") === "fully_transferred") return null;
+  const negativeLine = Boolean(si.allowNegativeStock);
+  const rawAvail = Math.trunc(Number(safeMongooseNumber(si.availableQuantity)) || 0);
+  const avail = negativeLine
+    ? rawAvail
+    : safeNonNegativeInt(safeMongooseNumber(si.availableQuantity), 0);
+  if (!negativeLine && avail < 1) return null;
+  if (!negativeLine && (si.transferStatus ?? "available") === "fully_transferred") return null;
 
   const labels = plantSubtypeLabelsFromLeanBatch(batchLean);
   const secDays = Number(safeMongooseNumber(batchLean.secondaryPlantReadyDays)) || 0;
@@ -233,7 +237,8 @@ const buildSecondaryInwardSuggestion = (po, si, batchLean, todayStart) => {
     secondaryInwardId: si._id,
     availableQuantity: avail,
     remainingPlants: avail,
-    dispatchEligible: elig.dispatchEligible,
+    allowNegativeStock: negativeLine,
+    dispatchEligible: negativeLine ? true : elig.dispatchEligible,
     expectedReadyByCalendar,
     expectedReadyDate: storedExpectedReady ?? null,
     secondaryInwardDate: siPlain.secondaryInwardDate,

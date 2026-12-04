@@ -327,11 +327,15 @@ const secondaryInwardSchema = new Schema({
   totalQuantity: {
     type: Number,
     required: true,
-    min: 1,
+    min: 0,
   },
   availableQuantity: {
     type: Number,
-    min: 0,
+  },
+  /** Only the RB Mix Kondhana line is marked. Other batches cannot go below zero. */
+  allowNegativeStock: {
+    type: Boolean,
+    default: false,
   },
   pollyhouse: {
     type: String,
@@ -1002,9 +1006,18 @@ plantOutwardSchema.pre("save", function (next) {
           safeMongooseNumber(entry.totalQuantity),
           0
         );
-        entry.availableQuantity = clampUintForDb(
-          safeSubtractNonNegative(totalQty, transferredQuantity)
-        );
+        if (entry.allowNegativeStock) {
+          const moved = (entry.transferHistory || []).reduce(
+            (sum, t) => sum + (Math.trunc(Number(safeMongooseNumber(t?.quantityTransferred)) || 0)),
+            0
+          );
+          const raw = Math.trunc(Number(totalQty) || 0) - moved;
+          entry.availableQuantity = Number.isFinite(raw) ? raw : 0;
+        } else {
+          entry.availableQuantity = clampUintForDb(
+            safeSubtractNonNegative(totalQty, transferredQuantity)
+          );
+        }
       });
     });
 
@@ -1071,6 +1084,8 @@ plantOutwardSchema.methods.validateTransfer = function (
   if (!sourceEntry) {
     throw new Error("Source entry not found");
   }
+
+  if (sourceEntry.allowNegativeStock) return true;
 
   const availableQty =
     fromStage === "outward"

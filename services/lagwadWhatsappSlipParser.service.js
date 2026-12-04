@@ -15,6 +15,16 @@
  *   Gents-0
  *   Ladies-28
  *    Total =109632
+ *
+ * Single-shed form (shade named at the end, no numbered block):
+ *   आजची लागवड-
+ *   Batch Number- 1601 RB
+ *   R1- 36864
+ *   R3- 6720
+ *   Total- 43584
+ *   Gents-0
+ *   Ladies-11
+ *   Shade name -राजगड
  */
 
 const LAGWAD_HEADER_RE = /(?:आजची\s*लागवड|लागवड\s*[-–:=]|lagwad\s*[-–:=]|^\s*lagwad\s*record\b)/im;
@@ -22,6 +32,7 @@ const DATE_RE = /(?:आजची\s*लागवड|दिनांक|date)?\s*[
 const HEADER_BATCH_RE = /^\s*batch(?:\s*(?:number|no\.?|#))?\s*[-–:=]\s*(.+)$/i;
 const INLINE_BATCH_RE = /\bbatch(?:\s*(?:number|no\.?|#))?\s*[-–:=]?\s*([A-Za-z0-9_ -]+)$/i;
 const SHED_ITEM_RE = /^\s*(\d{1,2})\s*[).:-]\s*(.+)$/;
+const SHADE_LINE_RE = /^\s*(?:(?:shade|shed)\s*name|शेड\s*(?:नाव|नेम))\s*[-–:=]\s*(.+)$/i;
 const SIZE_LINE_RE = /^\s*(R[123])\s*[-–:=]\s*([\d,]+)\s*$/i;
 const TOTAL_LINE_RE = /^\s*(?:total|एकूण)\s*[-–:=]\s*([\d,]+)\s*$/i;
 const LADIES_RE = /(?:ladies|लेड[ीि][जसज़]\u093C?)\s*[-–:=]?\s*(\d+)/i;
@@ -47,7 +58,10 @@ export function parseLagwadDate(text) {
  * Canonical batch tokens so "RB_1601", "RB-1601", and "1601 RB" all match each other.
  */
 export function normalizeBatchTokens(raw) {
-  const s = String(raw || "").trim().toUpperCase();
+  const s = String(raw || "")
+    .replace(/मिक्स/g, " mix ")
+    .trim()
+    .toUpperCase();
   if (!s) return { compact: "", tokens: "" };
   const parts = s.split(/[^A-Z0-9]+/).filter(Boolean);
   return {
@@ -56,9 +70,16 @@ export function normalizeBatchTokens(raw) {
   };
 }
 
+/** A bare batch code is RB. CB and SB match only when that prefix is written. */
+function withDefaultRb(raw) {
+  const trimmed = String(raw || "").trim();
+  if (/^\d{2,6}$/.test(trimmed)) return `RB ${trimmed}`;
+  return raw;
+}
+
 export function batchNumbersMatch(a, b) {
-  const na = normalizeBatchTokens(a);
-  const nb = normalizeBatchTokens(b);
+  const na = normalizeBatchTokens(withDefaultRb(a));
+  const nb = normalizeBatchTokens(withDefaultRb(b));
   if (!na.compact || !nb.compact) return false;
   return na.compact === nb.compact || na.tokens === nb.tokens;
 }
@@ -85,6 +106,19 @@ export function parseLagwadSlip(text) {
 
   const items = [];
   let current = null;
+  // Sizes written before "Shade name -…" (single-shed slips have no numbered block).
+  let loose = null;
+
+  const ensureLoose = () => {
+    if (!loose) loose = { sizeSplit: { R1: 0, R2: 0, R3: 0 }, reportedTotal: 0 };
+    return loose;
+  };
+
+  const looseHasPlants = () => {
+    if (!loose) return false;
+    const sum = loose.sizeSplit.R1 + loose.sizeSplit.R2 + loose.sizeSplit.R3;
+    return sum > 0 || loose.reportedTotal > 0;
+  };
 
   const flushCurrent = () => {
     if (!current) return;
@@ -103,13 +137,13 @@ export function parseLagwadSlip(text) {
 
     // Labour lines (usually at footer, outside shed blocks)
     const lm = trimmed.match(LADIES_RE);
-    if (lm) {
+    if (lm && !SHED_ITEM_RE.test(trimmed)) {
       flushCurrent();
       laboursLadies = toInt(lm[1]);
       continue;
     }
     const gm = trimmed.match(GENTS_RE);
-    if (gm) {
+    if (gm && !SHED_ITEM_RE.test(trimmed)) {
       flushCurrent();
       laboursGents = toInt(gm[1]);
       continue;
@@ -119,6 +153,27 @@ export function parseLagwadSlip(text) {
     const hb = !current ? trimmed.match(HEADER_BATCH_RE) : null;
     if (hb) {
       defaultBatch = hb[1].trim();
+      continue;
+    }
+
+    // "Shade name -राजगड" — one shed for the sizes collected above it.
+    const shade = trimmed.match(SHADE_LINE_RE);
+    if (shade) {
+      const shed = shade[1].replace(/[-–:]+$/, "").trim();
+      if (!current && looseHasPlants()) {
+        const src = loose;
+        loose = null;
+        current = {
+          rawLine: trimmed,
+          rawShed: shed,
+          batchNumber: defaultBatch,
+          sizeSplit: { ...src.sizeSplit },
+          reportedTotal: src.reportedTotal,
+          totalPlants: 0,
+        };
+      } else if (current && !current.rawShed) {
+        current.rawShed = shed;
+      }
       continue;
     }
 
@@ -144,27 +199,39 @@ export function parseLagwadSlip(text) {
       continue;
     }
 
-    // R1 / R2 / R3 line inside a shed block
+    // R1 / R2 / R3 — inside a shed block, or held until Shade name
     const sz = trimmed.match(SIZE_LINE_RE);
-    if (sz && current) {
+    if (sz) {
       const code = sz[1].toUpperCase();
-      current.sizeSplit[code] = toInt(sz[2]);
+      const bucket = current ? current.sizeSplit : ensureLoose().sizeSplit;
+      bucket[code] = toInt(sz[2]);
       continue;
     }
 
-    // Total line: inside shed block => item total; outside => grand total
+    // Total line: inside shed / loose block => item total; otherwise grand total
     const tm = trimmed.match(TOTAL_LINE_RE);
     if (tm) {
       const val = toInt(tm[1]);
-      if (current) {
-        current.reportedTotal = val;
-      } else {
-        reportedTotal = val;
-      }
+      if (current) current.reportedTotal = val;
+      else if (loose) loose.reportedTotal = val;
+      else reportedTotal = val;
     }
   }
 
   flushCurrent();
+  if (looseHasPlants()) {
+    const src = loose;
+    loose = null;
+    current = {
+      rawLine: "",
+      rawShed: "",
+      batchNumber: defaultBatch,
+      sizeSplit: { ...src.sizeSplit },
+      reportedTotal: src.reportedTotal,
+      totalPlants: 0,
+    };
+    flushCurrent();
+  }
 
   const calculatedTotal = items.reduce((s, it) => s + (it.totalPlants || 0), 0);
   if (!reportedTotal) reportedTotal = calculatedTotal;

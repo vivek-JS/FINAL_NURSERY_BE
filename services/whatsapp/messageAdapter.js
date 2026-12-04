@@ -91,5 +91,23 @@ export async function toInboundMessage(raw, { socket, sendText }) {
       sendMessage: (text) => sendOrThrow(sendText, chatJid, text),
     }),
     reply: (text) => sendOrThrow(sendText, chatJid, text, { quoted: raw }),
+    downloadMedia: async () => {
+      if (type !== "imageMessage") return null;
+      const { downloadMediaMessage } = await import("baileys");
+      const buffer = await downloadMediaMessage(
+        raw,
+        "buffer",
+        {},
+        {
+          logger: { info() {}, warn() {}, error() {}, debug() {}, trace() {}, child() { return this; } },
+          reuploadRequest: (message) => socket?.updateMediaMessage?.(message),
+        }
+      );
+      if (!Buffer.isBuffer(buffer)) return null;
+      return {
+        buffer,
+        mimetype: content?.imageMessage?.mimetype || "image/jpeg",
+      };
+    },
   };
 }

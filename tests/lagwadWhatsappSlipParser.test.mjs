@@ -75,8 +75,36 @@ test("reads batches wrapped in WhatsApp bold and maps 312 RB to RB 312", () => {
   assert.equal(batchNumbersMatch("RB_1601", "RB_1601"), true);
 });
 
+const SHADE_SAMPLE = `आजची लागवड- 
+Batch Number- 1601 RB 
+R1- 36864
+R3- 6720
+Total- 43584
+Gents-0
+Ladies-11
+Shade name -राजगड`;
+
+test("parses single-shed lagwad when shade name is on its own line", () => {
+  assert.equal(looksLikeLagwadSlipMessage(SHADE_SAMPLE), true);
+  const res = parseLagwadSlip(SHADE_SAMPLE);
+  assert.equal(res.inwardDate, null);
+  assert.equal(res.defaultBatch, "1601 RB");
+  assert.equal(res.laboursGents, 0);
+  assert.equal(res.laboursLadies, 11);
+  assert.equal(res.items.length, 1);
+  assert.equal(res.items[0].rawShed, "राजगड");
+  assert.equal(res.items[0].batchNumber, "1601 RB");
+  assert.deepEqual(res.items[0].sizeSplit, { R1: 36864, R2: 0, R3: 6720 });
+  assert.equal(res.items[0].totalPlants, 43584);
+  assert.equal(res.reportedTotal, 43584);
+  assert.equal(res.calculatedTotal, 43584);
+});
+
 test("matches reordered batch formats like RB_1601 and 1601 RB", () => {
   assert.equal(batchNumbersMatch("RB_1601", "1601 RB"), true);
+  assert.equal(batchNumbersMatch("1600", "RB 1600"), true);
+  assert.equal(batchNumbersMatch("1600", "CB 1600"), false);
+  assert.equal(batchNumbersMatch("1600", "SB 1600"), false);
   assert.equal(batchNumbersMatch("RB-1601", "RB_1601"), true);
   assert.equal(batchNumbersMatch("RB_1601", "RB_1602"), false);
 });

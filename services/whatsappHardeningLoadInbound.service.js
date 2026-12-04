@@ -3,25 +3,36 @@
  */
 import {
   looksLikeHardeningLoadMessage,
+  parseCancelDispatchCommand,
+  parseCrateFollowMessage,
   parseDispatchCratesQuery,
+  parseLoadedMenuChoice,
   parseHardeningWhatsappMessage,
   parseLoadEditReply,
   parseStockListQuery,
   parseSowingPickReply,
 } from "./hardeningWhatsappLoadParser.service.js";
 import {
+  applyCrateFollowLoad,
   applyLoadLinePicks,
+  applyNumberedSowingPicks,
   closeSowingFromWhatsapp,
+  emptyLoadedVehicle,
   findSowingsNeedingClose,
   formatActiveSowingsStockReply,
   listActiveSowingsStock,
+  listDispatchActiveSowings,
   listLoadedForTransport,
+  loadedVehicleSlip,
+  reduceLoadedPlants,
   processHardeningParsed,
   replyDispatchVarietyCrates,
+  saveDispatchLoadPhoto,
   unloadForEdit,
   fmt,
 } from "./whatsappHardeningLoadApply.service.js";
 import { findDispatchActiveByIdOrTransport } from "./secondaryVehicleLoad.service.js";
+import { cancelDispatchAndRegenDc } from "./cancelDispatch.service.js";
 import { returnPlantsFromVehicle } from "./secondaryVehicleReturn.service.js";
 import { getAdminNumbersFromEnv } from "./whatsappAlertService.js";
 import { sendWhatsAppText } from "./whatsapp/transport.js";
@@ -31,6 +42,8 @@ import { normalizePhoneForWhitelist } from "../utils/agriLoadLinkSigner.js";
 const sessions = new Map();
 /** ack message id → { transportId, kind, chatKey, appliedLines } */
 const ackByMessageId = new Map();
+/** Bot message id → the dispatch that message was about. A quoted reply stays on that vehicle. */
+const dispatchByMessageId = new Map();
 
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
@@ -80,6 +93,38 @@ function getSession(chatKey) {
   return sessions.get(chatKey) || null;
 }
 
+function rememberDispatchMessage(messageId, session) {
+  const id = String(messageId || "").trim();
+  if (!id || !session?.transportId) return;
+  dispatchByMessageId.set(id, {
+    type: session.type,
+    transportId: session.transportId,
+    dispatchId: session.dispatchId || "",
+    lines: session.lines,
+    candidates: session.candidates,
+    at: Date.now(),
+  });
+  if (dispatchByMessageId.size > 400) {
+    const oldest = dispatchByMessageId.keys().next().value;
+    dispatchByMessageId.delete(oldest);
+  }
+}
+
+/** Quote / tag of a dispatch message selects that vehicle only. */
+function pinQuotedDispatch(msg) {
+  const quoted = String(msg?.quotedId || "").trim();
+  if (!quoted) return null;
+  const pinned = dispatchByMessageId.get(quoted);
+  if (!pinned?.transportId) return null;
+  if (Date.now() - (pinned.at || 0) > SESSION_TTL_MS) {
+    dispatchByMessageId.delete(quoted);
+    return null;
+  }
+  const chatJid = chatKeyOf(msg);
+  setSession(chatJid, pinned);
+  return getSession(chatJid);
+}
+
 function clearSession(chatKey) {
   sessions.delete(chatKey);
 }
@@ -104,16 +149,21 @@ async function replyChat(msg, text) {
   const jid = msg.chatJid || msg.from;
   const body = String(text || "").trim();
   if (!body || !jid) return null;
+  let sentId = null;
   try {
     if (typeof msg.reply === "function") {
       const r = await msg.reply(body);
-      return r?.messageId || r?.key?.id || null;
+      sentId = r?.messageId || r?.key?.id || null;
     }
   } catch {
-    /* fall through */
+    sentId = null;
   }
-  const r = await sendWhatsAppText(jid, body);
-  return r?.messageId || null;
+  if (!sentId) {
+    const r = await sendWhatsAppText(jid, body);
+    sentId = r?.messageId || null;
+  }
+  rememberDispatchMessage(sentId, getSession(chatKeyOf(msg)));
+  return sentId;
 }
 
 function isRopeReturnGroup(chatJid) {
@@ -150,12 +200,82 @@ export async function handleHardeningLoadInboundMessage(msg) {
     }
   }
 
+  // A quoted / tagged dispatch message selects that vehicle only.
+  pinQuotedDispatch(msg);
+
+  const sessionEarly = getSession(chatJid);
+  if (
+    msg.type === "image" &&
+    (sessionEarly?.type === "hardening_crate_follow" ||
+      sessionEarly?.type === "hardening_sowing_menu" ||
+      sessionEarly?.type === "hardening_loaded_menu" ||
+      sessionEarly?.type === "hardening_loaded_reduce")
+  ) {
+    if (text) await handleCrateFollowText(msg, sessionEarly, text);
+    try {
+      const media = typeof msg.downloadMedia === "function" ? await msg.downloadMedia() : null;
+      const saved = await saveDispatchLoadPhoto({
+        transportId: sessionEarly.transportId,
+        buffer: media?.buffer,
+      });
+      await replyChat(msg, saved.reply);
+    } catch (err) {
+      await replyChat(msg, `❌ Photo not saved. ${err?.message || err}`);
+    }
+    return { handled: true, reason: "load_photo", transportId: sessionEarly.transportId };
+  }
+
+  // "cancel D" / "cancel D 1215" — cancel that vehicle and stop anyone filling it.
+  if (text) {
+    const cancelCmd = parseCancelDispatchCommand(text);
+    if (cancelCmd) {
+      const tid = cancelCmd.transportId || getSession(chatJid)?.transportId || "";
+      if (!tid) {
+        await replyChat(msg, "cancel D 1215");
+        return { handled: true, reason: "cancel_d_needs_id" };
+      }
+      try {
+        await cancelDispatchAndRegenDc(tid, null, "WhatsApp cancel D");
+        clearSession(chatJid);
+        await replyChat(msg, `TID ${tid}\nडिस्पॅच कॅन्सल.\nभरायची नाही.`);
+      } catch (err) {
+        await replyChat(msg, `❌ ${err?.message || err}`);
+      }
+      return { handled: true, reason: "cancel_d", transportId: tid };
+    }
+  }
+
   // "D 1215" — variety-wise crates for this transport. Checked before a pick session
   // so the command is not read as a sowing number.
   if (text) {
     const crateQuery = parseDispatchCratesQuery(text);
     if (crateQuery) {
-      const reply = await replyDispatchVarietyCrates(crateQuery.transportId);
+      const opened = await replyDispatchVarietyCrates(crateQuery.transportId);
+      let reply = opened.reply;
+      if (opened.dispatchId && String(opened.transportStatus || "").toUpperCase() === "CANCELLED") {
+        clearSession(chatJid);
+        await replyChat(msg, `${opened.reply}\n\nही गाडी कॅन्सल आहे.\nभरायची नाही.`);
+        return { handled: true, reason: "dispatch_cancelled", transportId: crateQuery.transportId };
+      }
+      if (opened.dispatchId) {
+        const slip = await loadedVehicleSlip(opened.transportId, "menu");
+        if (slip.loaded) {
+          reply = slip.reply;
+          setSession(chatJid, {
+            type: "hardening_loaded_menu",
+            transportId: slip.transportId,
+            dispatchId: slip.dispatchId,
+            lines: slip.lines,
+          });
+        } else {
+          reply = `${opened.reply}\n\nNext:\nकेळी R123\n26/11 1200 12/12 1300 ready 1200\nor reply Sowing`;
+          setSession(chatJid, {
+            type: "hardening_crate_follow",
+            transportId: opened.transportId,
+            dispatchId: opened.dispatchId,
+          });
+        }
+      }
       await replyChat(msg, reply);
       return { handled: true, reason: "dispatch_crates", transportId: crateQuery.transportId };
     }
@@ -281,8 +401,135 @@ export async function handleHardeningLoadInboundMessage(msg) {
   return { handled: true, ...result };
 }
 
+async function handleLoadedMenuText(msg, session, text) {
+  const chatJid = chatKeyOf(msg);
+  if (session.type === "hardening_loaded_reduce") {
+    const pick = parseSowingPickReply(text);
+    if (!pick || (pick.mode !== "single" && pick.mode !== "multi")) return { handled: false };
+    const picks = pick.mode === "single" ? [{ index: pick.index, qty: null }] : pick.picks;
+    const reduced = await reduceLoadedPlants({
+      transportId: session.transportId,
+      lines: session.lines,
+      picks,
+    });
+    if (reduced.loaded) {
+      setSession(chatJid, {
+        type: "hardening_loaded_menu",
+        transportId: session.transportId,
+        dispatchId: session.dispatchId,
+        lines: reduced.lines,
+      });
+    } else {
+      setSession(chatJid, {
+        type: "hardening_crate_follow",
+        transportId: session.transportId,
+        dispatchId: session.dispatchId,
+      });
+    }
+    await replyChat(msg, reduced.reply);
+    return { handled: true, reason: "loaded_reduce" };
+  }
+
+  const choice = parseLoadedMenuChoice(text);
+  if (choice === 1) {
+    const slip = await loadedVehicleSlip(session.transportId, "menu");
+    setSession(chatJid, {
+      type: "hardening_loaded_reduce",
+      transportId: session.transportId,
+      dispatchId: session.dispatchId,
+      lines: slip.lines,
+    });
+    await replyChat(msg, slip.reduceReply);
+    return { handled: true, reason: "loaded_reduce_ask" };
+  }
+  if (choice === 2) {
+    setSession(chatJid, {
+      type: "hardening_crate_follow",
+      transportId: session.transportId,
+      dispatchId: session.dispatchId,
+    });
+    await replyChat(
+      msg,
+      [`TID ${session.transportId}`, "रोपे वाढवा", "केळी R123 500", "26/11 1200 12/12 500 ready 200", "or reply Sowing"].join("\n")
+    );
+    return { handled: true, reason: "loaded_increase" };
+  }
+  if (choice === 3) {
+    const emptied = await emptyLoadedVehicle(session.transportId);
+    setSession(chatJid, {
+      type: "hardening_crate_follow",
+      transportId: session.transportId,
+      dispatchId: session.dispatchId,
+    });
+    await replyChat(msg, emptied.reply);
+    return { handled: true, reason: "loaded_empty" };
+  }
+  return { handled: false };
+}
+
+async function handleCrateFollowText(msg, session, text) {
+  const chatJid = chatKeyOf(msg);
+  const parsed = parseCrateFollowMessage(text);
+
+  if (parsed?.kind === "sowing_list") {
+    const listed = await listDispatchActiveSowings({
+      transportId: session.transportId,
+      plant: parsed.plant,
+      variety: parsed.variety,
+    });
+    setSession(chatJid, {
+      type: "hardening_sowing_menu",
+      transportId: listed.transportId || session.transportId,
+      dispatchId: listed.dispatchId || session.dispatchId,
+      candidates: listed.candidates || [],
+    });
+    await replyChat(msg, listed.reply);
+    return { handled: true, reason: "sowing_list" };
+  }
+
+  if (session.type === "hardening_sowing_menu") {
+    const pick = parseSowingPickReply(text);
+    if (pick && (pick.mode === "single" || pick.mode === "multi")) {
+      const picks = pick.mode === "single" ? [{ index: pick.index, qty: null }] : pick.picks;
+      const applied = await applyNumberedSowingPicks({
+        transportId: session.transportId,
+        candidates: session.candidates,
+        picks,
+      });
+      setSession(chatJid, {
+        type: "hardening_crate_follow",
+        transportId: session.transportId,
+        dispatchId: session.dispatchId,
+      });
+      await replyChat(msg, applied.reply);
+      return { handled: true, reason: "sowing_picks" };
+    }
+  }
+
+  if (parsed?.kind === "load") {
+    const applied = await applyCrateFollowLoad({
+      transportId: session.transportId,
+      lines: parsed.lines,
+    });
+    await replyChat(msg, applied.reply);
+    return { handled: true, reason: "crate_follow_load" };
+  }
+
+  return { handled: false };
+}
+
 async function handleSessionReply(msg, session, text) {
   const chatJid = chatKeyOf(msg);
+
+  if (session.type === "hardening_loaded_menu" || session.type === "hardening_loaded_reduce") {
+    const loaded = await handleLoadedMenuText(msg, session, text);
+    if (loaded?.handled) return loaded;
+  }
+
+  if (session.type === "hardening_crate_follow" || session.type === "hardening_sowing_menu") {
+    const followed = await handleCrateFollowText(msg, session, text);
+    if (followed?.handled) return followed;
+  }
 
   if (session.type === "hardening_sow_pick" || session.type === "hardening_return_pick") {
     const pick = parseSowingPickReply(text);

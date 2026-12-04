@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { batchNumbersMatch } from "../services/lagwadWhatsappSlipParser.service.js";
 import {
   datesMatchLoose,
   detectHardeningKind,
@@ -8,8 +9,12 @@ import {
   parseHardeningWhatsappMessage,
   parseLoadEditReply,
   extractBatchFromBlob,
+  formatLoadedVehicleReply,
   formatVarietyCratesReply,
+  parseCancelDispatchCommand,
+  parseCrateFollowMessage,
   parseDispatchCratesQuery,
+  parseLoadedMenuChoice,
   parseStockListQuery,
   parseSowingPickReply,
   splitPlantVariety,
@@ -161,6 +166,114 @@ test("variety-wise crates reply groups full and partial crates", () => {
   assert.match(text, /0 loose plants/);
   assert.match(text, /Total 4 crates/);
   assert.match(text, /Total 15 crates/);
+});
+
+test("after crates: banana batch, sowing dates, ready, and Sowing", () => {
+  const banana = parseCrateFollowMessage("केळी R123");
+  assert.equal(banana.kind, "load");
+  assert.equal(banana.lines[0].plant, "केळी");
+  assert.equal(banana.lines[0].batchNumber, "R123");
+
+  const mixed = parseCrateFollowMessage("टरबूज प्रचंड 26/11 1200 12/12 1300 ready 1200");
+  assert.equal(mixed.lines.length, 1);
+  assert.equal(mixed.lines[0].plant, "टरबूज");
+  assert.equal(mixed.lines[0].variety, "प्रचंड");
+  assert.equal(mixed.lines[0].picks[0].kind, "date");
+  assert.equal(mixed.lines[0].picks[0].dateIso.slice(5), "11-26");
+  assert.equal(mixed.lines[0].picks[0].qty, 1200);
+  assert.equal(mixed.lines[0].picks[1].dateIso.slice(5), "12-12");
+  assert.equal(mixed.lines[0].picks[1].qty, 1300);
+  assert.deepEqual(mixed.lines[0].picks[2], { kind: "ready", qty: 1200 });
+
+  const papaya = parseCrateFollowMessage("papay RB15 26/11 800");
+  assert.equal(papaya.lines[0].plant, "papay");
+  assert.equal(papaya.lines[0].variety, "RB15");
+  assert.equal(papaya.lines[0].picks[0].qty, 800);
+
+  assert.deepEqual(parseCrateFollowMessage("Sowing"), {
+    kind: "sowing_list",
+    plant: "",
+    variety: "",
+  });
+  assert.equal(parseCrateFollowMessage("Sowing प्रचंड").variety, "प्रचंड");
+  assert.equal(parseCrateFollowMessage("1 1200 2 1000"), null);
+  assert.equal(parseCrateFollowMessage("D 1215"), null);
+});
+
+test("loaded vehicle slip and menu choices", () => {
+  const text = formatLoadedVehicleReply({
+    transportId: "1215",
+    mode: "menu",
+    total: 2500,
+    groups: [
+      {
+        plant: "टरबूज · प्रचंड",
+        sources: [
+          { label: "26/11", plants: 1200 },
+          { label: "ready", plants: 1300 },
+        ],
+      },
+    ],
+  });
+  assert.match(text, /गाडी लोड झाली आहे/);
+  assert.match(text, /26\/11 — 1,200/);
+  assert.match(text, /एकूण 2,500 रोपे/);
+  assert.match(text, /1\) रोप कमी करणे/);
+  assert.match(text, /2\) रोप वाढवणे/);
+  assert.match(text, /3\) पूर्ण गाडी खाली करणे/);
+  assert.match(formatLoadedVehicleReply({ transportId: "1215", mode: "photo", total: 100, groups: [] }), /फोटो सेव्ह झाला/);
+  assert.equal(parseLoadedMenuChoice("2"), 2);
+  assert.equal(parseLoadedMenuChoice("1 500"), null);
+});
+
+test("RB मिक्स is the shed batch RB Mix, with the plants in front", () => {
+  const line = parseCrateFollowMessage("3000 रोपे केळी RB मिक्स").lines[0];
+  assert.equal(line.plant, "केळी");
+  assert.equal(line.qty, 3000);
+  assert.equal(batchNumbersMatch(line.batchNumber, "RB Mix"), true);
+  assert.equal(batchNumbersMatch("RB मिक्स", "RB Mix"), true);
+  assert.equal(batchNumbersMatch("RB मिक्स", "CB Mix"), false);
+  for (const text of ["3000 रोपे केळी rb mix", "3000 रोपे केळी RB MIX", "3000 रोपे केळी Rb Mix"]) {
+    const mixed = parseCrateFollowMessage(text).lines[0];
+    assert.equal(mixed.qty, 3000);
+    assert.equal(batchNumbersMatch(mixed.batchNumber, "RB Mix"), true);
+    assert.equal(batchNumbersMatch(mixed.batchNumber, "CB Mix"), false);
+  }
+  const papaya = parseCrateFollowMessage("papay RB15 26/11 800").lines[0];
+  assert.equal(papaya.batchNumber, "");
+  assert.equal(papaya.variety, "RB15");
+});
+
+test("a bare batch number is RB, while CB and SB must be written", () => {
+  const bare = parseCrateFollowMessage("3000 रोपे केळी 1600").lines[0];
+  assert.equal(bare.qty, 3000);
+  assert.equal(batchNumbersMatch(bare.batchNumber, "RB 1600"), true);
+  assert.equal(batchNumbersMatch(bare.batchNumber, "RB_1600"), true);
+  assert.equal(batchNumbersMatch(bare.batchNumber, "CB 1600"), false);
+  assert.equal(batchNumbersMatch(bare.batchNumber, "SB 1600"), false);
+  assert.equal(batchNumbersMatch("1600", "RB 1600"), true);
+  assert.equal(batchNumbersMatch("1600", "CB 1600"), false);
+
+  const cb = parseCrateFollowMessage("3000 रोपे केळी CB 1600").lines[0];
+  assert.equal(cb.qty, 3000);
+  assert.equal(batchNumbersMatch(cb.batchNumber, "CB 1600"), true);
+  assert.equal(batchNumbersMatch(cb.batchNumber, "RB 1600"), false);
+
+  const sb = parseCrateFollowMessage("केळी SB 12").lines[0];
+  assert.equal(batchNumbersMatch(sb.batchNumber, "SB 12"), true);
+  assert.equal(batchNumbersMatch(sb.batchNumber, "RB 12"), false);
+
+  const sowing = parseCrateFollowMessage("टरबूज प्रचंड 26/11 1200").lines[0];
+  assert.equal(sowing.batchNumber, "");
+  assert.equal(sowing.picks[0].qty, 1200);
+});
+
+test("cancel D names the transport and bare cancel does not", () => {
+  assert.deepEqual(parseCancelDispatchCommand("cancel D"), { transportId: "" });
+  assert.deepEqual(parseCancelDispatchCommand("cancel D 1215"), { transportId: "1215" });
+  assert.deepEqual(parseCancelDispatchCommand("cancel 1215"), { transportId: "1215" });
+  assert.equal(parseCancelDispatchCommand("CANCEL"), null);
+  assert.equal(parseCancelDispatchCommand("D 1215"), null);
 });
 
 test("parseStockListQuery list stock प्रचंड", () => {

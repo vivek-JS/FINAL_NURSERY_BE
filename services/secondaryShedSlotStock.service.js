@@ -102,10 +102,23 @@ export function planDualStockOutflow({
   availableQuantity = 0,
   slotStockSyncedPlants = 0,
   quantity = 0,
+  allowNegative = false,
 } = {}) {
-  const avail = Math.max(0, Math.floor(Number(availableQuantity) || 0));
   const synced = Math.max(0, Math.floor(Number(slotStockSyncedPlants) || 0));
   const qty = Math.max(0, Math.floor(Number(quantity) || 0));
+  if (allowNegative) {
+    const avail = Math.trunc(Number(availableQuantity) || 0);
+    const newAvail = avail - qty;
+    const newSynced = Math.max(0, Math.min(synced, newAvail));
+    return {
+      take: qty,
+      newAvail,
+      newSynced,
+      availDec: qty,
+      syncedDec: Math.max(0, synced - newSynced),
+    };
+  }
+  const avail = Math.max(0, Math.floor(Number(availableQuantity) || 0));
   const take = Math.min(qty, avail);
   const newAvail = avail - take;
   const newSynced = Math.min(Math.max(0, synced - take), newAvail);

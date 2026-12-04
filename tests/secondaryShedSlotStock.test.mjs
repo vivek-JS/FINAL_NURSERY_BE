@@ -50,6 +50,34 @@ describe("secondaryShedSlotStock — ERP position math", () => {
     assert.ok(drifted.syncedDec >= 100);
   });
 
+  it("planDualStockOutflow can go negative only when asked", () => {
+    const negative = planDualStockOutflow({
+      availableQuantity: 0,
+      slotStockSyncedPlants: 0,
+      quantity: 3000,
+      allowNegative: true,
+    });
+    assert.strictEqual(negative.take, 3000);
+    assert.strictEqual(negative.newAvail, -3000);
+    assert.strictEqual(negative.newSynced, 0);
+
+    const again = planDualStockOutflow({
+      availableQuantity: -3000,
+      slotStockSyncedPlants: 0,
+      quantity: 1000,
+      allowNegative: true,
+    });
+    assert.strictEqual(again.newAvail, -4000);
+
+    const blocked = planDualStockOutflow({
+      availableQuantity: 0,
+      slotStockSyncedPlants: 0,
+      quantity: 3000,
+    });
+    assert.strictEqual(blocked.take, 0);
+    assert.strictEqual(blocked.newAvail, 0);
+  });
+
   it("planDispatchReadyDeduction burns ready + synced together", () => {
     const full = planDispatchReadyDeduction({
       prevReady: 1000,

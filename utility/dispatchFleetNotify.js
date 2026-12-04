@@ -113,6 +113,8 @@ export function notifyDispatchCreated(dispatch, slip) {
         dedupeKey: `dispatch:${dispatch._id}:created`,
       });
       if (slip) await notifyFreightSlipCreated(slip, dispatch);
+      const { scheduleAdminDispatchWhatsApp } = await import("./adminLoadWhatsApp.js");
+      scheduleAdminDispatchWhatsApp(dispatch, { cancelled: false });
     } catch (err) {
       console.error("[dispatchFleetNotify] dispatch created:", err?.message || err);
     }

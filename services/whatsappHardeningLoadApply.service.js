@@ -2,11 +2,14 @@
  * Resolve + apply WhatsApp hardening LOAD / RETURN against Dispatch.transportId.
  */
 import mongoose from "mongoose";
+import moment from "moment";
 import PlantCms from "../models/plantCms.model.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import WhatsAppHardeningLoadPending from "../models/whatsappHardeningLoadPending.model.js";
 import {
   datesMatchLoose,
+  formatLoadedVehicleReply,
+  formatReducePlantList,
   formatVarietyCratesReply,
   isBananaPlantName,
   piecesFromCrates,
@@ -16,6 +19,7 @@ import { batchNumbersMatch } from "./lagwadWhatsappSlipParser.service.js";
 import DispatchBatch from "../models/dispatchBatch.model.js";
 import PlantOutward from "../models/plantOutward.model.js";
 import {
+  computeSecondaryDispatchEligibility,
   executeSecondaryVehicleLoad,
   findDispatchActiveByIdOrTransport,
   pollyhouseMatchesFilter,
@@ -29,12 +33,14 @@ import { executeSecondaryVehicleUnload } from "./secondaryVehicleUnload.service.
 import { returnPlantsFromVehicle } from "./secondaryVehicleReturn.service.js";
 import { closeSowingStock } from "../modules/sowingEntries/closeSowingStock.service.js";
 import { alertAdmins } from "./whatsappAlertService.js";
+import { appendVehicleLoadPhotos } from "./vehicleLoadPhotos.service.js";
+import { scheduleAdminLoadWhatsApp } from "../utility/adminLoadWhatsApp.js";
 
 const PLANT_ALIASES = [
-  { key: "watermelon", words: ["watermelon", "tarbuj", "tarbooj", "टरबूज", "टरबुज", "कलिंगड"] },
-  { key: "papaya", words: ["papaya", "papita", "पपई", "पपीता"] },
+  { key: "watermelon", words: ["watermelon", "tarbuj", "tarbooj", "tarbuja", "टरबूज", "टरबुज", "तरबूज", "तर्बूज", "कलिंगड"] },
+  { key: "papaya", words: ["papaya", "papay", "papita", "पपई", "पपीता", "पपैया"] },
   { key: "muskmelon", words: ["muskmelon", "kharbuja", "खरबूज"] },
-  { key: "banana", words: ["banana", "keli", "केळी", "केळ"] },
+  { key: "banana", words: ["banana", "banan", "keli", "kela", "केळी", "केळ", "केली", "केला"] },
 ];
 
 function norm(s) {
@@ -145,7 +151,9 @@ async function plantRowsForDispatch(dispatchDoc) {
 export async function replyDispatchVarietyCrates(transportId) {
   const id = String(transportId || "").trim();
   const dispatchDoc = await findDispatchActiveByIdOrTransport(id);
-  if (!dispatchDoc) return `❌ Transport not found: ${id}`;
+  if (!dispatchDoc) {
+    return { reply: `❌ Transport not found: ${id}`, dispatchId: "", transportId: id };
+  }
 
   const details = Array.isArray(dispatchDoc.plantsDetails) ? dispatchDoc.plantsDetails : [];
   const plantIds = [...new Set(details.map((r) => String(r.plantId || "")).filter(Boolean))];
@@ -175,9 +183,443 @@ export async function replyDispatchVarietyCrates(transportId) {
     grouped.set(key, cur);
   }
 
-  return formatVarietyCratesReply(String(dispatchDoc.transportId || id), [...grouped.values()], {
-    vehicleNumber: dispatchDoc.vehicleNumber || "",
+  return {
+    reply: formatVarietyCratesReply(String(dispatchDoc.transportId || id), [...grouped.values()], {
+      vehicleNumber: dispatchDoc.vehicleNumber || "",
+      driverName: dispatchDoc.driverName || "",
+    }),
+    dispatchId: String(dispatchDoc._id),
+    transportId: String(dispatchDoc.transportId || id),
+    transportStatus: String(dispatchDoc.transportStatus || ""),
+    vehicleName: String(dispatchDoc.vehicleName || ""),
+  };
+}
+
+export function vehicleIsCancelled(dispatchDoc) {
+  return String(dispatchDoc?.transportStatus || "").toUpperCase() === "CANCELLED";
+}
+
+function cancelledFillReply(dispatchDoc) {
+  const tid = dispatchDoc?.transportId || "";
+  return `TID ${tid}\nही गाडी कॅन्सल आहे.\nभरायची नाही.`;
+}
+
+function plantsOnDetail(dispatchDoc, row) {
+  const detail = (dispatchDoc.plantsDetails || [])[row.plantRowIndex];
+  const fromCrates = piecesFromCrates(detail?.crates).reduce((sum, piece) => sum + (Number(piece.plants) || 0), 0);
+  if (fromCrates > 0) return fromCrates;
+  return Number(detail?.totalPlants ?? detail?.quantity ?? row.quantity) || 0;
+}
+
+function isReadyBatch(batch) {
+  const name = String(batch?.sowingName || "").trim();
+  return batch?.readyPlants === true || /^(ready|रेडी|रेडि)$/i.test(name);
+}
+
+function batchesOnSowingDate(batches, dateIso) {
+  const exact = (batches || []).filter((batch) => datesMatchLoose(batch.sowingDate, dateIso));
+  if (exact.length) return exact.filter((batch) => (Number(batch.availablePlants ?? batch.freePlants) || 0) > 0);
+  return filterBatchesForLine(batches, { dateIso });
+}
+
+function lineLabel(row, line) {
+  return [line?.plant || row?.plantName, line?.variety || row?.subtypeName].filter(Boolean).join(" · ");
+}
+
+async function applySowingSelections(dispatchDoc, row, options, selections, remarks) {
+  const orderId = pickOrderId(options, selections.reduce((sum, item) => sum + item.plants, 0));
+  if (!orderId) return { ok: false, note: "No order remaining on this vehicle" };
+  const result = await applySowSelections({
+    dispatchId: dispatchDoc._id,
+    plantRowIndex: row.plantRowIndex,
+    selections: selections.map((item) => ({ ...item, orderId: item.orderId || orderId })),
+    remarks,
   });
+  return { ok: true, result };
+}
+
+/**
+ * Load the vehicle from the message that follows D <transport id>.
+ * Banana uses the batch. Sowing crops use dates, and "ready" is ready stock.
+ */
+export async function applyCrateFollowLoad({ transportId, lines }) {
+  const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
+  if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}` };
+  if (vehicleIsCancelled(dispatchDoc)) return { reply: cancelledFillReply(dispatchDoc) };
+  const plantRows = await plantRowsForDispatch(dispatchDoc);
+  const notes = [];
+
+  for (const line of lines || []) {
+    let { row, candidates } = matchPlantRow(plantRows, line);
+    if (!row && !line.plant) {
+      const sowingRows = plantRows.filter((item) => item.sowingAllowed);
+      if (sowingRows.length === 1) row = sowingRows[0];
+    }
+    if (!row) {
+      const choices = (candidates || []).map((item) => item.subtypeName || item.plantName).filter(Boolean);
+      notes.push(
+        choices.length
+          ? `❌ ${line.plant || "Plant"} — which variety? ${choices.join(", ")}`
+          : `❌ ${line.plant || "Plant"} ${line.variety || ""} is not on TID ${dispatchDoc.transportId}`.trim()
+      );
+      continue;
+    }
+
+    const banana =
+      isBananaPlantName(row.plantName) ||
+      isBananaPlantName(line.plant) ||
+      (!row.sowingAllowed && Boolean(line.batchNumber));
+
+    if (banana || line.batchNumber) {
+      if (!line.batchNumber) {
+        notes.push(`❌ ${lineLabel(row, line)} — send the batch, e.g. R123`);
+        continue;
+      }
+      const qty = line.qty || plantsOnDetail(dispatchDoc, row);
+      if (qty < 1) {
+        notes.push(`❌ ${lineLabel(row, line)} — how many plants from ${line.batchNumber}?`);
+        continue;
+      }
+      try {
+        const resolved = await resolveLoadLine(dispatchDoc, plantRows, {
+          plant: line.plant || row.plantName,
+          variety: line.variety || row.subtypeName,
+          qty,
+          batchNumber: line.batchNumber,
+          shed: "",
+          dateIso: "",
+          rawLine: line.raw || "",
+        });
+        if (resolved.status === "applied") {
+          notes.push(`✅ ${lineLabel(row, line)}\nBatch ${line.batchNumber} — ${fmt(qty)}`);
+        } else {
+          notes.push(`❌ ${lineLabel(row, line)} — ${resolved.note || "Batch load needs ERP"}`);
+        }
+      } catch (err) {
+        notes.push(`❌ ${lineLabel(row, line)} — ${err?.message || err}`);
+      }
+      continue;
+    }
+
+    if (!row.sowingAllowed) {
+      notes.push(`❌ ${lineLabel(row, line)} — this crop needs a batch number`);
+      continue;
+    }
+    if (!line.picks?.length) {
+      notes.push(`❌ ${lineLabel(row, line)} — send sowing dates, e.g. 26/11 1200, or reply Sowing`);
+      continue;
+    }
+
+    let options;
+    try {
+      options = await listSowBatchOptionsForDispatch(dispatchDoc._id, row.plantRowIndex);
+    } catch (err) {
+      notes.push(`❌ ${lineLabel(row, line)} — ${err?.message || err}`);
+      continue;
+    }
+    const batches = options.batches || [];
+    const done = [];
+    for (const pick of line.picks) {
+      try {
+        if (pick.kind === "ready") {
+          const ready = batches.filter((batch) => isReadyBatch(batch) && (Number(batch.availablePlants ?? batch.freePlants) || 0) > 0);
+          const allocated = takeFromBatches(ready, pick.qty);
+          if (!allocated.ok) {
+            done.push(`ready — ${allocated.note}`);
+            continue;
+          }
+          const saved = await applySowingSelections(
+            dispatchDoc,
+            row,
+            options,
+            allocated.selections,
+            `WA ready ${line.raw || ""}`
+          );
+          done.push(saved.ok ? `ready — ${fmt(pick.qty)}` : `ready — ${saved.note}`);
+          continue;
+        }
+        const dated = batchesOnSowingDate(batches, pick.dateIso);
+        const allocated = takeFromBatches(dated, pick.qty);
+        if (!allocated.ok) {
+          done.push(`${pick.dateIso.slice(8)}/${pick.dateIso.slice(5, 7)} — ${allocated.note}`);
+          continue;
+        }
+        const saved = await applySowingSelections(
+          dispatchDoc,
+          row,
+          options,
+          allocated.selections,
+          `WA sowing ${pick.dateIso} ${line.raw || ""}`
+        );
+        const label = `${pick.dateIso.slice(8)}/${pick.dateIso.slice(5, 7)}`;
+        done.push(saved.ok ? `${label} — ${fmt(pick.qty)}` : `${label} — ${saved.note}`);
+      } catch (err) {
+        done.push(err?.message || String(err));
+      }
+    }
+    const ok = done.some((bit) => /—\s*[\d,]/.test(bit) && !/no |only |not /i.test(bit));
+    notes.push(`${ok ? "✅" : "❌"} ${lineLabel(row, line)}\n${done.join("\n")}`);
+  }
+
+  if (!notes.length) return { reply: "Send a batch, sowing dates, or Sowing." };
+  return {
+    reply: [`TID ${dispatchDoc.transportId}`, ...notes, "", "फोटो पाठवा"].join("\n"),
+  };
+}
+
+function takeFromBatches(batches, qty) {
+  const need = Math.max(0, Math.floor(Number(qty) || 0));
+  if (need < 1) return { ok: false, note: "quantity missing" };
+  let left = need;
+  const selections = [];
+  for (const batch of batches || []) {
+    if (left < 1) break;
+    const avail = Number(batch.availablePlants ?? batch.freePlants) || 0;
+    const take = Math.min(left, avail);
+    if (take < 1 || !batch.batchId) continue;
+    selections.push({ batchId: batch.batchId, plants: take });
+    left -= take;
+  }
+  if (!selections.length) return { ok: false, note: "no sowing with stock" };
+  if (left > 0) return { ok: false, note: `only ${fmt(need - left)} available` };
+  return { ok: true, selections };
+}
+
+/** Active sowings on this vehicle, numbered, with plants still left. */
+export async function listDispatchActiveSowings({ transportId, plant = "", variety = "" }) {
+  const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
+  if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}`, candidates: [] };
+  if (vehicleIsCancelled(dispatchDoc)) return { reply: cancelledFillReply(dispatchDoc), candidates: [] };
+  const plantRows = await plantRowsForDispatch(dispatchDoc);
+  const candidates = [];
+
+  for (const row of plantRows) {
+    if (!row.sowingAllowed) continue;
+    const plantOk = !plant || namesLooseMatch(row.plantName, plant) || namesLooseMatch(row.subtypeName, plant);
+    const varietyOk = !variety || varietyLooseMatch(row.subtypeName, variety) || varietyLooseMatch(row.plantName, variety);
+    if (!plantOk || !varietyOk) continue;
+    let options;
+    try {
+      options = await listSowBatchOptionsForDispatch(dispatchDoc._id, row.plantRowIndex);
+    } catch {
+      continue;
+    }
+    for (const batch of options.batches || []) {
+      const available = Number(batch.availablePlants ?? batch.freePlants) || 0;
+      if (available < 1) continue;
+      candidates.push({
+        index: candidates.length + 1,
+        label: `${row.plantName}${row.subtypeName ? ` · ${row.subtypeName}` : ""} · ${labelSowing(batch)}`,
+        batchId: batch.batchId,
+        plantRowIndex: row.plantRowIndex,
+        orderId: pickOrderId(options, available),
+        available,
+      });
+    }
+  }
+
+  if (!candidates.length) {
+    return { reply: `TID ${dispatchDoc.transportId}\nNo active sowing with plants left.`, candidates: [] };
+  }
+  return {
+    reply: [
+      `TID ${dispatchDoc.transportId}`,
+      "Active sowings",
+      ...candidates.map((item) => `${item.index}) ${item.label} — ${fmt(item.available)} left`),
+      "",
+      "Reply 1 1200 2 1000",
+    ].join("\n"),
+    candidates,
+    dispatchId: String(dispatchDoc._id),
+    transportId: String(dispatchDoc.transportId || transportId),
+  };
+}
+
+function shortLoadedDate(value) {
+  const text = String(value || "").trim();
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${Number(iso[3])}/${Number(iso[2])}`;
+  const dmy = text.match(/^(\d{1,2})[./-](\d{1,2})/);
+  if (dmy) return `${Number(dmy[1])}/${Number(dmy[2])}`;
+  return text;
+}
+
+function loadedSourceLabel(line) {
+  const bucket = String(line?.sowBucket || "").trim();
+  if (/ready|रेडी/i.test(bucket) || String(line?.stockSource || "").toUpperCase() === "SOW_READY") {
+    return "ready";
+  }
+  if (line?.sowingDate) return shortLoadedDate(line.sowingDate);
+  if (line?.batchNumber) return String(line.batchNumber);
+  if (bucket) return bucket;
+  return line?.pollyhouse || "load";
+}
+
+/** Plants already on the vehicle, grouped for the WhatsApp slip. */
+export async function loadedVehicleSlip(transportId, mode = "menu") {
+  const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
+  if (!dispatchDoc) {
+    return { loaded: false, reply: `❌ Transport not found: ${transportId}`, lines: [], total: 0 };
+  }
+  const { lines, totalPlants } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
+  const plantRows = await plantRowsForDispatch(dispatchDoc);
+  const grouped = new Map();
+  const slim = [];
+  for (const line of lines || []) {
+    const row = plantRows[Number(line.plantRowIndex)] || null;
+    const plant = row?.name || [row?.plantName, row?.subtypeName].filter(Boolean).join(" · ") || "Variety";
+    const label = loadedSourceLabel(line);
+    const key = plant;
+    const group = grouped.get(key) || { plant, sources: [] };
+    const existing = group.sources.find((source) => source.label === label);
+    if (existing) existing.plants += line.plants;
+    else group.sources.push({ label, plants: line.plants });
+    grouped.set(key, group);
+    slim.push({
+      label: `${plant} · ${label}`,
+      plants: line.plants,
+      secondaryOutwardId: line.secondaryOutwardId,
+      batchId: line.batchId,
+    });
+  }
+  const total = Number(totalPlants) || 0;
+  return {
+    loaded: total > 0,
+    total,
+    lines: slim,
+    dispatchId: String(dispatchDoc._id),
+    transportId: String(dispatchDoc.transportId || transportId),
+    reply: formatLoadedVehicleReply({
+      transportId: dispatchDoc.transportId || transportId,
+      groups: [...grouped.values()],
+      total,
+      mode,
+    }),
+    reduceReply: formatReducePlantList(dispatchDoc.transportId || transportId, slim),
+  };
+}
+
+function adminLoadDetail(lines, plantRows) {
+  return (lines || [])
+    .map((line) => {
+      const row = plantRows[Number(line.plantRowIndex)] || {};
+      const plant = row.plantName || "रोपे";
+      const variety = row.subtypeName || "";
+      const shed = line.pollyhouse || "Kondhana";
+      const batch = line.batchNumber || loadedSourceLabel(line);
+      const head = [plant, variety].filter(Boolean).join(" · ");
+      return `${head} · ${shed}/${batch}:${line.plants}`;
+    })
+    .join("\n");
+}
+
+export async function saveDispatchLoadPhoto({ transportId, buffer }) {
+  const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
+  if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}` };
+  if (!Buffer.isBuffer(buffer) || !buffer.length) return { reply: "❌ Photo was empty" };
+  const { urls } = await appendVehicleLoadPhotos({
+    dispatchId: dispatchDoc._id,
+    files: [buffer],
+    remarks: "WhatsApp load photo",
+  });
+  if (!urls.length) return { reply: `❌ Photo not saved for TID ${dispatchDoc.transportId}` };
+  const slip = await loadedVehicleSlip(dispatchDoc.transportId, "photo");
+  const { lines, totalPlants } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
+  const plantRows = await plantRowsForDispatch(dispatchDoc);
+  scheduleAdminLoadWhatsApp(dispatchDoc, {
+    plants: totalPlants,
+    detail: adminLoadDetail(lines, plantRows),
+    photos: [{ buffer, mimetype: "image/jpeg", originalname: "load.jpg" }],
+  });
+  return { reply: slip.loaded ? slip.reply : `✅ Photo saved on TID ${dispatchDoc.transportId}` };
+}
+
+export async function reduceLoadedPlants({ transportId, lines, picks }) {
+  const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
+  if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}` };
+  const selections = [];
+  for (const pick of picks || []) {
+    const line = (lines || [])[pick.index - 1];
+    if (!line) return { reply: `❌ No line ${pick.index}` };
+    const qty = Math.floor(Number(pick.qty) || 0);
+    if (qty < 1) return { reply: `किती कमी? Reply ${pick.index} 500` };
+    if (qty > line.plants) return { reply: `❌ लाईन ${pick.index} वर ${fmt(line.plants)} रोपे आहेत` };
+    selections.push({
+      secondaryOutwardId: line.secondaryOutwardId,
+      batchId: line.batchId,
+      plants: qty,
+    });
+  }
+  if (!selections.length) return { reply: "Reply 1 500" };
+  await executeSecondaryVehicleUnload({
+    dispatchId: dispatchDoc._id,
+    outwardSelections: selections,
+  });
+  const slip = await loadedVehicleSlip(dispatchDoc.transportId, "menu");
+  const done = selections.map((item) => `${fmt(item.plants)} कमी`).join("\n");
+  if (!slip.loaded) {
+    return { reply: `TID ${dispatchDoc.transportId}\n${done}\nगाडी खाली आहे`, lines: [], loaded: false };
+  }
+  return { reply: `${done}\n\n${slip.reply}`, lines: slip.lines, loaded: true };
+}
+
+export async function emptyLoadedVehicle(transportId) {
+  const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
+  if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}` };
+  const { lines, totalPlants } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
+  if (!lines.length) return { reply: `TID ${dispatchDoc.transportId}\nगाडीवर रोपे नाहीत` };
+  await executeSecondaryVehicleUnload({
+    dispatchId: dispatchDoc._id,
+    outwardSelections: lines.map((line) => ({
+      secondaryOutwardId: line.secondaryOutwardId,
+      batchId: line.batchId,
+      plants: line.plants,
+    })),
+  });
+  return {
+    reply: `TID ${dispatchDoc.transportId}\nपूर्ण गाडी खाली केली\n${fmt(totalPlants)} रोपे परत`,
+  };
+}
+
+/** "1 1200 2 1000" after the sowing list. */
+export async function applyNumberedSowingPicks({ transportId, candidates, picks }) {
+  const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
+  if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}` };
+  if (vehicleIsCancelled(dispatchDoc)) return { reply: cancelledFillReply(dispatchDoc) };
+  const chosen = [];
+  for (const pick of picks || []) {
+    const candidate = (candidates || [])[pick.index - 1];
+    if (!candidate) return { reply: `❌ No sowing number ${pick.index}` };
+    const qty = pick.qty || candidate.available;
+    if (qty < 1) return { reply: `❌ Sowing ${pick.index} needs a quantity` };
+    chosen.push({ ...candidate, qty });
+  }
+  if (!chosen.length) return { reply: "Reply 1 1200 2 1000" };
+
+  const byRow = new Map();
+  for (const item of chosen) {
+    const list = byRow.get(item.plantRowIndex) || [];
+    list.push(item);
+    byRow.set(item.plantRowIndex, list);
+  }
+  const notes = [];
+  for (const [plantRowIndex, items] of byRow) {
+    try {
+      await applyLoadLinePicks({
+        dispatchDoc,
+        plantRowIndex,
+        picks: items,
+        line: { rawLine: "sowing list" },
+        orderId: items.find((item) => item.orderId)?.orderId || "",
+      });
+      notes.push(...items.map((item) => `✅ ${item.index}) ${item.label} — ${fmt(item.qty)}`));
+    } catch (err) {
+      notes.push(`❌ ${err?.message || err}`);
+    }
+  }
+  return {
+    reply: [`TID ${dispatchDoc.transportId}`, ...notes, "", "फोटो पाठवा"].join("\n"),
+  };
 }
 
 function matchPlantRow(rows, line) {
@@ -258,7 +700,7 @@ async function applySowSelections({ dispatchId, plantRowIndex, selections, remar
     plantRowIndex,
     sowBatchSelections: selections,
     remarks: remarks || "WhatsApp hardening load",
-    deferAdminWhatsApp: false,
+    deferAdminWhatsApp: true,
   });
 }
 
@@ -413,6 +855,122 @@ export async function applyLoadLinePicks({ dispatchDoc, plantRowIndex, picks, li
   };
 }
 
+const KONDHANA_POLLYHOUSE = "Kondhana (कोंढाणा) (23)";
+const RB_MIX_BATCH = "RB Mix";
+
+function isRbMixBatch(batchNumber) {
+  return batchNumbersMatch(batchNumber, RB_MIX_BATCH);
+}
+
+/**
+ * RB Mix has no Kondhana stock. Keep one Kondhana line that may go negative.
+ * Other batches are unchanged.
+ */
+async function ensureRbMixKondhanaInward(batchId) {
+  const po = await PlantOutward.findOne({ batchId }).select("secondaryInward").lean();
+  if (!po) return null;
+  const existing = (po.secondaryInward || []).find(
+    (si) =>
+      pollyhouseMatchesFilter(si.pollyhouse, "Kondhana") ||
+      pollyhouseMatchesFilter(si.pollyhouse, "कोंढाणा")
+  );
+  if (existing) {
+    if (!existing.allowNegativeStock) {
+      await PlantOutward.updateOne(
+        { batchId, "secondaryInward._id": existing._id },
+        {
+          $set: {
+            "secondaryInward.$.allowNegativeStock": true,
+            "secondaryInward.$.readinessBypassAt": existing.readinessBypassAt || new Date(),
+            "secondaryInward.$.readinessBypassReason":
+              existing.readinessBypassReason || "RB Mix Kondhana — negative stock allowed",
+          },
+        }
+      );
+    }
+    return String(existing._id);
+  }
+
+  const now = new Date();
+  const updated = await PlantOutward.findOneAndUpdate(
+    { batchId },
+    {
+      $push: {
+        secondaryInward: {
+          secondaryInwardDate: now,
+          numberOfBottles: 1,
+          size: "R1",
+          cavity: 126,
+          numberOfTrays: 1,
+          totalQuantity: 0,
+          availableQuantity: 0,
+          allowNegativeStock: true,
+          pollyhouse: KONDHANA_POLLYHOUSE,
+          laboursEngaged: 1,
+          transferStatus: "available",
+          dateOfDispatch: now,
+          expectedReadyDate: now,
+          readinessBypassAt: now,
+          readinessBypassReason: "RB Mix Kondhana — negative stock allowed",
+          slotStockSyncedPlants: 0,
+        },
+      },
+    },
+    { new: true }
+  );
+  const line = (updated?.secondaryInward || []).find((si) => si.allowNegativeStock);
+  return line?._id ? String(line._id) : null;
+}
+
+async function suggestionsForPickedInwards(ids) {
+  const wanted = new Set((ids || []).map((id) => String(id || "").trim()).filter(Boolean));
+  if (!wanted.size) return { suggestions: [] };
+  const oids = [...wanted]
+    .filter((id) => mongoose.isValidObjectId(id))
+    .map((id) => new mongoose.Types.ObjectId(id));
+  const pos = await PlantOutward.find({ "secondaryInward._id": { $in: oids } })
+    .select("batchId secondaryInward")
+    .lean();
+  const batchIds = [...new Set(pos.map((p) => String(p.batchId)).filter(Boolean))];
+  const batches = batchIds.length
+    ? await DispatchBatch.find({
+        _id: { $in: batchIds.filter((id) => mongoose.isValidObjectId(id)) },
+      })
+        .select("_id batchNumber secondaryPlantReadyDays")
+        .lean()
+    : [];
+  const batchMap = new Map(batches.map((b) => [String(b._id), b]));
+  const todayStart = moment().startOf("day");
+  const suggestions = [];
+  for (const po of pos) {
+    const batch = batchMap.get(String(po.batchId));
+    for (const si of po.secondaryInward || []) {
+      if (!wanted.has(String(si._id))) continue;
+      const negative = Boolean(si.allowNegativeStock);
+      const raw = Math.trunc(Number(si.availableQuantity) || 0);
+      if (!negative && raw < 1) continue;
+      if (!negative && (si.transferStatus || "available") === "fully_transferred") continue;
+      const secDays = Number(batch?.secondaryPlantReadyDays) || 0;
+      const elig = computeSecondaryDispatchEligibility(si, secDays, todayStart);
+      suggestions.push({
+        secondaryInwardId: String(si._id),
+        batchId: String(po.batchId),
+        batchNumber: batch?.batchNumber || "",
+        remainingPlants: negative ? raw : Math.max(0, raw),
+        availableQuantity: negative ? raw : Math.max(0, raw),
+        dispatchEligible: negative ? true : elig.dispatchEligible,
+        allowNegativeStock: negative,
+        cavity: si.cavity,
+        size: si.size || "R1",
+        pollyhouse: si.pollyhouse || "",
+        numberOfBottles: si.numberOfBottles,
+        numberOfTrays: si.numberOfTrays,
+      });
+    }
+  }
+  return { suggestions };
+}
+
 /**
  * Banana / shed LOAD using DispatchBatch number + shed inward.
  */
@@ -448,6 +1006,48 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
   }
 
   const batchId = matched[0]._id;
+  const negativeBatch = isRbMixBatch(matched[0].batchNumber);
+  if (negativeBatch) {
+    const inwardId = await ensureRbMixKondhanaInward(batchId);
+    if (!inwardId) {
+      return {
+        status: "pending",
+        note: `No plant outward for batch ${line.batchNumber}`,
+        plantRowIndex: row.plantRowIndex,
+      };
+    }
+    const result = await executeSecondaryVehicleLoad({
+      dispatchId: dispatchDoc._id,
+      plantRowIndex: row.plantRowIndex,
+      inwardSelections: [
+        {
+          secondaryInwardId: inwardId,
+          batchId: String(batchId),
+          plants: line.qty,
+          allowNegativeStock: true,
+        },
+      ],
+      shedLoads: [{ pollyhouse: KONDHANA_POLLYHOUSE, plants: line.qty }],
+      directShedLoad: true,
+      remarks: `WA LOAD banana/shed ${line.rawLine}`,
+      deferAdminWhatsApp: true,
+      collectSuggestionsByIdsFn: suggestionsForPickedInwards,
+    });
+    return {
+      status: "applied",
+      plantRowIndex: row.plantRowIndex,
+      applied: [
+        {
+          batchId: String(batchId),
+          plants: line.qty,
+          label: `Batch ${matched[0].batchNumber} · कोंढाणा`,
+        },
+      ],
+      result,
+      touchedBatchIds: [],
+    };
+  }
+
   const po = await PlantOutward.findOne({ batchId }).lean();
   if (!po) {
     return {
@@ -506,7 +1106,8 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
     shedLoads: [{ pollyhouse: line.shed, plants: line.qty }],
     directShedLoad: true,
     remarks: `WA LOAD banana/shed ${line.rawLine}`,
-    deferAdminWhatsApp: false,
+    deferAdminWhatsApp: true,
+    collectSuggestionsByIdsFn: suggestionsForPickedInwards,
   });
 
   return {

@@ -646,11 +646,12 @@ export function allocateManualSecondaryLoads(suggestions, inwardSelections, opts
       continue;
     }
     const cav = Math.max(1, Math.floor(Number(line.cavity) || 126));
-    const avail = Math.max(
-      0,
+    const allowNegative = Boolean(line.allowNegativeStock || sel.allowNegativeStock);
+    const rawAvail = Math.trunc(
       Number(line.remainingPlants ?? line.availableQuantity) || 0
     );
-    if (sel.plants > avail) {
+    const avail = allowNegative ? rawAvail : Math.max(0, rawAvail);
+    if (!allowNegative && sel.plants > avail) {
       errors.push(
         `${line.batchNumber || sel.secondaryInwardId}: only ${avail} available`
       );
@@ -672,6 +673,7 @@ export function allocateManualSecondaryLoads(suggestions, inwardSelections, opts
       plants: sel.plants,
       pollyhouse: line.pollyhouse,
       numberOfBottles: bottlesForVehicleLoadMove(line, numberOfTrays, sel.plants),
+      ...(allowNegative ? { allowNegativeStock: true } : {}),
       ...(Array.isArray(sel.orderAllocations) && sel.orderAllocations.length
         ? { orderAllocations: sel.orderAllocations }
         : {}),
@@ -1155,11 +1157,16 @@ async function executeOneSecondaryOutwardLine({
     throw new AppError("FIFO tray math mismatch", 500);
   }
 
-  plantOutward.validateTransfer(
-    "secondaryInward",
-    secondaryInwardId,
-    plantsMoving
+  const allowNegative = Boolean(
+    allocation.allowNegativeStock || secondaryInward.allowNegativeStock
   );
+  if (!allowNegative) {
+    plantOutward.validateTransfer(
+      "secondaryInward",
+      secondaryInwardId,
+      plantsMoving
+    );
+  }
 
   let linkedOrderDoc = null;
   if (linkedOrderId) {
@@ -1286,6 +1293,7 @@ async function executeOneSecondaryOutwardLine({
     availableQuantity: secondaryInward.availableQuantity,
     slotStockSyncedPlants: syncedBeforeBurn,
     quantity: plantsMoving,
+    allowNegative,
   });
   const newSecondaryInwardStatus =
     dual.newAvail === 0 ? "fully_transferred" : "partially_transferred";

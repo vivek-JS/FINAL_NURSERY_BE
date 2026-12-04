@@ -1,5 +1,10 @@
 import Order from "../models/order.model.js";
 import {
+  formatVarietyCratesReply,
+  piecesFromCrates,
+  splitDispatchPlantLabel,
+} from "../services/hardeningWhatsappLoadParser.service.js";
+import {
   getAdminNumbersFromEnv,
   sendWhatsAppMessage,
 } from "../services/whatsappAlertService.js";
@@ -162,6 +167,51 @@ async function sendSlip(number, body, images) {
     await sendWhatsAppMedia(number, image);
   }
   return first;
+}
+
+/** Vehicle, number, crates and plants for the admin WhatsApp. */
+export function buildAdminDispatchMessage(dispatch, { cancelled = false } = {}) {
+  const grouped = new Map();
+  for (const row of dispatch?.plantsDetails || []) {
+    const split = splitDispatchPlantLabel(row?.name);
+    const plant = split.plant || "";
+    const variety = split.variety || String(row?.name || "").trim();
+    const key = `${plant}\0${variety}`;
+    const pieces = piecesFromCrates(row?.crates);
+    if (!pieces.length) {
+      const plants = Number(row?.totalPlants ?? row?.quantity) || 0;
+      if (plants > 0) pieces.push({ cavityName: "", crates: 0, plants });
+    }
+    if (!pieces.length) continue;
+    const cur = grouped.get(key) || { plant, variety, pieces: [] };
+    cur.pieces.push(...pieces);
+    grouped.set(key, cur);
+  }
+  const slip = formatVarietyCratesReply(dispatch?.transportId || "", [...grouped.values()], {
+    vehicleNumber: dispatch?.vehicleNumber || "",
+    driverName: dispatch?.driverName || "",
+  });
+  return [
+    cancelled ? "डिस्पॅच कॅन्सल" : "गाडी भरा",
+    dispatch?.vehicleName ? `गाडी: ${dispatch.vehicleName}` : "",
+    slip,
+    cancelled ? "भरायची नाही" : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** After create or cancel, tell the admin numbers. Never throws. */
+export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = {}) {
+  const targets = loadSlipTargets();
+  if (!targets.length || !dispatch) return;
+  const body = buildAdminDispatchMessage(dispatch, { cancelled });
+  setImmediate(() => {
+    void Promise.all(targets.map((target) => sendSlip(target, body, []))).catch((err) => {
+      reportWhatsAppTransportFailure(err, "admin-dispatch");
+      console.error("[adminDispatchWhatsApp]", err?.message || err);
+    });
+  });
 }
 
 /** Load slip to WHATSAPP_ADMIN_NUMBERS from the scanned session. Never throws. */

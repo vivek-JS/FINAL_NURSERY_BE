@@ -78,6 +78,13 @@ export async function cancelDispatchAndRegenDc(id, userId) {
     .select("transportId transportStatus deliveryChallanPdfUrl deliveryChallanPdfGeneratedAt")
     .lean();
 
+  try {
+    const { scheduleAdminDispatchWhatsApp } = await import("../utility/adminLoadWhatsApp.js");
+    scheduleAdminDispatchWhatsApp(dispatch.toObject?.() || dispatch, { cancelled: true });
+  } catch (err) {
+    console.error("[cancelDispatch] admin whatsapp:", err?.message || err);
+  }
+
   return {
     _id: saved?._id || dispatch._id,
     transportId: saved?.transportId || dispatch.transportId,
