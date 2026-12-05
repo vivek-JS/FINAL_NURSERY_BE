@@ -4,6 +4,7 @@
 import mongoose from "mongoose";
 import moment from "moment";
 import PlantCms from "../models/plantCms.model.js";
+import Order from "../models/order.model.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import WhatsAppHardeningLoadPending from "../models/whatsappHardeningLoadPending.model.js";
 import {
@@ -133,9 +134,20 @@ async function plantRowsForDispatch(dispatchDoc) {
         .lean()
     : [];
   const byId = new Map(plants.map((p) => [String(p._id), p]));
+  const orderDetails = dispatchDoc.orderDispatchDetails || [];
+  const orderIds = orderDetails.map((o) => o.orderId).filter(Boolean);
+  const orderDocs = orderIds.length
+    ? await Order.find({ _id: { $in: orderIds } }).select("orderId").lean()
+    : [];
+  const orderCodeById = new Map(orderDocs.map((o) => [String(o._id), o.orderId]));
   return rows.map((p, plantRowIndex) => {
     const cms = byId.get(String(p.plantId || ""));
     const st = (cms?.subtypes || []).find((x) => String(x._id) === String(p.subTypeId));
+    const linkedOrder =
+      orderDetails.find((o) => String(o.plantRowIndex) === String(plantRowIndex)) ||
+      orderDetails[plantRowIndex] ||
+      null;
+    const orderObjectId = linkedOrder?.orderId ? String(linkedOrder.orderId) : "";
     return {
       plantRowIndex,
       plantId: p.plantId,
@@ -145,6 +157,9 @@ async function plantRowsForDispatch(dispatchDoc) {
       name: [cms?.name, st?.name].filter(Boolean).join(" / "),
       quantity: Number(p.quantity ?? p.totalPlants ?? 0) || 0,
       sowingAllowed: Boolean(cms?.sowingAllowed),
+      orderObjectId,
+      orderId: orderObjectId,
+      publicOrderCode: orderCodeById.get(orderObjectId) || "",
     };
   });
 }
@@ -391,6 +406,7 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
   if (vehicleIsCancelled(dispatchDoc)) return { reply: cancelledFillReply(dispatchDoc) };
   const plantRows = await plantRowsForDispatch(dispatchDoc);
   const notes = [];
+  let plantRowPick = null;
   const { lines: loadedLines } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
   const loadedByRow = new Map();
   for (const loaded of loadedLines || []) {
@@ -411,7 +427,20 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
     }
     let loadLine = line;
     if (!line.plant && line.batchNumber) {
-      const fromBatch = await plantRowForBatch(plantRows, line.batchNumber);
+      const fromBatch = await plantRowForBatch(plantRows, line.batchNumber, {
+        dispatchDoc,
+        loadedByRow,
+        qty: line.qty,
+      });
+      if (fromBatch.needPick) {
+        plantRowPick = {
+          transportId: dispatchDoc.transportId,
+          dispatchId: String(dispatchDoc._id),
+          pendingLine: { ...line },
+          candidates: fromBatch.candidates || [],
+        };
+        continue;
+      }
       if (!fromBatch.ok) {
         notes.push(`❌ ${fromBatch.note}`);
         continue;
@@ -420,6 +449,7 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
         ...line,
         plant: fromBatch.row.plantName,
         variety: fromBatch.row.subtypeName,
+        qty: line.qty || fromBatch.remaining || 0,
       };
     }
     let { row, candidates } = matchPlantRow(plantRows, loadLine);
@@ -565,6 +595,18 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
     notes.push(`${ok ? "✅" : "❌"} ${lineLabel(row, line)}\n${done.join("\n")}`);
   }
 
+  if (plantRowPick) {
+    return {
+      reply: formatPlantRowPickList(
+        plantRowPick.transportId,
+        plantRowPick.pendingLine?.batchNumber || "",
+        plantRowPick.pendingLine?.shed || "",
+        plantRowPick.pendingLine?.qty || 0,
+        plantRowPick.candidates
+      ),
+      plantRowPick,
+    };
+  }
   if (!notes.length) return { reply: "Send a batch, sowing dates, or Sowing." };
   if (notes.some((note) => note.startsWith("✅"))) {
     await notifyAdminsOfHardeningLoad(dispatchDoc);
@@ -950,7 +992,7 @@ function loadReplyWithPhotoAsk(transportId, notes) {
   return lines.join("\n");
 }
 
-async function plantRowForBatch(plantRows, batchNumber) {
+async function findBatchDocForNumber(batchNumber) {
   const batches = await DispatchBatch.find({ isActive: { $ne: false } })
     .select("_id batchNumber plantCmsId plantSubtypeId")
     .lean();
@@ -959,13 +1001,128 @@ async function plantRowForBatch(plantRows, batchNumber) {
   if (matches.length > 1) return { ok: false, note: `Multiple batches match ${batchNumber}` };
   const batch = matches[0];
   if (!batch.plantCmsId) return { ok: false, note: `Batch ${batch.batchNumber} has no plant` };
-  const rows = (plantRows || []).filter((row) => {
-    if (String(row.plantId || "") !== String(batch.plantCmsId)) return false;
-    if (batch.plantSubtypeId && String(row.subTypeId || "") !== String(batch.plantSubtypeId)) return false;
-    return true;
+  return { ok: true, batch };
+}
+
+/** Plant rows on this vehicle that belong to the batch's crop (subtype soft-match). */
+function plantRowsMatchingBatch(plantRows, batch) {
+  const samePlant = (plantRows || []).filter(
+    (row) => String(row.plantId || "") === String(batch.plantCmsId)
+  );
+  if (!samePlant.length) return [];
+  if (!batch.plantSubtypeId) return samePlant;
+  const sameSubtype = samePlant.filter(
+    (row) => String(row.subTypeId || "") === String(batch.plantSubtypeId)
+  );
+  return sameSubtype.length ? sameSubtype : samePlant;
+}
+
+function remainingNeedForRow(dispatchDoc, row, loadedByRow) {
+  const need = plantsOnDetail(dispatchDoc, row);
+  const loaded = Number(loadedByRow?.get?.(row.plantRowIndex) || 0);
+  return Math.max(0, need - loaded);
+}
+
+/**
+ * Prefer the order whose remaining dispatch qty equals the WA qty.
+ * If several match, caller shows a 1/2/3 list.
+ */
+function selectPlantRowByDispatchQty(rows, dispatchDoc, loadedByRow, qty) {
+  const want = Math.max(0, Math.floor(Number(qty) || 0));
+  const open = (rows || [])
+    .map((row) => ({
+      row,
+      remaining: remainingNeedForRow(dispatchDoc, row, loadedByRow),
+      need: plantsOnDetail(dispatchDoc, row),
+    }))
+    .filter((item) => item.remaining > Math.floor(item.need * 0.02));
+
+  if (!open.length) {
+    return { ok: false, note: "Batch crop is not open on this vehicle (already loaded or missing)" };
+  }
+
+  const exact =
+    want > 0 ? open.filter((item) => item.remaining === want || item.need === want) : [];
+  const pool = exact.length ? exact : want > 0 ? open.filter((item) => item.remaining >= want) : open;
+
+  if (!pool.length) {
+    const shown = open
+      .map((item) => `${item.row.plantName || ""} ${item.row.subtypeName || ""} — बाकी ${fmt(item.remaining)}`.trim())
+      .join("; ");
+    return {
+      ok: false,
+      note: `Qty ${fmt(want)} does not match any open line (${shown || "none"})`,
+    };
+  }
+  if (pool.length === 1) {
+    return { ok: true, row: pool[0].row, remaining: pool[0].remaining };
+  }
+  return {
+    ok: false,
+    needPick: true,
+    candidates: pool.map((item) => ({
+      plantRowIndex: item.row.plantRowIndex,
+      plantName: item.row.plantName || "",
+      subtypeName: item.row.subtypeName || "",
+      remaining: item.remaining,
+      need: item.need,
+      orderId: item.row.orderId || item.row.orderObjectId || "",
+      publicOrderCode: item.row.publicOrderCode || item.row.orderCode || "",
+    })),
+  };
+}
+
+function formatPlantRowPickList(transportId, batchNumber, shed, qty, candidates) {
+  const lines = [
+    `TID ${transportId}`,
+    `Batch ${batchNumber}${shed ? ` · ${shed}` : ""} — ${fmt(qty)}`,
+    "एकापेक्षा जास्त ऑर्डर जुळल्या — नंबर reply करा:",
+  ];
+  (candidates || []).forEach((c, i) => {
+    const crop = [c.plantName, c.subtypeName].filter(Boolean).join(" · ");
+    const ord = c.publicOrderCode ? ` #${c.publicOrderCode}` : "";
+    lines.push(`${i + 1}) ${crop || "Order"}${ord} — बाकी ${fmt(c.remaining)}`);
   });
-  if (rows.length !== 1) {
+  return lines.join("\n");
+}
+
+async function plantRowForBatch(plantRows, batchNumber, opts = {}) {
+  const found = await findBatchDocForNumber(batchNumber);
+  if (!found.ok) return found;
+  const { batch } = found;
+  const rows = plantRowsMatchingBatch(plantRows, batch);
+  if (!rows.length) {
     return { ok: false, note: `Batch ${batch.batchNumber} is not on this vehicle` };
+  }
+  if (rows.length === 1 && !(opts.qty > 0 && opts.dispatchDoc)) {
+    return { ok: true, batch, row: rows[0] };
+  }
+  if (opts.dispatchDoc) {
+    const picked = selectPlantRowByDispatchQty(
+      rows,
+      opts.dispatchDoc,
+      opts.loadedByRow || new Map(),
+      opts.qty
+    );
+    if (picked.needPick) {
+      return { ok: false, needPick: true, batch, candidates: picked.candidates };
+    }
+    if (!picked.ok) return { ok: false, note: picked.note, batch };
+    return { ok: true, batch, row: picked.row, remaining: picked.remaining };
+  }
+  if (rows.length !== 1) {
+    return {
+      ok: false,
+      needPick: true,
+      batch,
+      candidates: rows.map((row) => ({
+        plantRowIndex: row.plantRowIndex,
+        plantName: row.plantName || "",
+        subtypeName: row.subtypeName || "",
+        remaining: 0,
+        need: 0,
+      })),
+    };
   }
   return { ok: true, batch, row: rows[0] };
 }

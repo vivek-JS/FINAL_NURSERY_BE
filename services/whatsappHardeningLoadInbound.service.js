@@ -346,7 +346,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
     const sessionNow = getSession(chatJid);
     const hasVehicleSession =
       sessionNow &&
-      ["hardening_crate_follow", "hardening_sowing_menu", "hardening_loaded_menu", "hardening_loaded_reduce", "hardening_last_ack", "hardening_ack_edit_pick"].includes(
+      ["hardening_crate_follow", "hardening_sowing_menu", "hardening_loaded_menu", "hardening_loaded_reduce", "hardening_last_ack", "hardening_ack_edit_pick", "hardening_plant_row_pick"].includes(
         sessionNow.type
       ) &&
       sessionNow.transportId;
@@ -551,6 +551,17 @@ async function handleDirectDispatchLoad(msg, direct) {
       lines: direct.lines,
     });
     let reply = applied.reply;
+    if (applied.plantRowPick) {
+      setSession(chatJid, {
+        type: "hardening_plant_row_pick",
+        transportId: applied.plantRowPick.transportId || direct.transportId,
+        dispatchId: applied.plantRowPick.dispatchId || "",
+        pendingLine: applied.plantRowPick.pendingLine,
+        candidates: applied.plantRowPick.candidates || [],
+      });
+      await replyChat(msg, reply);
+      return { handled: true, reason: "plant_row_pick", transportId: direct.transportId };
+    }
     if (msg.type === "image" && String(reply).includes("✅")) {
       try {
         const media = typeof msg.downloadMedia === "function" ? await msg.downloadMedia() : null;
@@ -623,6 +634,21 @@ async function handleCrateFollowText(msg, session, text) {
         transportId: session.transportId,
         lines: parsed.lines,
       });
+      if (applied.plantRowPick) {
+        setSession(chatJid, {
+          type: "hardening_plant_row_pick",
+          transportId: applied.plantRowPick.transportId || session.transportId,
+          dispatchId: applied.plantRowPick.dispatchId || session.dispatchId || "",
+          pendingLine: applied.plantRowPick.pendingLine,
+          candidates: applied.plantRowPick.candidates || [],
+        });
+      } else {
+        setSession(chatJid, {
+          type: "hardening_crate_follow",
+          transportId: session.transportId,
+          dispatchId: session.dispatchId || "",
+        });
+      }
       await replyChat(msg, applied.reply);
     } catch (err) {
       await replyChat(msg, `❌ ${err?.message || err}`);
@@ -635,6 +661,43 @@ async function handleCrateFollowText(msg, session, text) {
 
 async function handleSessionReply(msg, session, text) {
   const chatJid = chatKeyOf(msg);
+
+  if (session.type === "hardening_plant_row_pick") {
+    const pick = parseSowingPickReply(text);
+    const index = pick?.mode === "single" ? pick.index : null;
+    if (!index || index < 1) {
+      await replyChat(msg, "Reply with the order number (e.g. 1)");
+      return { handled: true, reason: "plant_row_pick_need_number" };
+    }
+    const cand = (session.candidates || [])[index - 1];
+    if (!cand) {
+      await replyChat(msg, "❌ Invalid number");
+      return { handled: true, reason: "plant_row_pick_invalid" };
+    }
+    const pending = session.pendingLine || {};
+    try {
+      const applied = await applyCrateFollowLoad({
+        transportId: session.transportId,
+        lines: [
+          {
+            ...pending,
+            plant: cand.plantName || pending.plant || "",
+            variety: cand.subtypeName || pending.variety || "",
+            qty: pending.qty || cand.remaining || 0,
+          },
+        ],
+      });
+      setSession(chatJid, {
+        type: "hardening_crate_follow",
+        transportId: session.transportId,
+        dispatchId: session.dispatchId || "",
+      });
+      await replyChat(msg, applied.reply);
+    } catch (err) {
+      await replyChat(msg, `❌ ${err?.message || err}`);
+    }
+    return { handled: true, reason: "plant_row_picked" };
+  }
 
   if (session.type === "hardening_ack_edit_pick") {
     const pick = parseSowingPickReply(text);
