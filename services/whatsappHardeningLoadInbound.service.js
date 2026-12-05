@@ -21,8 +21,10 @@ import {
   applyNumberedSowingPicks,
   closeSowingFromWhatsapp,
   emptyLoadedVehicle,
+  findDispatchesMatchingBatchQtyExact,
   findSowingsNeedingClose,
   formatActiveSowingsStockReply,
+  formatDispatchQtyPickList,
   listActiveSowingsStock,
   listDispatchActiveSowings,
   listLoadedForTransport,
@@ -341,16 +343,19 @@ export async function handleHardeningLoadInboundMessage(msg) {
     return handleAckEdit(msg, session, parseLoadEditReply(text));
   }
 
-  // 2b) No D / no active vehicle session → save unlinked shed/sowing entry
+  // 2b) No D → auto-match shed+batch+qty to open vehicle by remaining dispatch qty;
+  //     if none match, save unlinked entry (E prefix already forced unlinked earlier).
   if (text || msg.type === "image") {
     const sessionNow = getSession(chatJid);
     const hasVehicleSession =
       sessionNow &&
-      ["hardening_crate_follow", "hardening_sowing_menu", "hardening_loaded_menu", "hardening_loaded_reduce", "hardening_last_ack", "hardening_ack_edit_pick", "hardening_plant_row_pick"].includes(
+      ["hardening_crate_follow", "hardening_sowing_menu", "hardening_loaded_menu", "hardening_loaded_reduce", "hardening_last_ack", "hardening_ack_edit_pick", "hardening_plant_row_pick", "hardening_dispatch_qty_pick"].includes(
         sessionNow.type
       ) &&
       sessionNow.transportId;
     if (!hasVehicleSession) {
+      const autoMatched = await handleAutoMatchBatchQtyMessage(msg, text, senderPhone);
+      if (autoMatched?.handled) return autoMatched;
       const unlinkedHandled = await handleUnlinkedShedLoadMessage(msg, text, senderPhone);
       if (unlinkedHandled?.handled) return unlinkedHandled;
     }
@@ -661,6 +666,43 @@ async function handleCrateFollowText(msg, session, text) {
 
 async function handleSessionReply(msg, session, text) {
   const chatJid = chatKeyOf(msg);
+
+  if (session.type === "hardening_dispatch_qty_pick") {
+    const pick = parseSowingPickReply(text);
+    const index = pick?.mode === "single" ? pick.index : null;
+    if (!index || index < 1) {
+      await replyChat(msg, "Reply with the vehicle number (e.g. 1)");
+      return { handled: true, reason: "dispatch_qty_pick_need_number" };
+    }
+    const hit = (session.candidates || [])[index - 1];
+    if (!hit) {
+      await replyChat(msg, "❌ Invalid number");
+      return { handled: true, reason: "dispatch_qty_pick_invalid" };
+    }
+    const pending = session.pendingLine || {};
+    try {
+      const applied = await applyCrateFollowLoad({
+        transportId: hit.transportId,
+        lines: [
+          {
+            ...pending,
+            plant: hit.plantName || pending.plant || "",
+            variety: hit.subtypeName || pending.variety || "",
+            qty: pending.qty || hit.remaining || 0,
+          },
+        ],
+      });
+      setSession(chatJid, {
+        type: "hardening_crate_follow",
+        transportId: hit.transportId,
+        dispatchId: hit.dispatchId || "",
+      });
+      await replyChat(msg, applied.reply);
+    } catch (err) {
+      await replyChat(msg, `❌ ${err?.message || err}`);
+    }
+    return { handled: true, reason: "dispatch_qty_picked" };
+  }
 
   if (session.type === "hardening_plant_row_pick") {
     const pick = parseSowingPickReply(text);
@@ -1100,6 +1142,102 @@ async function handleAckEdit(msg, ack, edit, opts = {}) {
   return { handled: false };
 }
 
+function coercePhotoBuffer(media) {
+  if (!media) return null;
+  if (Buffer.isBuffer(media)) return media;
+  if (Buffer.isBuffer(media.buffer)) return media.buffer;
+  if (media.buffer instanceof Uint8Array) return Buffer.from(media.buffer);
+  if (media.data && typeof media.data === "string") {
+    try {
+      return Buffer.from(media.data, "base64");
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Without D: कोंढाणा मिक्स 200 → find open TID where remaining/need is 200, then load.
+ */
+async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
+  const chatJid = chatKeyOf(msg);
+  const body = String(text || msg.caption || "").trim();
+  if (!body) return { handled: false };
+
+  const parsed = parseCrateFollowMessage(body);
+  if (!parsed || parsed.kind !== "load" || !parsed.lines?.length) return { handled: false };
+
+  const line = parsed.lines.find(
+    (l) => l?.batchNumber && (Number(l.qty) || 0) > 0 && !l.plant
+  );
+  if (!line) return { handled: false };
+
+  const matched = await findDispatchesMatchingBatchQtyExact({
+    batchNumber: line.batchNumber,
+    qty: line.qty,
+  });
+  if (!matched.ok || !matched.hits?.length) return { handled: false };
+
+  if (matched.hits.length > 1) {
+    setSession(chatJid, {
+      type: "hardening_dispatch_qty_pick",
+      transportId: matched.hits[0].transportId,
+      dispatchId: matched.hits[0].dispatchId || "",
+      pendingLine: { ...line },
+      candidates: matched.hits,
+    });
+    await replyChat(
+      msg,
+      formatDispatchQtyPickList(line.batchNumber, line.shed || "", line.qty, matched.hits)
+    );
+    return { handled: true, reason: "dispatch_qty_pick" };
+  }
+
+  const hit = matched.hits[0];
+  try {
+    const applied = await applyCrateFollowLoad({
+      transportId: hit.transportId,
+      lines: [
+        {
+          ...line,
+          plant: hit.plantName || "",
+          variety: hit.subtypeName || "",
+          qty: line.qty || hit.remaining || 0,
+        },
+      ],
+    });
+    let reply = applied.reply;
+    if (msg.type === "image" && String(reply).includes("✅")) {
+      try {
+        const media = typeof msg.downloadMedia === "function" ? await msg.downloadMedia() : null;
+        const saved = await saveDispatchLoadPhoto({
+          transportId: hit.transportId,
+          buffer: coercePhotoBuffer(media),
+        });
+        reply = saved.reply;
+      } catch (err) {
+        reply = `${reply}\n❌ Photo not saved. ${err?.message || err}`;
+      }
+    }
+    setSession(chatJid, {
+      type: "hardening_crate_follow",
+      transportId: hit.transportId,
+      dispatchId: hit.dispatchId || "",
+    });
+    await replyChat(msg, reply);
+    return {
+      handled: true,
+      reason: "auto_match_batch_qty",
+      transportId: hit.transportId,
+      senderPhone,
+    };
+  } catch (err) {
+    await replyChat(msg, `❌ ${err?.message || err}`);
+    return { handled: true, reason: "auto_match_batch_qty_error" };
+  }
+}
+
 async function handleUnlinkedShedLoadMessage(msg, text, senderPhone) {
   const chatJid = chatKeyOf(msg);
   const body = String(text || msg.caption || "").trim();
@@ -1114,7 +1252,7 @@ async function handleUnlinkedShedLoadMessage(msg, text, senderPhone) {
     let photoBuffer = null;
     if (msg.type === "image" && typeof msg.downloadMedia === "function") {
       const media = await msg.downloadMedia();
-      photoBuffer = media?.buffer || null;
+      photoBuffer = coercePhotoBuffer(media);
     }
     const saved = [];
     for (const line of parsed.lines) {

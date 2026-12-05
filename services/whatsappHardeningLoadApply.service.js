@@ -18,6 +18,7 @@ import {
   splitDispatchPlantLabel,
 } from "./hardeningWhatsappLoadParser.service.js";
 import { batchNumbersMatch } from "./lagwadWhatsappSlipParser.service.js";
+import Dispatch from "../models/dispatch.model.js";
 import DispatchBatch from "../models/dispatchBatch.model.js";
 import PlantOutward from "../models/plantOutward.model.js";
 import {
@@ -1021,6 +1022,82 @@ function remainingNeedForRow(dispatchDoc, row, loadedByRow) {
   const need = plantsOnDetail(dispatchDoc, row);
   const loaded = Number(loadedByRow?.get?.(row.plantRowIndex) || 0);
   return Math.max(0, need - loaded);
+}
+
+function loadedByRowFromDispatch(dispatchDoc) {
+  const map = new Map();
+  (dispatchDoc.orderDispatchDetails || []).forEach((detail, i) => {
+    const idx =
+      detail.plantRowIndex != null && detail.plantRowIndex !== ""
+        ? Number(detail.plantRowIndex)
+        : i;
+    if (!Number.isFinite(idx)) return;
+    map.set(idx, (map.get(idx) || 0) + (Number(detail.shedLoadedQuantity) || 0));
+  });
+  return map;
+}
+
+/**
+ * No-D auto match: find open vehicles where remaining (or full need) equals WA qty.
+ * Exact qty only — avoids grabbing the wrong big vehicle.
+ */
+export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) {
+  const want = Math.max(0, Math.floor(Number(qty) || 0));
+  if (!batchNumber || want < 1) return { ok: false, note: "Need batch + qty", hits: [] };
+  const found = await findBatchDocForNumber(batchNumber);
+  if (!found.ok) return { ok: false, note: found.note, hits: [] };
+  const { batch } = found;
+  const plantId = String(batch.plantCmsId);
+
+  const dispatches = await Dispatch.find({
+    isDeleted: { $ne: true },
+    transportStatus: { $in: ["PENDING", "IN_TRANSIT", "LOADED"] },
+    "plantsDetails.plantId": batch.plantCmsId,
+  })
+    .select("transportId transportStatus plantsDetails orderDispatchDetails")
+    .lean();
+
+  const hits = [];
+  for (const d of dispatches) {
+    const hasPlant = (d.plantsDetails || []).some((p) => String(p.plantId || "") === plantId);
+    if (!hasPlant) continue;
+    const plantRows = await plantRowsForDispatch(d);
+    const rows = plantRowsMatchingBatch(plantRows, batch);
+    if (!rows.length) continue;
+    const loadedByRow = loadedByRowFromDispatch(d);
+    for (const row of rows) {
+      const need = plantsOnDetail(d, row);
+      const remaining = remainingNeedForRow(d, row, loadedByRow);
+      if (remaining <= Math.floor(need * 0.02)) continue;
+      if (remaining !== want && need !== want) continue;
+      hits.push({
+        transportId: d.transportId,
+        dispatchId: String(d._id),
+        plantRowIndex: row.plantRowIndex,
+        plantName: row.plantName || "",
+        subtypeName: row.subtypeName || "",
+        remaining,
+        need,
+        publicOrderCode: row.publicOrderCode || "",
+      });
+    }
+  }
+  return { ok: true, batch, hits };
+}
+
+export function formatDispatchQtyPickList(batchNumber, shed, qty, hits) {
+  const lines = [
+    `Batch ${batchNumber}${shed ? ` · ${shed}` : ""} — ${fmt(qty)}`,
+    "एकापेक्षा जास्त गाड्या जुळल्या — नंबर reply करा:",
+  ];
+  (hits || []).forEach((h, i) => {
+    const crop = [h.plantName, h.subtypeName].filter(Boolean).join(" · ");
+    const ord = h.publicOrderCode ? ` #${h.publicOrderCode}` : "";
+    lines.push(
+      `${i + 1}) TID ${h.transportId}${ord} — ${crop || "Order"} — बाकी ${fmt(h.remaining)}`
+    );
+  });
+  return lines.join("\n");
 }
 
 /**
