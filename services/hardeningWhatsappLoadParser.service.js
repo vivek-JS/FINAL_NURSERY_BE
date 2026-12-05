@@ -657,6 +657,17 @@ const PLANT_WORDS = [
   ["खरबूज", "muskmelon", "kharbuja"],
 ];
 
+/**
+ * Unique variety → default plant so "प्रचंड 26/11 1200" means watermelon Prachand
+ * without writing टरबूज.
+ */
+const VARIETY_IMPLIED_PLANT = [
+  {
+    plant: "टरबूज",
+    words: ["प्रचंड", "prachand", "prachandh", "prchand"],
+  },
+];
+
 const SOWING_LIST_RE =
   /^(?:sowing|sowings|सोइंग|सॉइंग|सोईंग|सोविंग)(?:\s+(.+))?$/i;
 const BATCH_WORD_RE = /(?:batch|bact|बैच|बॅच)\s*[-–:=]?\s*([A-Za-z0-9][A-Za-z0-9_\-]*)/i;
@@ -675,6 +686,37 @@ function plantWordPattern() {
 
 function escapeReg(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function impliedPlantForVarietyWord(word) {
+  const n = clean(String(word || "")).toLowerCase();
+  if (!n) return null;
+  for (const row of VARIETY_IMPLIED_PLANT) {
+    if (row.words.some((w) => clean(w).toLowerCase() === n)) {
+      return { plant: row.plant, variety: row.words[0] };
+    }
+  }
+  return null;
+}
+
+/** "प्रचंड 26/11 1200" → "टरबूज प्रचंड 26/11 1200" when plant is omitted. */
+function expandImpliedVarietyPlant(ascii) {
+  const raw = clean(ascii);
+  if (!raw) return raw;
+  if (plantWordPattern().test(raw)) return raw;
+  const words = VARIETY_IMPLIED_PLANT.flatMap((r) => r.words)
+    .slice()
+    .sort((a, b) => b.length - a.length);
+  if (!words.length) return raw;
+  const re = new RegExp(`(?:^|\\s)(${words.map(escapeReg).join("|")})(?=\\s|$)`, "i");
+  const match = raw.match(re);
+  if (!match) return raw;
+  const implied = impliedPlantForVarietyWord(match[1]);
+  if (!implied) return raw;
+  return raw.replace(re, (full) => {
+    const leadSpace = /^\s/.test(full) ? full[0] : "";
+    return `${leadSpace}${implied.plant} ${implied.variety}`;
+  });
 }
 
 /** "26/11" or "26/11/26" → ISO date, or "". */
@@ -696,6 +738,7 @@ export function parseLooseSowingDate(token) {
  * @returns {{ kind: 'sowing_list', plant: string, variety: string } | { kind: 'load', lines: Array } | null}
  */
 function parseOneCrateFollowSegment(ascii) {
+  ascii = expandImpliedVarietyPlant(ascii);
   const crates = parseCrateAndLooseReply(ascii);
   if (crates) return [crates];
 
