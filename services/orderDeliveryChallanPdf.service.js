@@ -326,25 +326,10 @@ export async function regenerateOrCreateDeliveryChallanPdf(orderId, { generatedB
   };
 }
 
-export function scheduleOrderDeliveryChallanPdf(orderId) {
-  if (!orderId) return;
-  setImmediate(() => {
-    (async () => {
-      try {
-        await generateAndSaveOrderDeliveryChallanPdf(orderId, {
-          force: false,
-          assignNumber: false,
-        });
-        const { ensureOrderDispatchWhatsAppOnce } = await import(
-          "./orderDispatchWhatsApp.service.js"
-        );
-        await ensureOrderDispatchWhatsAppOnce(orderId, { allowManualResend: false });
-      } catch (err) {
-        console.error(
-          `[scheduleOrderDeliveryChallanPdf] order=${orderId}:`,
-          err?.message || err
-        );
-      }
-    })();
-  });
+/**
+ * Disabled. Instant create, shed load, and dispatch updates must not assign a DC
+ * number or save a PDF. Only Dispatched Vehicles → Delivery Challan does that.
+ */
+export function scheduleOrderDeliveryChallanPdf(_orderId) {
+  return;
 }
