@@ -814,6 +814,19 @@ export async function sumPlantsLoadedOnDispatches(dispatchIds, { session } = {})
   return result;
 }
 
+/** D 5013 → also try INSTANT-5013 (farmer pickup rows). */
+export function transportIdLookupCandidates(idParam) {
+  const raw = String(idParam ?? "").trim();
+  if (!raw) return [];
+  const out = [raw];
+  if (/^\d{2,}$/.test(raw)) out.push(`INSTANT-${raw}`);
+  const instant = raw.match(/^instant[\s_\-]?(\d+)$/i);
+  if (instant) {
+    out.push(`INSTANT-${instant[1]}`, instant[1]);
+  }
+  return [...new Set(out)];
+}
+
 export async function findDispatchActiveByIdOrTransport(idParam) {
   const raw = String(idParam ?? "").trim();
   if (!raw) return null;
@@ -821,7 +834,11 @@ export async function findDispatchActiveByIdOrTransport(idParam) {
     const d = await Dispatch.findOne({ _id: raw, isDeleted: { $ne: true } });
     if (d) return d;
   }
-  return Dispatch.findOne({ transportId: raw, isDeleted: { $ne: true } });
+  for (const tid of transportIdLookupCandidates(raw)) {
+    const d = await Dispatch.findOne({ transportId: tid, isDeleted: { $ne: true } });
+    if (d) return d;
+  }
+  return null;
 }
 
 export function unionDispatchOrderObjectIds(dispatchDoc) {

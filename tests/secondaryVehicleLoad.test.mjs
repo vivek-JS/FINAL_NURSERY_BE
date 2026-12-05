@@ -11,6 +11,7 @@ import {
   pollyhouseMatchesFilter,
   splitPlantsAcrossOrdersFifo,
   resolveOrderAllocationsForSelection,
+  transportIdLookupCandidates,
 } from "../services/secondaryVehicleLoad.service.js";
 
 describe("secondaryVehicleLoad — FIFO allocation", () => {
@@ -419,5 +420,12 @@ describe("secondaryVehicleLoad — order ↔ batch allocations", () => {
       ordered.push(n);
     }
     assert.equal(ordered.join(", "), "12, 15");
+  });
+});
+
+describe("transportIdLookupCandidates — instant pickup", () => {
+  it("maps bare order/transport digits to INSTANT- too", () => {
+    assert.deepEqual(transportIdLookupCandidates("5013"), ["5013", "INSTANT-5013"]);
+    assert.deepEqual(transportIdLookupCandidates("INSTANT-5013"), ["INSTANT-5013", "5013"]);
   });
 });
