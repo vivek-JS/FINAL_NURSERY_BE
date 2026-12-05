@@ -70,14 +70,23 @@ async function releaseOfficialNumber(orderDoc, keepLabel, session) {
       deliveryChallanPdfUrl: "",
       deliveryChallanPdfGeneratedAt: null,
     },
+    $push: {
+      deliveryChallanNumberHistory: {
+        number: released,
+        field: "official",
+        status: "CANCELLED",
+        reason: "same-farmer-lower-dc-kept",
+        dispatchId: orderDoc.currentDispatchId || undefined,
+        cancelledAt: new Date(),
+        pdfUrl: pdfUrl || "",
+      },
+    },
   };
   if (pdfUrl) {
-    update.$push = {
-      deliveryChallanPdfHistory: {
-        url: pdfUrl,
-        generatedAt: orderDoc.deliveryChallanPdfGeneratedAt || null,
-        replacedAt: new Date(),
-      },
+    update.$push.deliveryChallanPdfHistory = {
+      url: pdfUrl,
+      generatedAt: orderDoc.deliveryChallanPdfGeneratedAt || null,
+      replacedAt: new Date(),
     };
   }
   await Order.updateOne({ _id: orderDoc._id }, update, { session: session || undefined });
@@ -196,7 +205,8 @@ export async function assignDispatchChallanFields(orderDoc, dispatchDoc, session
 
 /**
  * Allocate CMS delivery-challan sequence numbers when the order is eligible
- * but official DC fields are still empty (e.g. deferred by agri-load guard).
+ * but official DC fields are still empty.
+ * Called only from Dispatched Vehicles → Delivery Challan (ensure endpoint).
  */
 export async function ensureOrderDcNumbersIfEligible(orderDoc, session = null, dispatchDoc = null) {
   if (!orderDoc?._id) {
@@ -212,13 +222,16 @@ export async function ensureOrderDcNumbersIfEligible(orderDoc, session = null, d
     return { setFields: {}, primaryLabel: null, order: orderDoc };
   }
 
+  // On a vehicle / instant pickup: issue when office clicks Delivery Challan.
+  // Also allow DISPATCHED / remaining=0 orders (instant) even before load.
+  const onDispatch = Boolean(dispatchDoc?._id || orderDoc.currentDispatchId);
   const remaining =
     orderDoc.remainingPlants != null && Number.isFinite(Number(orderDoc.remainingPlants))
       ? Number(orderDoc.remainingPlants)
       : null;
 
-  let eligible = status === "DISPATCHED";
-  if (!eligible && remaining === 0) {
+  let eligible = onDispatch && (status === "DISPATCHED" || status === "COMPLETED" || status === "PARTIALLY_COMPLETED");
+  if (!eligible && remaining === 0 && status === "DISPATCHED") {
     eligible = !(await hasPendingLinkedAgriLoadForOrder(orderDoc._id, session));
   }
 

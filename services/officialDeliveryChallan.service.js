@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import PlantCms from "../models/plantCms.model.js";
+import Order from "../models/order.model.js";
 import InvoiceSequence, {
   DC_BILLABLE_SEQUENCE_KEY,
 } from "../models/invoiceSequence.model.js";
@@ -27,9 +28,22 @@ function defaultDcPrefix() {
   return DEFAULT_DC_PREFIX;
 }
 
+async function dcLabelAlreadyUsed(label, session) {
+  const hit = await Order.exists({
+    $or: [
+      { officialDeliveryChallanNumber: label },
+      { officialNonBillableDeliveryChallanNumber: label },
+      { deliveryChallanInvoiceNumber: label },
+      { "deliveryChallanNumberHistory.number": label },
+    ],
+  }).session(session || null);
+  return Boolean(hit);
+}
+
 /**
  * Allocate the next official DC from the shared counter.
- * A number dropped from a second order of the same farmer stays a gap and is not issued again.
+ * Skips labels already stored on an order (or cancelled history) so orphaned
+ * counter bumps can be reused without duplicates.
  * Billable and non-billable pages both consume this sequence.
  */
 export async function allocateOfficialDcNumber(session, _billable = true) {
@@ -51,22 +65,33 @@ export async function allocateOfficialDcNumber(session, _billable = true) {
     );
   }
 
-  const updated = await InvoiceSequence.findOneAndUpdate(
-    { key: fullKey },
-    { $inc: { nextNumber: 1 } },
-    { new: true, session: sess }
-  ).lean();
+  const prefixBase =
+    existing?.prefix != null && String(existing.prefix).trim() !== ""
+      ? String(existing.prefix).trim()
+      : defaultDcPrefix();
 
-  if (!updated) {
-    throw new Error("allocateOfficialDcNumber: sequence document missing");
+  for (let attempt = 0; attempt < 5000; attempt += 1) {
+    const updated = await InvoiceSequence.findOneAndUpdate(
+      { key: fullKey },
+      { $inc: { nextNumber: 1 } },
+      { new: true, session: sess }
+    ).lean();
+
+    if (!updated) {
+      throw new Error("allocateOfficialDcNumber: sequence document missing");
+    }
+
+    const seq = Math.max(1, Number(updated.nextNumber) - 1);
+    const prefix =
+      updated.prefix != null && String(updated.prefix).trim() !== ""
+        ? String(updated.prefix).trim()
+        : prefixBase;
+    const label = `${prefix}${seq}`;
+    if (await dcLabelAlreadyUsed(label, sess)) continue;
+    return label;
   }
 
-  const seq = Math.max(1, Number(updated.nextNumber) - 1);
-  const prefix =
-    updated.prefix != null && String(updated.prefix).trim() !== ""
-      ? String(updated.prefix).trim()
-      : defaultDcPrefix();
-  return `${prefix}${seq}`;
+  throw new Error("allocateOfficialDcNumber: could not find a free delivery challan number");
 }
 
 function plantIdFromRef(ref) {

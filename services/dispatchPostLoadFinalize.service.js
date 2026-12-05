@@ -2,7 +2,6 @@ import mongoose from "mongoose";
 import Order from "../models/order.model.js";
 import Dispatch from "../models/dispatch.model.js";
 import { updateOrderWithLedgerSync } from "../controllers/dispatch.controller.js";
-import { scheduleDispatchPdfGeneration } from "./dispatchPdfAutoGenerate.service.js";
 import { hasPendingLinkedAgriLoadForOrder } from "./linkedAgriLoadGuard.service.js";
 
 const orderRemainingPlantsValue = (doc) => {
@@ -216,19 +215,10 @@ export function schedulePostShedLoadAlerts({ finalizeResult, changedBy = "Unknow
     return;
   }
 
-  const { orderId, dispatchId, order } = finalizeResult;
+  const { orderId, order } = finalizeResult;
 
-  (async () => {
-    try {
-      scheduleDispatchPdfGeneration(dispatchId, ["delivery_challan"]);
-      const { scheduleOrderDeliveryChallanPdf } = await import(
-        "./orderDeliveryChallanPdf.service.js"
-      );
-      scheduleOrderDeliveryChallanPdf(orderId);
-    } catch (e) {
-      console.error("post-shed-load PDF schedule:", e?.message || e);
-    }
-  })();
+  // Delivery challan numbers/PDFs are issued only when office clicks
+  // Delivery Challan on Dispatched Vehicles — not on shed load.
 
   // Farmer WATI template delivery_final_revamp (driver, vehicle, plants, etc.)
   (async () => {

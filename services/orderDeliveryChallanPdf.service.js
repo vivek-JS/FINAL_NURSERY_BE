@@ -136,7 +136,8 @@ export async function generateAndSaveOrderDeliveryChallanPdf(orderId, options = 
   const force = Boolean(options.force);
   const asCancelled = Boolean(options.asCancelled);
   const generatedBy = options.generatedBy || null;
-  const assignNumber = options.assignNumber !== false;
+  /** Numbers are issued only via ensure-delivery-challan-numbers (Dispatched Vehicles → Delivery Challan). */
+  const assignNumber = options.assignNumber === true;
 
   const order = await loadOrderLeanForDcPdf(orderId);
   if (!order) {
@@ -279,19 +280,24 @@ export async function regenerateOrCreateDeliveryChallanPdf(orderId, { generatedB
   }
 
   const previousNumber = currentDcNumber(order);
+  if (!previousNumber) {
+    const err = new Error(
+      "Delivery challan number is issued only from Dispatched Vehicles → Delivery Challan"
+    );
+    err.statusCode = 400;
+    throw err;
+  }
   if (!isFinalDcPdf(order.deliveryChallanPdfUrl)) {
     const data = await generateAndSaveOrderDeliveryChallanPdf(orderId, {
       force: false,
-      assignNumber: true,
+      assignNumber: false,
       generatedBy,
     });
     return {
       ...data,
       number: previousNumber,
       previousNumber: "",
-      message: previousNumber
-        ? `Delivery challan ${previousNumber} generated.`
-        : "Delivery challan PDF generated.",
+      message: `Delivery challan ${previousNumber} generated.`,
     };
   }
 
@@ -305,7 +311,7 @@ export async function regenerateOrCreateDeliveryChallanPdf(orderId, { generatedB
   try {
     data = await generateAndSaveOrderDeliveryChallanPdf(orderId, {
       force: true,
-      assignNumber: true,
+      assignNumber: false,
       generatedBy,
     });
   } catch (error) {

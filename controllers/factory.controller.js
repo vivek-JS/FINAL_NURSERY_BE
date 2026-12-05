@@ -1625,14 +1625,6 @@ const createOne = (Model, modelName) =>
             }
           })();
           try {
-            const { scheduleOrderDeliveryChallanPdf } = await import(
-              "../services/orderDeliveryChallanPdf.service.js"
-            );
-            scheduleOrderDeliveryChallanPdf(createdOrderDoc._id);
-          } catch (e) {
-            console.error("order DC PDF schedule (create):", e?.message || e);
-          }
-          try {
             const { isInstantOrderRequest, ensureInstantPickupDispatch } = await import(
               "../services/instantPickupDispatch.service.js"
             );

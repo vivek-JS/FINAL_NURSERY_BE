@@ -1623,7 +1623,6 @@ const updateDispatch = catchAsync(async (req, res, next) => {
     );
     delete req._orderEditAlertQueue;
 
-    scheduleDispatchPdfGeneration(updated._id, ["delivery_challan"]);
     schedulePendingDispatchWhatsAppForVehicle(updated._id, {
       changedBy: req.user?.name || req.user?.email || "Unknown",
     });
@@ -1992,7 +1991,6 @@ const detachOrderFromDispatch = catchAsync(async (req, res, next) => {
       req.user?.name || req.user?.email || "Unknown"
     );
     delete req._orderEditAlertQueue;
-    scheduleDispatchPdfGeneration(updated._id, ["delivery_challan"]);
     return res.status(200).json(
       generateResponse("Success", "Order removed from dispatch", updated, undefined)
     );
@@ -2264,8 +2262,6 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
         }
       })();
     }
-
-    scheduleDispatchPdfGeneration(dispatch._id, ["delivery_challan"]);
 
     const response = generateResponse(
       "Success",
@@ -4321,7 +4317,7 @@ const syncDispatchOrderGifts = catchAsync(async (req, res, next) => {
   );
 });
 
-/** Allocate CMS DC numbers for dispatch orders before challan preview/PDF. */
+/** Allocate CMS DC numbers — called only from Dispatched Vehicles → Delivery Challan. */
 const ensureDispatchDeliveryChallanNumbers = catchAsync(async (req, res, next) => {
   const { id } = req.params;
   const perm = getOrderUpdateUserContext(
