@@ -455,7 +455,10 @@ function shapeOrder(order, lookup) {
     plantDetails: defined({ name: plantName, subtypeName }),
     farmerName: farmer?.name || "",
     contact: farmer?.mobileNumber,
-    plantType: plantNameId ? { _id: plantNameId, name: plantName } : undefined,
+    sowingAllowed: Boolean(plant?.sowingAllowed),
+    plantType: plantNameId
+      ? { _id: plantNameId, name: plantName, sowingAllowed: Boolean(plant?.sowingAllowed) }
+      : undefined,
     plantSubtype: plantSubtypeId ? { _id: plantSubtypeId, name: subtypeName } : undefined,
     details: {
       farmer: farmerDetails,
@@ -492,6 +495,7 @@ function shapeOrder(order, lookup) {
       plantSubtypeID: plantSubtypeId,
       plant: plantName ? { name: plantName } : undefined,
       plantSubtype: subtypeName ? { name: subtypeName } : undefined,
+      sowingAllowed: Boolean(plant?.sowingAllowed),
     },
     total: `₹ ${lineAmount}`,
     "Paid Amt": `₹ ${paid}`,
@@ -701,7 +705,7 @@ export async function hydrateDispatchesForList(dispatches, options = {}) {
       "name mobileNumber village taluka talukaName district districtName state stateName aadharNumber aadhaarNumber"
     ),
     findByIds(User, userIds, "name phoneNumber location jobTitle"),
-    findByIds(PlantCms, plantIds, "name subtypes._id subtypes.name"),
+    findByIds(PlantCms, plantIds, "name sowingAllowed subtypes._id subtypes.name"),
     loadBookingSlotsByIds(slotIds),
   ]);
 
