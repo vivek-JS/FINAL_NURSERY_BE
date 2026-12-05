@@ -1037,9 +1037,21 @@ function loadedByRowFromDispatch(dispatchDoc) {
   return map;
 }
 
+/** Start of today in IST (Asia/Kolkata). */
+function startOfTodayIst() {
+  const now = new Date();
+  const istMs = now.getTime() + 5.5 * 60 * 60 * 1000;
+  const ist = new Date(istMs);
+  const y = ist.getUTCFullYear();
+  const m = ist.getUTCMonth();
+  const d = ist.getUTCDate();
+  // midnight IST as UTC instant
+  return new Date(Date.UTC(y, m, d, 0, 0, 0) - 5.5 * 60 * 60 * 1000);
+}
+
 /**
  * No-D auto match: find open vehicles where remaining (or full need) equals WA qty.
- * Exact qty only — avoids grabbing the wrong big vehicle.
+ * Exact qty only — and only vehicles created today (IST), so old INSTANT leftovers don't match.
  */
 export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) {
   const want = Math.max(0, Math.floor(Number(qty) || 0));
@@ -1048,13 +1060,15 @@ export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) 
   if (!found.ok) return { ok: false, note: found.note, hits: [] };
   const { batch } = found;
   const plantId = String(batch.plantCmsId);
+  const todayStart = startOfTodayIst();
 
   const dispatches = await Dispatch.find({
     isDeleted: { $ne: true },
     transportStatus: { $in: ["PENDING", "IN_TRANSIT", "LOADED"] },
     "plantsDetails.plantId": batch.plantCmsId,
+    createdAt: { $gte: todayStart },
   })
-    .select("transportId transportStatus plantsDetails orderDispatchDetails")
+    .select("transportId transportStatus plantsDetails orderDispatchDetails createdAt")
     .lean();
 
   const hits = [];
