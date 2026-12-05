@@ -29,12 +29,12 @@ function defaultDcPrefix() {
 }
 
 async function dcLabelAlreadyUsed(label, session) {
+  // Live numbers only — cancelled / no-PDF discards in history may be reused.
   const hit = await Order.exists({
     $or: [
       { officialDeliveryChallanNumber: label },
       { officialNonBillableDeliveryChallanNumber: label },
       { deliveryChallanInvoiceNumber: label },
-      { "deliveryChallanNumberHistory.number": label },
     ],
   }).session(session || null);
   return Boolean(hit);
@@ -42,8 +42,7 @@ async function dcLabelAlreadyUsed(label, session) {
 
 /**
  * Allocate the next official DC from the shared counter.
- * Skips labels already stored on an order (or cancelled history) so orphaned
- * counter bumps can be reused without duplicates.
+ * Skips labels currently on an order. Cancelled / discarded history does not block reuse.
  * Billable and non-billable pages both consume this sequence.
  */
 export async function allocateOfficialDcNumber(session, _billable = true) {
