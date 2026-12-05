@@ -74,6 +74,8 @@ export function normalizeBatchTokens(raw) {
 function withDefaultRb(raw) {
   const trimmed = String(raw || "").trim();
   if (/^\d{2,6}$/.test(trimmed)) return `RB ${trimmed}`;
+  // Bare "मिक्स" / "mix" → RB Mix (same as WA shed lines)
+  if (/^(?:mix|मिक्स)$/i.test(trimmed)) return "RB Mix";
   return raw;
 }
 

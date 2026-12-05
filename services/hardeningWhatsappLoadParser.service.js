@@ -672,12 +672,17 @@ const SOWING_LIST_RE =
   /^(?:sowing|sowings|सोइंग|सॉइंग|सोईंग|सोविंग)(?:\s+(.+))?$/i;
 const BATCH_WORD_RE = /(?:batch|bact|बैच|बॅच)\s*[-–:=]?\s*([A-Za-z0-9][A-Za-z0-9_\-]*)/i;
 const BATCH_CODE_RE = /(?:^|\s)(RB[_\-]?\d{3,6}|R\d{2,6})(?=\s|$)/i;
-/** Shed batch names: "RB Mix", "RB मिक्स", "RB 1811", "RB1811", "RB_12". "RB15" stays a variety. */
-const SHED_BATCH_RE =
-  /(?:^|\s)((?:RB|CB|SB)(?:\s+|[_-])?(?:mix|मिक्स)|(?:RB|CB|SB)\d{3,6}|(?:RB|CB|SB)(?:\s+|[_-])\d{2,6})(?=\s|$)/i;
-/** "पुरंदर RB1811 3300" or bare "पुरंदर 1600 200" (digits → RB). */
-const SHED_BATCH_QTY_RE =
-  /^(.+?)\s+((?:RB|CB|SB)(?:\s+|[_-])?(?:mix|मिक्स)|(?:RB|CB|SB)\d{3,6}|(?:RB|CB|SB)(?:\s+|[_-])\d{2,6}|(\d{2,6}))\s+(\d+)\s*(?:रोपे|रोपं|plants?)?$/i;
+/** Shed batch names: "RB Mix", "RB मिक्स", bare "मिक्स"/"mix", "RB 1811", "RB1811", "RB_12". "RB15" stays a variety. */
+const MIX_BATCH_TOKEN = "(?:(?:RB|CB|SB)(?:\\s+|[_-])?(?:mix|मिक्स)|(?:mix|मिक्स))";
+const SHED_BATCH_RE = new RegExp(
+  `(?:^|\\s)(${MIX_BATCH_TOKEN}|(?:RB|CB|SB)\\d{3,6}|(?:RB|CB|SB)(?:\\s+|[_-])\\d{2,6})(?=\\s|$)`,
+  "i"
+);
+/** "पुरंदर RB1811 3300", "पुरंदर 1600 200" (digits → RB), "देवगिरी मिक्स 1500" (मिक्स → RB Mix). */
+const SHED_BATCH_QTY_RE = new RegExp(
+  `^(.+?)\\s+(${MIX_BATCH_TOKEN}|(?:RB|CB|SB)\\d{3,6}|(?:RB|CB|SB)(?:\\s+|[_-])\\d{2,6}|(\\d{2,6}))\\s+(\\d+)\\s*(?:रोपे|रोपं|plants?)?$`,
+  "i"
+);
 
 function plantWordPattern() {
   const words = PLANT_WORDS.flat().slice().sort((a, b) => b.length - a.length);
@@ -874,15 +879,26 @@ function parseCrateAndLooseReply(text) {
   };
 }
 
+function normalizeParsedBatchNumber(batchNumber) {
+  let batch = clean(batchNumber);
+  if (!batch) return "";
+  // Bare "पुरंदर 1600 200" → RB 1600
+  if (/^\d{2,6}$/.test(batch)) return `RB ${batch}`;
+  // Bare "देवगिरी मिक्स 1500" / "mix" → RB Mix
+  if (/^(?:mix|मिक्स)$/i.test(batch)) return "RB Mix";
+  // "RBमिक्स" / "RB mix" already fine; normalize spacing for Mix
+  const mixPrefixed = batch.match(/^(RB|CB|SB)\s*[_\-]?\s*(?:mix|मिक्स)$/i);
+  if (mixPrefixed) return `${mixPrefixed[1].toUpperCase()} Mix`;
+  return batch;
+}
+
 function parseShedBatchQtyLead(lead) {
   const match = clean(lead).match(SHED_BATCH_QTY_RE);
   if (!match) return null;
   const shed = clean(match[1]);
-  let batchNumber = clean(match[2]);
+  const batchNumber = normalizeParsedBatchNumber(match[2]);
   const qty = toInt(match[4]);
   if (!shed || !batchNumber || qty < 1) return null;
-  // Bare "पुरंदर 1600 200" → RB 1600
-  if (/^\d{2,6}$/.test(batchNumber)) batchNumber = `RB ${batchNumber}`;
   return { shed, batchNumber, qty };
 }
 
@@ -896,13 +912,13 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
 
   const batchWord = rest.match(BATCH_WORD_RE);
   if (batchWord) {
-    batchNumber = clean(batchWord[1]);
+    batchNumber = normalizeParsedBatchNumber(batchWord[1]);
     rest = clean(rest.replace(batchWord[0], " "));
   } else {
-    // Compact RB1811 / RB_12 — not a bare "RB" at the end of "Regular RB".
+    // Compact RB1811 / RB_12 / bare मिक्स — not a bare "RB" at the end of "Regular RB".
     const named = rest.match(SHED_BATCH_RE) || rest.match(BATCH_CODE_RE);
     if (named && !/(?:^|\s)(?:regular|रेग्युलर)\s+RB\b/i.test(rest)) {
-      batchNumber = clean(named[1]);
+      batchNumber = normalizeParsedBatchNumber(named[1]);
       rest = clean(rest.replace(named[0], " "));
     }
   }
@@ -928,7 +944,9 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
   });
   rest = clean(rest);
 
-  if (!batchNumber && extras.batchNumber) batchNumber = clean(extras.batchNumber);
+  if (!batchNumber && extras.batchNumber) {
+    batchNumber = normalizeParsedBatchNumber(extras.batchNumber);
+  }
 
   // Banana: bare 1600 means RB 1600. Sowing crops: bare 1250 means plant count.
   if (!batchNumber && plant && banana) {

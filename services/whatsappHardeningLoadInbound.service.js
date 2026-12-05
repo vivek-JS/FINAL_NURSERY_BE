@@ -524,7 +524,10 @@ async function handleLoadedMenuText(msg, session, text) {
 async function handleDirectDispatchLoad(msg, direct) {
   const chatJid = chatKeyOf(msg);
   if (direct.kind === "invalid") {
-    await replyChat(msg, `TID ${direct.transportId}\nपुरंदर RB1601 4200`);
+    await replyChat(
+      msg,
+      `TID ${direct.transportId}\n❌ Error: message not understood.\nSend shed + batch + qty (e.g. देवगिरी मिक्स 1500).`
+    );
     return { handled: true, reason: "direct_dispatch_invalid", transportId: direct.transportId };
   }
   if (direct.kind === "sowing_list") {
