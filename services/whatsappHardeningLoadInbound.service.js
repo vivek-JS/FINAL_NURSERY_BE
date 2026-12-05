@@ -294,9 +294,16 @@ export async function handleHardeningLoadInboundMessage(msg) {
             dispatchId: slip.dispatchId,
             lines: slip.lines,
           });
+        } else if (slip.loaded) {
+          // Partial: only what is already on the vehicle (e.g. Pandurang), not the full crate slip.
+          reply = slip.reply;
+          setSession(chatJid, {
+            type: "hardening_crate_follow",
+            transportId: opened.transportId,
+            dispatchId: opened.dispatchId,
+          });
         } else {
           reply = opened.reply;
-          if (slip.loaded) reply = `${slip.reply}\n\n${opened.reply}`;
           if (opened.sowingAllowed) {
             reply = `${reply}\n\nNext:\n26/11 1200 12/12 1300 ready 1200\nor reply Sowing`;
           }

@@ -525,7 +525,7 @@ export function formatLoadedVehicleReply({ transportId, groups, total, mode = "m
   const lines = [`TID ${transportId}`];
   if (mode === "menu") lines.push("गाडी लोड झाली आहे");
   else if (mode === "photo") lines.push("लोड पूर्ण");
-  else if (mode === "partial") lines.push("अजून भरायचे बाकी");
+  else if (mode === "partial") lines.push("गाडी पूर्ण लोड नाही — अजून भरायचे बाकी");
   else lines.push("लोड झाले");
   for (const group of groups || []) {
     if (!group?.sources?.length) continue;
@@ -545,7 +545,7 @@ export function formatLoadedVehicleReply({ transportId, groups, total, mode = "m
   }
   if (mode === "partial") {
     lines.push("");
-    lines.push("बाकी variety भरा, किंवा reply Sowing");
+    lines.push("वरील loaded आहे. बाकी variety भरा, किंवा reply Sowing");
   }
   if (mode === "photo") lines.push("फोटो सेव्ह झाला");
   if (mode === "done") lines.push("फोटो पाठवा");
