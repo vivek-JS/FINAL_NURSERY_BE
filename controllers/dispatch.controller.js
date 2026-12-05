@@ -60,7 +60,6 @@ import {
   sumCollectedFromNewPaymentSubdocs,
 } from "../utils/dispatchCompleteOrderPayments.js";
 import { normalizeFreightInput, resolveFarmerFreightShare } from "../utils/orderFreight.js";
-import { assignDispatchChallanFields } from "../services/ensureOrderDcForChallan.service.js";
 import {
   ensureOfficialInvoiceSetFields,
   normalizeInvoiceNumberOverrides,
@@ -1263,19 +1262,8 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       });
       newStatus = agriDcGuard.orderStatus;
       const preAssignedInv = String(order.deliveryChallanInvoiceNumber || "").trim();
-      let officialPrimary = null;
-      let officialSet = {};
-      let legInvoice = "";
-      if (agriDcGuard.canAssignDc) {
-        const ensured = await assignDispatchChallanFields(order, existing, session);
-        officialSet = ensured.setFields;
-        officialPrimary = ensured.primaryLabel;
-      }
-      if (officialPrimary) {
-        legInvoice = officialPrimary;
-      } else {
-        legInvoice = preAssignedInv;
-      }
+      const officialSet = {};
+      const legInvoice = preAssignedInv;
       const dispatchHistoryEntry = {
         date: new Date(),
         quantity: newQty,
@@ -1295,9 +1283,6 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       if (extraPlants > 0) {
         setUpdateDispatchAdd.additionalPlants =
           Number(order.additionalPlants || 0) + extraPlants;
-      }
-      if (!preAssignedInv && legInvoice && !officialPrimary) {
-        setUpdateDispatchAdd.deliveryChallanInvoiceNumber = legInvoice;
       }
       const updatedOrder = await updateOrderWithLedgerSync({
         orderId: newId,
@@ -1376,19 +1361,10 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       });
       newStatus = agriDcGuard.orderStatus;
 
-      let officialPrimary = null;
-      let officialSet = {};
-      if (agriDcGuard.canAssignDc) {
-        const ensured = await assignDispatchChallanFields(order, existing, session);
-        officialSet = ensured.setFields;
-        officialPrimary = ensured.primaryLabel;
-      }
-
       const nextHist = (order.dispatchHistory || []).map((h) => {
         const plain = h?.toObject ? h.toObject() : { ...h };
         if (String(plain.dispatchId) !== String(dispatchOid)) return plain;
         const inv =
-          officialPrimary ||
           plain.invoiceNumber ||
           String(order.deliveryChallanInvoiceNumber || "").trim() ||
           "";
@@ -1414,7 +1390,6 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         remainingPlants: newRemaining,
         orderStatus: newStatus,
         currentDispatchId: nextCurrent,
-        ...officialSet,
       };
       if (extraPlants > 0) {
         setPayload.additionalPlants = Number(order.additionalPlants || 0) + extraPlants;
@@ -2219,9 +2194,8 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
     }
 
     const preAssignedQuick = String(order.deliveryChallanInvoiceNumber || "").trim();
-    let officialPrimary = null;
-    let officialSet = {};
-    let quickInvoiceLabel = preAssignedQuick;
+    const officialSet = {};
+    const quickInvoiceLabel = preAssignedQuick;
     const agriDcGuard = await resolveDispatchedStatusWithAgriGuard({
       orderId,
       proposedStatus: newStatus,
@@ -2229,14 +2203,6 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
       session,
     });
     newStatus = agriDcGuard.orderStatus;
-    if (agriDcGuard.canAssignDc) {
-      const ensured = await assignDispatchChallanFields(order, dispatch, session);
-      officialSet = ensured.setFields;
-      officialPrimary = ensured.primaryLabel;
-    }
-    if (officialPrimary) {
-      quickInvoiceLabel = officialPrimary;
-    }
 
     const dispatchHistoryEntry = {
       date: new Date(),
@@ -3021,10 +2987,7 @@ const regenerateDispatchPdfs = catchAsync(async (req, res, next) => {
     if (prevUrl && !force) {
       // reuse existing DC PDF
     } else {
-      await ensureDispatchOrdersDcNumbers(dispatch);
-      const reloadedForDc =
-        (await loadDispatchLeanForPdfGeneration(resolved._id))?.dispatch || dispatch;
-      const buf = await buildDeliveryChallanPdfBuffer(reloadedForDc);
+      const buf = await buildDeliveryChallanPdfBuffer(dispatch);
       const url = await uploadToS3(buf, `delivery-challan-${dispatchObjectId}-${Date.now()}.pdf`, {
         folder: `dispatch-pdfs/${dispatchObjectId}`,
       });

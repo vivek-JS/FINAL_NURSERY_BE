@@ -3,10 +3,12 @@ import { authenticateToken, authorizeRoles } from "../middlewares/auth.middlewar
 import {
   getCallsToday,
   getDoseSchedules,
+  getPlantedFarmers,
   postCallOutcome,
   postDoseSchedule,
   postPublishSchedule,
   postSendDose,
+  postUnmarkDose,
   putDoseSchedule,
   putLagwadDate,
 } from "../controllers/telecaller.controller.js";
@@ -28,8 +30,10 @@ router.put("/dose-schedules/:id", writers, putDoseSchedule);
 router.post("/dose-schedules/:id/publish", writers, postPublishSchedule);
 
 router.get("/calls/today", getCallsToday);
+router.get("/crop-plans/planted", getPlantedFarmers);
 router.put("/crop-plans/:id/lagwad-date", putLagwadDate);
 router.post("/calls/:id/outcome", postCallOutcome);
 router.post("/doses/:id/send", postSendDose);
+router.post("/doses/:id/unmark", postUnmarkDose);
 
 export default router;

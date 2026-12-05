@@ -4,7 +4,8 @@ import { listSchedules, publishSchedule, saveDraft } from "../services/telecalle
 import { callsToday } from "../services/telecaller/callsToday.js";
 import { applyLagwadDate } from "../services/telecaller/applyLagwadDate.js";
 import { recordOutcome } from "../services/telecaller/recordOutcome.js";
-import { queueDoseSend } from "../services/telecaller/sendDose.js";
+import { queueDoseSend, unmarkDose } from "../services/telecaller/sendDose.js";
+import { plantedFarmers } from "../services/telecaller/plantedFarmers.js";
 
 const FILTERS = new Set([
   "all",
@@ -112,6 +113,18 @@ export async function getCallsToday(req, res) {
   }
 }
 
+export async function getPlantedFarmers(req, res) {
+  try {
+    const data = await plantedFarmers({
+      limit: req.query.limit,
+      q: req.query.q,
+    });
+    return res.json(generateResponse("Success", "Planted farmers", data));
+  } catch (error) {
+    return fail(res, error);
+  }
+}
+
 export async function putLagwadDate(req, res) {
   try {
     if (!requireId(res, req.params.id)) return undefined;
@@ -175,6 +188,20 @@ export async function postSendDose(req, res) {
       markOnly,
     });
     return res.json(generateResponse("Success", markOnly ? "Dose marked sent" : "Dose queued", data));
+  } catch (error) {
+    return fail(res, error);
+  }
+}
+
+export async function postUnmarkDose(req, res) {
+  try {
+    if (!requireId(res, req.params.id)) return undefined;
+    const data = await unmarkDose({
+      doseTaskId: req.params.id,
+      user: req.user,
+      reason: req.body?.reason,
+    });
+    return res.json(generateResponse("Success", "Dose unmarked", data));
   } catch (error) {
     return fail(res, error);
   }

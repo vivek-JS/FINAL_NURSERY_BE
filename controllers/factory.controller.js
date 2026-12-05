@@ -52,7 +52,6 @@ import {
   slotWindowToDeliveryUtcRange,
   getBookingSlotDetailsForOrderList,
 } from "../utility/findDeliverySlot.js";
-import { ensureOfficialDcSetFields } from "../services/officialDeliveryChallan.service.js";
 import { appendFastOrderExportStages } from "../services/orderExportList.service.js";
 import {
   applyPaymentTimingToPayment,
@@ -1141,18 +1140,6 @@ const createOne = (Model, modelName) =>
         };
         
         orderDocument.orderStatus = resolvedOrderStatus;
-
-        // Instant sale / walk-away dispatch: allocate billable and/or non-billable DCs.
-        // Mixed subtype orders get two numbers; DC PDF emits two pages.
-        if (resolvedOrderStatus === "DISPATCHED") {
-          const ensured = await ensureOfficialDcSetFields(orderDocument, session);
-          if (ensured.billable) {
-            orderDocument.officialDeliveryChallanNumber = ensured.billable;
-          }
-          if (ensured.nonBillable) {
-            orderDocument.officialNonBillableDeliveryChallanNumber = ensured.nonBillable;
-          }
-        }
 
         // Who placed the order (API user) vs attributed salesPerson — set server-side so clients cannot spoof
         orderDocument.orderSubmittedBy =

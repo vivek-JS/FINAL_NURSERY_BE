@@ -6,6 +6,8 @@ import User from "../models/user.model.js";
 import PlantCms from "../models/plantCms.model.js";
 import PlantSlot from "../models/slots.model.js";
 import Tray from "../models/tray.model.js";
+import PlantOutward from "../models/plantOutward.model.js";
+import DispatchBatch from "../models/dispatchBatch.model.js";
 
 /**
  * Fields the Complete Orders list actually renders.
@@ -59,6 +61,11 @@ export const DISPATCH_LIST_SUMMARY_SELECT = [
   "plantsDetails.totalPlants",
   "orderDispatchDetails.orderId",
   "orderDispatchDetails.dispatchQuantity",
+  "orderDispatchDetails.shedLoadedQuantity",
+  "orderDispatchDetails.shedLoadedBatches.batchNumber",
+  "orderDispatchDetails.shedLoadedBatches.plants",
+  "orderDispatchDetails.shedLoadedBatches.pollyhouse",
+  "orderDispatchDetails.shedLoadedBatches.sowingDate",
   "returnedPlants",
   "damagedPlants",
   "transportStatus",
@@ -546,8 +553,119 @@ function indexById(rows) {
   return map;
 }
 
+function sourceKey(row) {
+  return `${String(row?.batchNumber || "").trim()}|${String(row?.sowingDate || "").trim()}`;
+}
+
+function dedupeLoadSources(rows) {
+  const out = [];
+  const seen = new Set();
+  for (const row of rows || []) {
+    const batchNumber = String(row?.batchNumber || "").trim();
+    const sowingDate = String(row?.sowingDate || "").trim();
+    if (!batchNumber && !sowingDate) continue;
+    const key = `${batchNumber}|${sowingDate}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      batchNumber,
+      sowingDate,
+      plants: Math.max(0, Number(row?.plants) || 0),
+      pollyhouse: String(row?.pollyhouse || "").trim(),
+    });
+  }
+  return out;
+}
+
+/** Already-loaded vehicles keep the batch and sowing date on the outward line. */
+async function fillLoadedSourcesFromOutward(dispatches) {
+  const loaded = (dispatches || []).filter((dispatch) =>
+    (dispatch.orderDispatchDetails || []).some((row) => (Number(row?.shedLoadedQuantity) || 0) > 0)
+  );
+  const dispatchIds = loaded
+    .map((dispatch) => dispatch._id)
+    .filter((id) => mongoose.isValidObjectId(String(id || "")));
+  if (!dispatchIds.length) return;
+
+  const outwards = await PlantOutward.aggregate([
+    { $match: { "secondaryOutward.linkedDispatchId": { $in: dispatchIds } } },
+    { $unwind: "$secondaryOutward" },
+    {
+      $match: {
+        "secondaryOutward.linkedDispatchId": { $in: dispatchIds },
+        "secondaryOutward.linkedOrderId": { $ne: null },
+      },
+    },
+    {
+      $project: {
+        batchId: 1,
+        dispatchId: "$secondaryOutward.linkedDispatchId",
+        orderId: "$secondaryOutward.linkedOrderId",
+        sowingDate: { $ifNull: ["$secondaryOutward.sowingDate", ""] },
+        plants: { $ifNull: ["$secondaryOutward.numberOfPlants", 0] },
+        pollyhouse: { $ifNull: ["$secondaryOutward.pollyhouse", ""] },
+      },
+    },
+  ]);
+  if (!outwards.length) return;
+
+  const batchIds = [
+    ...new Set(outwards.map((row) => String(row.batchId || "")).filter((id) => mongoose.isValidObjectId(id))),
+  ];
+  const batches = batchIds.length
+    ? await DispatchBatch.find({ _id: { $in: batchIds } }).select("batchNumber").lean()
+    : [];
+  const batchNumberById = new Map(batches.map((batch) => [String(batch._id), String(batch.batchNumber || "").trim()]));
+
+  const byDispatchOrder = new Map();
+  for (const row of outwards) {
+    const key = `${row.dispatchId}|${row.orderId}`;
+    const list = byDispatchOrder.get(key) || [];
+    list.push({
+      batchNumber: batchNumberById.get(String(row.batchId || "")) || "",
+      sowingDate: String(row.sowingDate || "").trim(),
+      plants: Number(row.plants) || 0,
+      pollyhouse: String(row.pollyhouse || "").trim(),
+    });
+    byDispatchOrder.set(key, list);
+  }
+
+  for (const dispatch of loaded) {
+    for (const detail of dispatch.orderDispatchDetails || []) {
+      const found = dedupeLoadSources(byDispatchOrder.get(`${dispatch._id}|${detail.orderId}`));
+      if (!found.length) continue;
+      const existing = Array.isArray(detail.shedLoadedBatches) ? detail.shedLoadedBatches : [];
+      if (!existing.length) {
+        detail.shedLoadedBatches = found;
+        continue;
+      }
+      const keys = new Set(existing.map(sourceKey));
+      for (const src of found) {
+        const dated = existing.find(
+          (row) =>
+            src.sowingDate &&
+            !String(row.sowingDate || "").trim() &&
+            (!src.batchNumber || String(row.batchNumber || "").trim() === src.batchNumber || existing.length === 1)
+        );
+        if (dated) {
+          dated.sowingDate = src.sowingDate;
+          if (!String(dated.batchNumber || "").trim() && src.batchNumber) dated.batchNumber = src.batchNumber;
+          keys.add(sourceKey(dated));
+          continue;
+        }
+        const key = sourceKey(src);
+        if (keys.has(key)) continue;
+        existing.push(src);
+        keys.add(key);
+      }
+      detail.shedLoadedBatches = existing;
+    }
+  }
+}
+
 export async function hydrateDispatchesForList(dispatches, options = {}) {
   if (!dispatches?.length) return [];
+  await fillLoadedSourcesFromOutward(dispatches);
   const summary = Boolean(options.summary);
 
   const orderIdList = uniqIds(dispatches.flatMap((d) => d.orderIds || []));

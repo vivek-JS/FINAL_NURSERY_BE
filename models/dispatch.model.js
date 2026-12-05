@@ -146,6 +146,12 @@ const dispatchSchema = new Schema(
       enum: ["PENDING", "DELIVERED", "IN_TRANSIT", "LOADED", "CANCELLED"],
       default: "PENDING",
     },
+    /** Why the delivery challan was cancelled: "Vehicle cancelled" or "Cancel button". */
+    dcCancelReason: {
+      type: String,
+      trim: true,
+      default: "",
+    },
     orderIds: {
       type: [
         {
@@ -266,6 +272,7 @@ const dispatchSchema = new Schema(
                 plants: { type: Number, default: 0, min: 0 },
                 secondaryInwardId: { type: Schema.Types.ObjectId },
                 pollyhouse: { type: String, default: "" },
+                sowingDate: { type: String, default: "" },
                 loadedAt: { type: Date },
               },
             ],

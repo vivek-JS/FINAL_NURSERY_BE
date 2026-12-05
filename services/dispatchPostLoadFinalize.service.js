@@ -2,7 +2,6 @@ import mongoose from "mongoose";
 import Order from "../models/order.model.js";
 import Dispatch from "../models/dispatch.model.js";
 import { updateOrderWithLedgerSync } from "../controllers/dispatch.controller.js";
-import { assignDispatchChallanFields } from "./ensureOrderDcForChallan.service.js";
 import { scheduleDispatchPdfGeneration } from "./dispatchPdfAutoGenerate.service.js";
 import { hasPendingLinkedAgriLoadForOrder } from "./linkedAgriLoadGuard.service.js";
 
@@ -79,9 +78,8 @@ export async function syncAllOrdersVehicleLoadedFlag({ session, dispatchDoc }) {
 }
 
 /**
- * When shed load completes an order line on a dispatch, set DISPATCHED + one DC.
- * Orders for the same farmer already on this vehicle reuse that challan label
- * and do not take another sequence number.
+ * When shed load completes an order line on a dispatch, set DISPATCHED.
+ * The DC number is issued later, when Delivery Challan or Generate DC PDF is clicked.
  * Returns { orderId, dispatchId } for post-commit PDF/WhatsApp hooks.
  */
 export async function finalizeOrderOnShedLineLoaded({
@@ -112,19 +110,8 @@ export async function finalizeOrderOnShedLineLoaded({
   }
 
   const remaining = orderRemainingPlantsValue(order);
-  const preAssigned = String(order.deliveryChallanInvoiceNumber || "").trim();
-  let officialPrimary = null;
-  let officialSet = {};
-  let invoiceLabel = preAssigned;
-
-  if (remaining <= 0) {
-    const ensured = await assignDispatchChallanFields(order, dispatchDoc, session);
-    officialSet = ensured.setFields;
-    officialPrimary = ensured.primaryLabel;
-    if (officialPrimary) {
-      invoiceLabel = officialPrimary;
-    }
-  }
+  const officialSet = {};
+  const invoiceLabel = String(order.deliveryChallanInvoiceNumber || "").trim();
 
   const dispatchHistoryEntry = {
     date: new Date(),

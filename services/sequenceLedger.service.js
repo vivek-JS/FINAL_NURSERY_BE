@@ -152,6 +152,7 @@ function ledgerRow(order, parsed, extra = {}) {
     pdfUrl: extra.pdfUrl || "",
     dispatchId: extra.voided || !order.currentDispatchId ? "" : String(order.currentDispatchId),
     cancelled: Boolean(extra.cancelled),
+    cancelReason: String(extra.cancelReason || "").trim(),
     voided: Boolean(extra.voided),
     search: [
       parsed.label,
@@ -201,6 +202,7 @@ function issuedEntries(orders, prefix, fields) {
           issuedAt: at,
           dispatchedAt: at,
           cancelled: true,
+          cancelReason: readableCancelReason(item.reason),
           voided: true,
         })
       );
@@ -226,6 +228,14 @@ export function buildSeriesRows(entries, { prefix, filter = "all", q = "", nextN
     rows = [...leadingHoles(entries, prefix, nextNumber), ...weaveHoles(entries, prefix).filter((row) => row.gap)];
   }
   return { rows, gapCount: countHoles(entries, nextNumber) };
+}
+
+function readableCancelReason(reason) {
+  const text = String(reason || "").trim();
+  if (text === "Vehicle cancelled" || text === "Cancel button") return text;
+  if (/vehicle/i.test(text)) return "Vehicle cancelled";
+  if (/cancel button|ledger:cancel/i.test(text)) return "Cancel button";
+  return "";
 }
 
 function gapRow(prefix, numeric) {
@@ -288,7 +298,7 @@ async function attachDcDispatch(rows) {
     ],
     isDeleted: { $ne: true },
   })
-    .select("orderIds transportId transportStatus")
+    .select("orderIds transportId transportStatus dcCancelReason")
     .sort({ createdAt: -1 })
     .lean();
 
@@ -302,11 +312,13 @@ async function attachDcDispatch(rows) {
     );
     const dispatch = current || fallback;
     if (!dispatch) return { ...row, cancelled: false };
+    const cancelled = String(dispatch.transportStatus || "").toUpperCase() === "CANCELLED";
     return {
       ...row,
       dispatchId: String(dispatch._id),
       transportId: dispatch.transportId ?? "",
-      cancelled: String(dispatch.transportStatus || "").toUpperCase() === "CANCELLED",
+      cancelled,
+      cancelReason: cancelled ? readableCancelReason(dispatch.dcCancelReason) || row.cancelReason : "",
     };
   });
 }

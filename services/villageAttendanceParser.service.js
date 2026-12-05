@@ -7,6 +7,8 @@
  *   मोठी मुले व मशीन — village मुले + मशीन लेडीज; Gad/Shed not required
  */
 
+import { looksLikeWorkOfMessage } from "./workOfWhatsappSlipParser.service.js";
+
 const DATE_RE = /(?:दिनांक|date)?\s*[-–:=]?\s*(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/i;
 const PRIMARY_HEADER_RE = /^\s*(?:प्रायमरी|primary)(?=$|[\s\-–:=.])/i;
 const SECONDARY_HEADER_RE = /^\s*(?:गड|secondary|सेकंडरी)(?=$|[\s\-–:=.])/i;
@@ -159,6 +161,7 @@ export function parseVillageAttendanceMessage(text) {
 export function looksLikeVillageAttendanceMessage(text) {
   const raw = String(text || "").trim();
   if (raw.length < 15) return false;
+  if (looksLikeWorkOfMessage(raw)) return false;
   if (/\bR[123]\s*[-–:=]\s*\d+/i.test(raw)) return false;
   if (/सोईंग|सॉइंग|pkt|पाकीट|आजची\s*लागवड/i.test(raw)) return false;
   const parsed = parseVillageAttendanceMessage(raw);

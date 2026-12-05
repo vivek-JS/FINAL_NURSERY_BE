@@ -3,7 +3,7 @@ import Dispatch from "../models/dispatch.model.js";
 import { uploadToS3 } from "./uploadService.js";
 import { buildDeliveryChallanPdfBuffer } from "./dispatchPdfDocuments.service.js";
 import { assertLinkedAgriLoadForDc } from "./linkedAgriLoadGuard.service.js";
-import { ensureDispatchOrdersDcNumbers } from "./ensureOrderDcForChallan.service.js";
+import { ensureOrderDcNumbersIfEligible } from "./ensureOrderDcForChallan.service.js";
 import { farmerGroupKey } from "../../shared/dispatch-documents/farmerChallanGroup.js";
 
 /**
@@ -134,6 +134,7 @@ export function isFinalDcPdf(url) {
  */
 export async function generateAndSaveOrderDeliveryChallanPdf(orderId, options = {}) {
   const force = Boolean(options.force);
+  const asCancelled = Boolean(options.asCancelled);
   const generatedBy = options.generatedBy || null;
   const assignNumber = options.assignNumber !== false;
 
@@ -154,13 +155,12 @@ export async function generateAndSaveOrderDeliveryChallanPdf(orderId, options = 
 
   if (assignNumber) {
     const ready = await loadPacked();
-    await ensureDispatchOrdersDcNumbers(ready.dispatch);
-    const current =
-      (ready.dispatch.orderIds || []).find((item) => String(item._id) === String(order._id)) ||
-      order;
-    order.officialDeliveryChallanNumber = current.officialDeliveryChallanNumber;
-    order.officialNonBillableDeliveryChallanNumber = current.officialNonBillableDeliveryChallanNumber;
-    order.deliveryChallanInvoiceNumber = current.deliveryChallanInvoiceNumber;
+    const ensured = await ensureOrderDcNumbersIfEligible(order, null, ready.dispatch);
+    const setFields = ensured?.setFields || {};
+    if (Object.keys(setFields).length) {
+      await Order.updateOne({ _id: order._id }, { $set: setFields });
+      Object.assign(order, setFields);
+    }
   }
 
   const hasDc =
@@ -174,13 +174,14 @@ export async function generateAndSaveOrderDeliveryChallanPdf(orderId, options = 
   }
 
   const existingUrl = String(order.deliveryChallanPdfUrl || "").trim();
-  if (isFinalDcPdf(existingUrl)) {
+  if (isFinalDcPdf(existingUrl) && !asCancelled) {
     if (force) {
       const err = new Error(DC_LOCKED_MESSAGE);
       err.statusCode = 409;
       throw err;
     }
     return {
+      number: currentDcNumber(order),
       deliveryChallanPdfUrl: existingUrl,
       deliveryChallanPdfGeneratedAt: order.deliveryChallanPdfGeneratedAt || null,
       deliveryChallanPdfHistory: Array.isArray(order.deliveryChallanPdfHistory)
@@ -244,6 +245,7 @@ export async function generateAndSaveOrderDeliveryChallanPdf(orderId, options = 
   }
 
   return {
+    number: currentDcNumber(order),
     deliveryChallanPdfUrl: updated?.deliveryChallanPdfUrl || url,
     deliveryChallanPdfGeneratedAt: updated?.deliveryChallanPdfGeneratedAt || now,
     deliveryChallanPdfHistory: Array.isArray(updated?.deliveryChallanPdfHistory)
@@ -323,7 +325,10 @@ export function scheduleOrderDeliveryChallanPdf(orderId) {
   setImmediate(() => {
     (async () => {
       try {
-        await generateAndSaveOrderDeliveryChallanPdf(orderId, { force: false });
+        await generateAndSaveOrderDeliveryChallanPdf(orderId, {
+          force: false,
+          assignNumber: false,
+        });
         const { ensureOrderDispatchWhatsAppOnce } = await import(
           "./orderDispatchWhatsApp.service.js"
         );

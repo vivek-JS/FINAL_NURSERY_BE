@@ -46,10 +46,10 @@ const cropPlanSchema = new Schema(
     },
     expectedPlantingDate: { type: Date, default: null },
     nextFollowUpDate: { type: Date, default: null },
-    /** Last telecaller outcome: NOT_YET | CALL_LATER | NO_ANSWER */
+    /** Last telecaller outcome: NOT_YET | CALL_LATER | NO_ANSWER (null = cleared after lagwad) */
     lastOutcome: {
       type: String,
-      enum: ["NOT_YET", "CALL_LATER", "NO_ANSWER"],
+      enum: ["NOT_YET", "CALL_LATER", "NO_ANSWER", null],
       default: null,
     },
     lastOutcomeAt: { type: Date, default: null },

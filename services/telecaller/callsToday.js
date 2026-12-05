@@ -107,10 +107,11 @@ export async function callsToday(filter = "all", crop = "all") {
     CropPlan.find(query).sort({ dispatchDate: 1, farmerName: 1 }).lean(),
     CropPlan.countDocuments(query),
   ]);
-  const [doseByPlan, taskMeta, plantingByVariety] = await Promise.all([
+  const [doseByPlan, taskMeta, plantingByVariety, markedByPlan] = await Promise.all([
     actionDoses(rows, today),
     doseTaskMeta(rows),
     plantingDoseByVariety(rows),
+    markedDoses(rows, today),
   ]);
 
   const cards = rows.map((plan) => {
@@ -149,6 +150,7 @@ export async function callsToday(filter = "all", crop = "all") {
       overdue: overdueBanner(doseChips, today),
       actionDose: bundle.actionDoses[0] || null,
       actionDoses: bundle.actionDoses,
+      markedDoses: markedByPlan.get(key) || [],
       nextDose: bundle.nextDose,
     };
   });
@@ -183,6 +185,33 @@ function toActionDose(task, plan, today) {
     chip: doseChipFor(task, today),
     message: doseText(task, plan),
   };
+}
+
+/** Recently marked SENT doses — telecaller can unmark / put back on queue. */
+async function markedDoses(plans, today) {
+  const ids = plans.map((plan) => plan._id);
+  const found = new Map();
+  if (!ids.length) return found;
+  const since = addDaysIST(today, -45);
+  const tasks = await DoseTask.find({
+    cropPlanId: { $in: ids },
+    status: { $in: ["SENT", "DELIVERED", "DONE"] },
+    $or: [{ dueDate: { $lte: addDaysIST(today, 1) } }, { sentAt: { $gte: since } }],
+  })
+    .select("cropPlanId doseNo dueDate status snapshot sentAt")
+    .sort({ doseNo: 1 })
+    .lean();
+  const plansById = new Map(plans.map((plan) => [String(plan._id), plan]));
+  for (const task of tasks) {
+    const key = String(task.cropPlanId);
+    if (!found.has(key)) found.set(key, []);
+    found.get(key).push({
+      ...toActionDose(task, plansById.get(key), today),
+      chip: "SENT",
+      sentAt: task.sentAt || null,
+    });
+  }
+  return found;
 }
 
 async function actionDoses(plans, today) {

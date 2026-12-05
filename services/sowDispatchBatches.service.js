@@ -1723,6 +1723,19 @@ export async function executeSowBatchVehicleLoad({
     poMs = Date.now() - tPo;
     await recordSowingEntryPlantDispatch({ session, lines: plan.lines });
 
+    const batchLinesByOrder = new Map();
+    for (const line of results) {
+      const key = String(line.orderId || "");
+      if (!key) continue;
+      const list = batchLinesByOrder.get(key) || [];
+      list.push({
+        sowingDate: line.sowingDate || "",
+        plants: line.plants,
+        pollyhouse: line.pollyhouse || "",
+      });
+      batchLinesByOrder.set(key, list);
+    }
+
     const orderLoadedList = [];
     const finalizeResults = [];
     for (const [oid, plantsLoaded] of plantsByOrder) {
@@ -1731,6 +1744,7 @@ export async function executeSowBatchVehicleLoad({
         dispatchDoc: freshDispatch,
         orderId: oid,
         plantsLoaded,
+        batchMeta: batchLinesByOrder.get(String(oid)) || [],
         persist: false,
       });
       if (loaded) {

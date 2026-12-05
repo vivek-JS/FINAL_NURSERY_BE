@@ -6,8 +6,6 @@ import {
   buildCompleteInvoicePdfBuffer,
 } from "./dispatchPdfDocuments.service.js";
 import { ensureOfficialInvoiceSetFields } from "./officialInvoice.service.js";
-import { ensureDispatchOrdersDcNumbers } from "./ensureOrderDcForChallan.service.js";
-
 /**
  * Load dispatch lean document for PDF generation (mirrors controller helper).
  */
@@ -73,7 +71,6 @@ export async function generateAndSaveDispatchPdfs(dispatchId, types = ["delivery
     if (prevUrl && !force) {
       // reuse
     } else {
-      await ensureDispatchOrdersDcNumbers(loaded);
       const reloadedForDc = (await loadDispatchLeanForPdfGeneration(dispatchId)) || loaded;
       const buf = await buildDeliveryChallanPdfBuffer(reloadedForDc);
       const url = await uploadToS3(buf, `delivery-challan-${dispatchObjectId}-${Date.now()}.pdf`, {

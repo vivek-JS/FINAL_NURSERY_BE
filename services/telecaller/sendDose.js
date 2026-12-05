@@ -140,3 +140,37 @@ export async function queueDoseSend({ doseTaskId, user, reason, markOnly = false
 
   return publicDose(claimed);
 }
+
+/** Undo mark/send — put dose back on today’s queue as PENDING. */
+export async function unmarkDose({ doseTaskId, user, reason }) {
+  const task = await DoseTask.findById(doseTaskId);
+  if (!task) throw httpError("Dose not found", 404);
+  if (!["SENT", "DELIVERED", "DONE"].includes(task.status)) {
+    throw httpError("Only a marked / sent dose can be unmarked", 409);
+  }
+
+  const note = String(reason || "").trim() || "Unmarked from telecaller";
+  const previous = task.status;
+  const updated = await DoseTask.findOneAndUpdate(
+    { _id: task._id, status: { $in: ["SENT", "DELIVERED", "DONE"] } },
+    {
+      $set: {
+        status: "PENDING",
+        sentAt: null,
+        sentBy: null,
+        notes: `${note} (was ${previous})`,
+      },
+    },
+    { new: true }
+  );
+  if (!updated) throw httpError("Dose status changed — refresh and try again", 409);
+
+  await DoseMessageLog.create({
+    doseTaskId: updated._id,
+    channel: "WHATSAPP",
+    status: "FAILED",
+    errorReason: `Unmarked by ${user?._id ? String(user._id) : "agent"}: ${note}`,
+  });
+  await refreshDoseChips([updated.cropPlanId]);
+  return { ...publicDose(updated), unmarked: true };
+}

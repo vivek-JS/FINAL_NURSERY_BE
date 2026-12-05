@@ -3,7 +3,6 @@ import Dispatch from "../models/dispatch.model.js";
 import AppError from "../utility/appError.js";
 import { uploadToS3 } from "./uploadService.js";
 import { buildDeliveryChallanPdfBuffer } from "./dispatchPdfDocuments.service.js";
-import { ensureDispatchOrdersDcNumbers } from "./ensureOrderDcForChallan.service.js";
 import { generateAndSaveOrderDeliveryChallanPdf } from "./orderDeliveryChallanPdf.service.js";
 import Order from "../models/order.model.js";
 
@@ -38,7 +37,7 @@ async function loadForDc(dispatchId) {
  * Mark the vehicle cancelled and rewrite its delivery challan with a cancelled stamp.
  * Orders stay on the vehicle so the cancelled trip remains in the list.
  */
-export async function cancelDispatchAndRegenDc(id, userId) {
+export async function cancelDispatchAndRegenDc(id, userId, reason = "Vehicle cancelled") {
   const dispatch = await findOpenDispatch(id);
   if (!dispatch) throw new AppError("Dispatch not found", 404);
   if (String(dispatch.transportStatus || "").toUpperCase() === "DELIVERED") {
@@ -47,10 +46,11 @@ export async function cancelDispatchAndRegenDc(id, userId) {
 
   const prevUrl = String(dispatch.deliveryChallanPdfUrl || "").trim();
   const now = new Date();
+  const cancelReason = String(reason || "Vehicle cancelled").trim() || "Vehicle cancelled";
   dispatch.transportStatus = "CANCELLED";
+  dispatch.dcCancelReason = cancelReason;
   await dispatch.save();
 
-  await ensureDispatchOrdersDcNumbers(dispatch);
   const loaded = await loadForDc(dispatch._id);
   if (!loaded) throw new AppError("Dispatch not found", 404);
   const buf = await buildDeliveryChallanPdfBuffer(loaded);
@@ -60,6 +60,7 @@ export async function cancelDispatchAndRegenDc(id, userId) {
 
   const $set = {
     transportStatus: "CANCELLED",
+    dcCancelReason: cancelReason,
     deliveryChallanPdfUrl: url,
     deliveryChallanPdfGeneratedAt: now,
   };
@@ -78,6 +79,8 @@ export async function cancelDispatchAndRegenDc(id, userId) {
     .select("transportId transportStatus deliveryChallanPdfUrl deliveryChallanPdfGeneratedAt")
     .lean();
 
+  await rewriteOrderPdfsCancelled(dispatch._id, userId);
+
   try {
     const { scheduleAdminDispatchWhatsApp } = await import("../utility/adminLoadWhatsApp.js");
     scheduleAdminDispatchWhatsApp(dispatch.toObject?.() || dispatch, { cancelled: true });
@@ -89,9 +92,29 @@ export async function cancelDispatchAndRegenDc(id, userId) {
     _id: saved?._id || dispatch._id,
     transportId: saved?.transportId || dispatch.transportId,
     transportStatus: "CANCELLED",
+    dcCancelReason: cancelReason,
     deliveryChallanPdfUrl: saved?.deliveryChallanPdfUrl || url,
     deliveryChallanPdfGeneratedAt: saved?.deliveryChallanPdfGeneratedAt || now,
   };
+}
+
+async function rewriteOrderPdfsCancelled(dispatchId, userId) {
+  const dispatch = await Dispatch.findById(dispatchId).select("orderIds").lean();
+  const ids = [...new Set((dispatch?.orderIds || []).map((id) => String(id)).filter(Boolean))];
+  for (const orderId of ids) {
+    try {
+      await generateAndSaveOrderDeliveryChallanPdf(orderId, {
+        asCancelled: true,
+        assignNumber: false,
+        generatedBy: userId || null,
+      });
+    } catch (error) {
+      console.error(
+        `[cancelDispatch] order PDF ${orderId}:`,
+        error?.message || error
+      );
+    }
+  }
 }
 
 async function dispatchForOrder(order) {
@@ -130,10 +153,13 @@ export async function cancelLedgerDeliveryChallan(orderId, userId) {
   }
 
   const alreadyCancelled = String(dispatch.transportStatus || "").toUpperCase() === "CANCELLED";
-  const saved = alreadyCancelled ? null : await cancelDispatchAndRegenDc(dispatch._id, userId);
+  const saved = alreadyCancelled
+    ? null
+    : await cancelDispatchAndRegenDc(dispatch._id, userId, "Cancel button");
 
+  const fresh = await Order.findById(order._id).select("deliveryChallanPdfUrl").lean();
   let deliveryChallanPdfUrl = String(
-    order.deliveryChallanPdfUrl || saved?.deliveryChallanPdfUrl || ""
+    fresh?.deliveryChallanPdfUrl || saved?.deliveryChallanPdfUrl || ""
   ).trim();
   if (!deliveryChallanPdfUrl) {
     try {
@@ -154,6 +180,7 @@ export async function cancelLedgerDeliveryChallan(orderId, userId) {
     dispatchId: String(dispatch._id),
     transportId: saved?.transportId || dispatch.transportId,
     transportStatus: "CANCELLED",
+    dcCancelReason: saved?.dcCancelReason || dispatch.dcCancelReason || "Cancel button",
     deliveryChallanPdfUrl,
     alreadyCancelled,
   };

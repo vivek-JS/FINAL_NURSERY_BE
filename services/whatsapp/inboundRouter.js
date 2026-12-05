@@ -24,16 +24,19 @@ async function routeInbound(raw) {
   const excessStock = await handleExcessStockInboundMessage(msg).catch(logError("Excess stock inbound"));
   if (excessStock?.handled) return;
 
-  // Group chats: rope-return (hardening) → Lagwad → Village Attendance → Sowing.
+  // Group chats: rope-return → Lagwad → Work-of diary → Village Attendance → Sowing.
+  // Lagwad, daily work, and sowing stay on separate handlers.
   if (String(msg.chatJid || "").endsWith("@g.us")) {
     const [
       { handleHardeningLoadInboundMessage },
       { handleLagwadSlipInboundMessage },
+      { handleWorkOfInboundMessage },
       { handleVillageAttendanceInboundMessage },
       { handleSowingSlipInboundMessage },
     ] = await Promise.all([
       import("../whatsappHardeningLoadInbound.service.js"),
       import("../whatsappLagwadInbound.service.js"),
+      import("../whatsappWorkOfInbound.service.js"),
       import("../whatsappVillageAttendanceInbound.service.js"),
       import("../whatsappSowingInbound.service.js"),
     ]);
@@ -43,6 +46,8 @@ async function routeInbound(raw) {
     if (hardening?.handled) return;
     const lagwad = await handleLagwadSlipInboundMessage(msg).catch(logError("Lagwad slip inbound"));
     if (lagwad?.handled) return;
+    const workOf = await handleWorkOfInboundMessage(msg).catch(logError("Work-of inbound"));
+    if (workOf?.handled) return;
     const att = await handleVillageAttendanceInboundMessage(msg).catch(logError("Village attendance inbound"));
     if (att?.handled) return;
     await handleSowingSlipInboundMessage(msg).catch(logError("Sowing slip inbound"));

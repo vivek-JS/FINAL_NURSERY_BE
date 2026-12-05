@@ -59,7 +59,6 @@ import {
 import Order from "../models/order.model.js";
 import Dispatch from "../models/dispatch.model.js";
 import { updateOrderWithLedgerSync } from "./dispatch.controller.js";
-import { assignDispatchChallanFields } from "../services/ensureOrderDcForChallan.service.js";
 import { hasPendingLinkedAgriLoadForOrder } from "../services/linkedAgriLoadGuard.service.js";
 import {
   previewSecondaryVehicleLoad,
@@ -5101,28 +5100,16 @@ const secondaryInwardToSecondaryOutward = catchAsync(async (req, res, next) => {
       }
 
       const processedByRaw = req.user?._id || req.user?.id;
-      const preAssignedSecondary = String(linkedOrderDoc?.deliveryChallanInvoiceNumber || "").trim();
-      let officialPrimary = null;
-      let officialSet = {};
-      let secondaryInvoiceLabel = preAssignedSecondary;
+      const secondaryInvoiceLabel = String(
+        linkedOrderDoc?.deliveryChallanInvoiceNumber || ""
+      ).trim();
+      const officialSet = {};
       const canAssignDc =
         newOrderStatus === "DISPATCHED" &&
         newRemaining === 0 &&
         !(await hasPendingLinkedAgriLoadForOrder(linkedOrderId, session));
       if (!canAssignDc && newOrderStatus === "DISPATCHED" && newRemaining === 0) {
         newOrderStatus = "DISPATCH_PROCESS";
-      }
-      if (canAssignDc) {
-        const ensured = await assignDispatchChallanFields(
-          linkedOrderDoc,
-          linkedDispatchDoc,
-          session
-        );
-        officialSet = ensured.setFields;
-        officialPrimary = ensured.primaryLabel;
-      }
-      if (officialPrimary) {
-        secondaryInvoiceLabel = officialPrimary;
       }
 
       const dispatchHistoryEntry = {

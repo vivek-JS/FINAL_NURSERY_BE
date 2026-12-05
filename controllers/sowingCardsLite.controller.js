@@ -20,6 +20,7 @@ import {
 import {
   buildOrderRequestLookup,
   lookupOrderRequest,
+  requestIsSowingNow,
 } from "../services/sowingRequestOrderFlags.js";
 import {
   orderAlreadyCovered,
@@ -1120,7 +1121,7 @@ export const getOrderWiseSowing = async (req, res) => {
         status: { $in: ["pending", "processing", "issued"] },
         sowingCompleted: { $ne: true },
       })
-        .select("requestNumber status linkedOrderIds linkedSlotIds")
+        .select("requestNumber status sowingInProgress linkedOrderIds linkedSlotIds")
         .lean(),
       PlantCms.findById(plantId)
         .select("subtypes._id subtypes.plantReadyDays sowingBuffer")
@@ -1213,6 +1214,7 @@ export const getOrderWiseSowing = async (req, res) => {
       );
       const prior = lookupOrderRequest(o, orderRequestLookup);
       const alreadyRequested = Boolean(prior);
+      const sowingNow = requestIsSowingNow(prior);
 
       const slotMeta = slotMetaById.get(String(o.bookingSlot)) || null;
       const readyDays =
@@ -1276,6 +1278,7 @@ export const getOrderWiseSowing = async (req, res) => {
         alreadyRequested,
         existingRequestNumber: prior?.requestNumber || null,
         existingRequestStatus: prior?.status || null,
+        existingRequestSowingInProgress: sowingNow,
         coveredPlants: held,
         bookedPlants: booked,
         leftoverPlants: plants,
@@ -1283,7 +1286,9 @@ export const getOrderWiseSowing = async (req, res) => {
           Boolean(o.leftoverFromIncomplete) || leftoverOidSet.has(String(o._id)),
         partiallyCovered: plants > 0 && held > 0,
         statusLabel:
-          booked > 0 && plants < 1 && held >= booked
+          sowingNow
+            ? "In progress"
+            : booked > 0 && plants < 1 && held >= booked
             ? "Sowed"
             : plants > 0 && held > 0
               ? "Partial sow"

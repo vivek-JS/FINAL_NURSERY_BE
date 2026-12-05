@@ -4,6 +4,7 @@
  */
 
 import { generateJson, GeminiType as Type } from "./gemini.service.js";
+import { looksLikeWorkOfMessage } from "./workOfWhatsappSlipParser.service.js";
 
 const DATE_RE = /(?:दिनांक|date)?\s*[:\-–]?\s*(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/i;
 const ITEM_LINE_RE = /^\s*(\d+)\s*[).:\-]\s*(.+)$/;
@@ -133,6 +134,9 @@ function parseSingleItemBody(rawBody) {
 export function looksLikeSowingSlipMessage(text) {
   const raw = String(text || "").trim();
   if (raw.length < 15) return false;
+  // Daily work diary and आजची लागवड are separate slips.
+  if (looksLikeWorkOfMessage(raw)) return false;
+  if (/आजची\s*लागवड/i.test(raw) && /\bR[123]\s*[-–:=]\s*\d+/i.test(raw)) return false;
   const lines = raw.split(/\r?\n/);
   let itemCount = 0;
   for (const line of lines) {
@@ -152,6 +156,18 @@ export function looksLikeSowingSlipMessage(text) {
  */
 export function parseSowingSlipRegex(text) {
   const raw = String(text || "");
+  if (looksLikeWorkOfMessage(raw) || (/आजची\s*लागवड/i.test(raw) && /\bR[123]\s*[-–:=]\s*\d+/i.test(raw))) {
+    return {
+      sowDate: null,
+      items: [],
+      laboursLadies: 0,
+      laboursGents: 0,
+      machineStartTime: null,
+      machineEndTime: null,
+      reportedTotal: null,
+      calculatedTotal: 0,
+    };
+  }
   const lines = raw.split(/\r?\n/);
   const items = [];
   let lastItem = null;

@@ -10,6 +10,7 @@ export function buildOrderRequestLookup(activeReqs) {
     const meta = {
       requestNumber: req.requestNumber,
       status: req.status,
+      sowingInProgress: Boolean(req.sowingInProgress) || req.status === "issued",
     };
     const orderIds = req.linkedOrderIds || [];
     if (orderIds.length) {
@@ -25,6 +26,12 @@ export function buildOrderRequestLookup(activeReqs) {
     }
   }
   return { byOrderId, bySlotId };
+}
+
+/** Issued stock, or an explicit in-progress flag, means sowing has started. */
+export function requestIsSowingNow(req) {
+  if (!req) return false;
+  return Boolean(req.sowingInProgress) || String(req.status || "").toLowerCase() === "issued";
 }
 
 export function lookupOrderRequest(order, lookup) {

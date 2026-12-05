@@ -21,7 +21,6 @@ import {
   SHED_ACTIVITY_ACTIONS,
 } from "./shedActivity.service.js";
 import { updateOrderWithLedgerSync } from "../controllers/dispatch.controller.js";
-import { assignDispatchChallanFields } from "./ensureOrderDcForChallan.service.js";
 import { hasPendingLinkedAgriLoadForOrder } from "./linkedAgriLoadGuard.service.js";
 import {
   finalizeOrderOnShedLineLoaded,
@@ -1390,26 +1389,16 @@ async function executeOneSecondaryOutwardLine({
         newOrderStatus = "DISPATCH_PROCESS";
       }
 
-      const preAssignedSecondary = String(
+      const secondaryInvoiceLabel = String(
         linkedOrderDoc?.deliveryChallanInvoiceNumber || ""
       ).trim();
-      let officialPrimary = null;
-      let officialSet = {};
-      let secondaryInvoiceLabel = preAssignedSecondary;
+      const officialSet = {};
       const canAssignDc =
         newOrderStatus === "DISPATCHED" &&
         newRemaining === 0 &&
         !(await hasPendingLinkedAgriLoadForOrder(linkedOrderId, session));
       if (!canAssignDc && newOrderStatus === "DISPATCHED" && newRemaining === 0) {
         newOrderStatus = "DISPATCH_PROCESS";
-      }
-      if (canAssignDc) {
-        const ensured = await assignDispatchChallanFields(linkedOrderDoc, linkedDispatchDoc, session);
-        officialSet = ensured.setFields;
-        officialPrimary = ensured.primaryLabel;
-      }
-      if (officialPrimary) {
-        secondaryInvoiceLabel = officialPrimary;
       }
 
       const dispatchHistoryEntry = {
@@ -1514,18 +1503,29 @@ export async function updateDispatchOrderShedLoaded({
   dispatchDoc.orderDispatchDetails[idx].shedLoadedAt = new Date();
   dispatchDoc.orderDispatchDetails[idx].shedLoadedFromSecondary = true;
 
-  if (batchMeta && (batchMeta.batchId || batchMeta.batchNumber || batchMeta.secondaryInwardId)) {
+  const batchLines = (Array.isArray(batchMeta) ? batchMeta : batchMeta ? [batchMeta] : []).filter(
+    (line) =>
+      line &&
+      (line.batchId ||
+        line.batchNumber ||
+        line.secondaryInwardId ||
+        String(line.sowingDate || "").trim())
+  );
+  if (batchLines.length) {
     if (!Array.isArray(dispatchDoc.orderDispatchDetails[idx].shedLoadedBatches)) {
       dispatchDoc.orderDispatchDetails[idx].shedLoadedBatches = [];
     }
-    dispatchDoc.orderDispatchDetails[idx].shedLoadedBatches.push({
-      batchId: batchMeta.batchId || undefined,
-      batchNumber: batchMeta.batchNumber != null ? String(batchMeta.batchNumber) : "",
-      plants: plantsLoaded,
-      secondaryInwardId: batchMeta.secondaryInwardId || undefined,
-      pollyhouse: batchMeta.pollyhouse != null ? String(batchMeta.pollyhouse) : "",
-      loadedAt: new Date(),
-    });
+    for (const line of batchLines) {
+      dispatchDoc.orderDispatchDetails[idx].shedLoadedBatches.push({
+        batchId: line.batchId || undefined,
+        batchNumber: line.batchNumber != null ? String(line.batchNumber) : "",
+        plants: Math.max(0, Number(line.plants) || plantsLoaded),
+        secondaryInwardId: line.secondaryInwardId || undefined,
+        pollyhouse: line.pollyhouse != null ? String(line.pollyhouse) : "",
+        sowingDate: String(line.sowingDate || "").trim(),
+        loadedAt: new Date(),
+      });
+    }
   }
 
   if (persist !== false) {

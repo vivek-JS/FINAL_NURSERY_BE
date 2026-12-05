@@ -108,7 +108,7 @@ export async function parseLagwadMessageToPending(req, res) {
     if (!parsed.items.length) {
       return res.status(400).json({
         success: false,
-        message: "Could not find any lagwad shed rows (e.g. '1) पुरंदर' with R1 / R2 / R3)",
+        message: "Could not find lagwad rows. Use numbered sheds (1) पुरंदर) or Shade name with R1 / R2 / R3.",
       });
     }
     const items = await buildLagwadPendingItems(parsed);
