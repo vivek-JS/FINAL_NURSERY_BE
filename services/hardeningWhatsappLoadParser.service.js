@@ -525,6 +525,7 @@ export function formatLoadedVehicleReply({ transportId, groups, total, mode = "m
   const lines = [`TID ${transportId}`];
   if (mode === "menu") lines.push("गाडी लोड झाली आहे");
   else if (mode === "photo") lines.push("लोड पूर्ण");
+  else if (mode === "partial") lines.push("अजून भरायचे बाकी");
   else lines.push("लोड झाले");
   for (const group of groups || []) {
     if (!group?.sources?.length) continue;
@@ -541,6 +542,10 @@ export function formatLoadedVehicleReply({ transportId, groups, total, mode = "m
     lines.push("1) रोप कमी करणे");
     lines.push("2) रोप वाढवणे");
     lines.push("3) पूर्ण गाडी खाली करणे");
+  }
+  if (mode === "partial") {
+    lines.push("");
+    lines.push("बाकी variety भरा, किंवा reply Sowing");
   }
   if (mode === "photo") lines.push("फोटो सेव्ह झाला");
   if (mode === "done") lines.push("फोटो पाठवा");
@@ -627,24 +632,9 @@ export function parseLooseSowingDate(token) {
  *   Sowing
  * @returns {{ kind: 'sowing_list', plant: string, variety: string } | { kind: 'load', lines: Array } | null}
  */
-export function parseCrateFollowMessage(text) {
-  const raw = String(text || "").trim();
-  if (!raw || /\n{3,}/.test(raw)) return null;
-  if (/^(?:load|लोड|return|वापस|d|dispatch)\b/i.test(raw)) return null;
-  const ascii = clean(devanagariToAsciiDigits(raw));
-  if (!ascii) return null;
-
+function parseOneCrateFollowSegment(ascii) {
   const crates = parseCrateAndLooseReply(ascii);
-  if (crates) return { kind: "load", lines: [crates] };
-
-  const sowing = ascii.match(SOWING_LIST_RE);
-  if (sowing) {
-    const rest = clean(sowing[1] || "");
-    if (!rest) return { kind: "sowing_list", plant: "", variety: "" };
-    const split = splitPlantVariety(rest);
-    if (!split.variety && split.plant) return { kind: "sowing_list", plant: "", variety: split.plant };
-    return { kind: "sowing_list", plant: split.plant, variety: split.variety };
-  }
+  if (crates) return [crates];
 
   const marks = [];
   const re = plantWordPattern();
@@ -656,52 +646,61 @@ export function parseCrateFollowMessage(text) {
   if (!marks.length) {
     const shedOnly = parseShedBatchQtyLead(ascii);
     if (shedOnly && /^(?:RB|CB|SB)/i.test(shedOnly.batchNumber)) {
-      return {
-        kind: "load",
-        lines: [
-          {
-            plant: "",
-            variety: "",
-            batchNumber: shedOnly.batchNumber,
-            qty: shedOnly.qty,
-            picks: [],
-            shed: shedOnly.shed,
-            raw: ascii,
-          },
-        ],
-      };
+      return [
+        {
+          plant: "",
+          variety: "",
+          batchNumber: shedOnly.batchNumber,
+          qty: shedOnly.qty,
+          picks: [],
+          shed: shedOnly.shed,
+          nameHint: "",
+          raw: ascii,
+        },
+      ];
     }
+    return [];
   }
 
   const chunks = [];
-  if (!marks.length) {
-    chunks.push({ plant: "", text: ascii, qty: 0 });
-  } else {
-    let leadQty = 0;
-    let leadBatch = "";
-    let leadShed = "";
-    if (marks[0].index > 0) {
-      const lead = clean(ascii.slice(0, marks[0].index));
-      const onlyQty = lead.match(/^(\d+)\s*(?:रोपे|रोपं|plants?)?$/i);
-      const shedLead = parseShedBatchQtyLead(lead);
-      if (onlyQty) leadQty = toInt(onlyQty[1]);
-      else if (shedLead) {
-        leadQty = shedLead.qty;
-        leadBatch = shedLead.batchNumber;
-        leadShed = shedLead.shed;
-      } else if (lead) chunks.push({ plant: "", text: lead, qty: 0 });
+  let leadQty = 0;
+  let leadBatch = "";
+  let leadShed = "";
+  if (marks[0].index > 0) {
+    const lead = clean(ascii.slice(0, marks[0].index));
+    const onlyQty = lead.match(/^(\d+)\s*(?:रोपे|रोपं|plants?)?$/i);
+    const shedLead = parseShedBatchQtyLead(lead);
+    if (onlyQty) leadQty = toInt(onlyQty[1]);
+    else if (shedLead) {
+      leadQty = shedLead.qty;
+      leadBatch = shedLead.batchNumber;
+      leadShed = shedLead.shed;
+    } else if (lead) {
+      // "पन्हाळगड टरबुज …" — text before the plant is the shed.
+      leadShed = lead;
     }
-    for (let i = 0; i < marks.length; i++) {
-      const start = marks[i].index + marks[i].word.length;
-      const end = i + 1 < marks.length ? marks[i + 1].index : ascii.length;
-      chunks.push({
-        plant: marks[i].word,
-        text: clean(ascii.slice(start, end)),
-        qty: i === 0 ? leadQty : 0,
-        batchNumber: i === 0 ? leadBatch : "",
-        shed: i === 0 ? leadShed : "",
-      });
-    }
+  }
+  for (let i = 0; i < marks.length; i++) {
+    const start = marks[i].index + marks[i].word.length;
+    const end = i + 1 < marks.length ? marks[i + 1].index : ascii.length;
+    chunks.push({
+      plant: marks[i].word,
+      text: clean(ascii.slice(start, end)),
+      qty: i === 0 ? leadQty : 0,
+      batchNumber: i === 0 ? leadBatch : "",
+      shed: i === 0 ? leadShed : "",
+    });
+  }
+
+  // "... 7/11 विशाळगड पपई ..." — shed before the next plant sits on the previous chunk.
+  for (let i = 1; i < chunks.length; i++) {
+    if (chunks[i].shed) continue;
+    const match = chunks[i - 1].text.match(
+      /^(.*?)\s+(पन्हाळगड|पन्हालगड|पुरंदर|विशाळगड|विशालगड|कोंढाणा|कोंढाना|सलहेर|panhalgad|panhal|purandar|vishalgad|vishal|kondhana|kondh|salher)\s*$/i
+    );
+    if (!match) continue;
+    chunks[i - 1].text = clean(match[1]);
+    chunks[i].shed = clean(match[2]);
   }
 
   const lines = [];
@@ -711,6 +710,34 @@ export function parseCrateFollowMessage(text) {
       shed: chunk.shed,
     });
     if (line) lines.push(line);
+  }
+  return lines;
+}
+
+export function parseCrateFollowMessage(text) {
+  const raw = String(text || "").trim();
+  if (!raw || /\n{3,}/.test(raw)) return null;
+  if (/^(?:load|लोड|return|वापस|d|dispatch)\b/i.test(raw)) return null;
+  const ascii = clean(devanagariToAsciiDigits(raw));
+  if (!ascii) return null;
+
+  const sowing = ascii.match(SOWING_LIST_RE);
+  if (sowing) {
+    const rest = clean(sowing[1] || "");
+    if (!rest) return { kind: "sowing_list", plant: "", variety: "" };
+    const split = splitPlantVariety(rest);
+    if (!split.variety && split.plant) return { kind: "sowing_list", plant: "", variety: split.plant };
+    return { kind: "sowing_list", plant: split.plant, variety: split.variety };
+  }
+
+  // One message can load several varieties: comma or new line between them.
+  const segments = ascii
+    .split(/\n+|,(?=\s*(?:पन्हाळ|पन्हाल|पुरंदर|विशाळ|विशाल|कोंढ|सलहेर|टरब|पपई|केळ|banana|watermelon|papaya|muskmelon|[A-Za-z\u0900-\u097F]))/i)
+    .map((part) => clean(part))
+    .filter(Boolean);
+  const lines = [];
+  for (const segment of segments.length ? segments : [ascii]) {
+    lines.push(...parseOneCrateFollowSegment(segment));
   }
   if (!lines.length) return null;
   return { kind: "load", lines };
@@ -756,14 +783,17 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
   const picks = [];
   let batchNumber = "";
   let qty = Number(leadingQty) || 0;
+  let nameHint = "";
+  const banana = isBananaPlantName(plant);
 
   const batchWord = rest.match(BATCH_WORD_RE);
   if (batchWord) {
     batchNumber = clean(batchWord[1]);
     rest = clean(rest.replace(batchWord[0], " "));
   } else {
+    // Compact RB1811 / RB_12 — not a bare "RB" at the end of "Regular RB".
     const named = rest.match(SHED_BATCH_RE) || rest.match(BATCH_CODE_RE);
-    if (named) {
+    if (named && !/(?:^|\s)(?:regular|रेग्युलर)\s+RB\b/i.test(rest)) {
       batchNumber = clean(named[1]);
       rest = clean(rest.replace(named[0], " "));
     }
@@ -781,13 +811,19 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
       return " ";
     }
   );
+  // Date alone: "टरबुज प्रचंड 7/11" → that sowing, full remaining qty.
+  rest = rest.replace(/(\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?)(?=\s|$)/g, (date) => {
+    const dateIso = parseLooseSowingDate(date);
+    if (!dateIso) return date;
+    picks.push({ kind: "date", dateIso, qty: 0 });
+    return " ";
+  });
   rest = clean(rest);
 
-  // 1600 with a plant means RB 1600. CB and SB are used only when named.
-  // Numbered sowing replies such as "1 1200 2 1000" have no plant, so they stay picks.
   if (!batchNumber && extras.batchNumber) batchNumber = clean(extras.batchNumber);
 
-  if (!batchNumber && plant) {
+  // Banana: bare 1600 means RB 1600. Sowing crops: bare 1250 means plant count.
+  if (!batchNumber && plant && banana) {
     const bare = rest.match(/(?:^|\s)(\d{2,6})(?=\s|$)/);
     if (bare) {
       batchNumber = `RB ${bare[1]}`;
@@ -796,21 +832,39 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
   }
 
   if (!qty) {
-    const only = rest.match(/^(\d+)$/);
-    if (only && (plant || batchNumber)) {
-      qty = toInt(only[1]);
-      rest = "";
+    const only = rest.match(/^(.*?)(?:^|\s)(\d{2,6})\s*(?:रोपे|रोपं|plants?)?$/i);
+    if (only && (plant || batchNumber) && !banana) {
+      qty = toInt(only[2]);
+      rest = clean(only[1] || "");
+    } else {
+      const trailing = rest.match(/^(\d+)$/);
+      if (trailing && (plant || batchNumber)) {
+        qty = toInt(trailing[1]);
+        rest = "";
+      }
     }
   }
 
+  const stripped = stripFreshOld(rest);
+  if (stripped.hint) nameHint = stripped.hint;
+  rest = stripped.text;
+  // "Regular RB" / "Mini Jumbo" stays a sowing-name hint when no date qty was given.
+  if (!nameHint && /\b(?:regular|रेग्युलर|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old)\b/i.test(rest)) {
+    nameHint = rest;
+  }
+
   const variety = clean(rest.replace(/^\d+$/, ""));
-  if (!plant && !batchNumber && !picks.length) return null;
+  if (!plant && !batchNumber && !picks.length && !qty) return null;
+  if (qty > 0 && !picks.length && !batchNumber && plant && !banana) {
+    picks.push({ kind: "fifo", qty });
+  }
   return {
     plant,
     variety: variety && !/^\d+$/.test(variety) ? variety : "",
     batchNumber,
-    qty,
+    qty: batchNumber ? qty : picks.length ? 0 : qty,
     picks,
+    nameHint,
     shed: clean(extras.shed || ""),
     raw: clean(`${extras.shed || ""} ${extras.batchNumber || ""} ${plant} ${text}`),
   };

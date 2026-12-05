@@ -134,7 +134,10 @@ function pinQuotedSlip(msg) {
   const transportId = transportIdFromCrateSlip(quoted);
   if (!transportId) return;
   setSession(chatKeyOf(msg), {
-    type: /गाडी लोड झाली आहे/.test(quoted) ? "hardening_loaded_menu" : "hardening_crate_follow",
+    type:
+      /गाडी लोड झाली आहे/.test(quoted) && !/अजून भरायचे बाकी/.test(quoted)
+        ? "hardening_loaded_menu"
+        : "hardening_crate_follow",
     transportId,
     dispatchId: "",
   });
@@ -283,7 +286,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
       }
       if (opened.dispatchId) {
         const slip = await loadedVehicleSlip(opened.transportId, "menu");
-        if (slip.loaded) {
+        if (slip.fullyLoaded) {
           reply = slip.reply;
           setSession(chatJid, {
             type: "hardening_loaded_menu",
@@ -292,8 +295,10 @@ export async function handleHardeningLoadInboundMessage(msg) {
             lines: slip.lines,
           });
         } else {
+          reply = opened.reply;
+          if (slip.loaded) reply = `${slip.reply}\n\n${opened.reply}`;
           if (opened.sowingAllowed) {
-            reply = `${opened.reply}\n\nNext:\n26/11 1200 12/12 1300 ready 1200\nor reply Sowing`;
+            reply = `${reply}\n\nNext:\n26/11 1200 12/12 1300 ready 1200\nor reply Sowing`;
           }
           setSession(chatJid, {
             type: "hardening_crate_follow",

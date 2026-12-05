@@ -22,7 +22,10 @@ import {
   computeSecondaryDispatchEligibility,
   executeSecondaryVehicleLoad,
   findDispatchActiveByIdOrTransport,
+  isVehicleLoadCompleteByRows,
   pollyhouseMatchesFilter,
+  sumPlantsLoadedOnDispatch,
+  takePlantsFromOrdersFifo,
 } from "./secondaryVehicleLoad.service.js";
 import {
   executeSowBatchVehicleLoad,
@@ -227,13 +230,50 @@ function lineLabel(row, line) {
   return [line?.plant || row?.plantName, line?.variety || row?.subtypeName].filter(Boolean).join(" · ");
 }
 
+/** One sowing qty can cover several orders on the same variety — split FIFO. */
+function expandSelectionsAcrossOrders(selections, options) {
+  const orders = (options?.orders || [])
+    .map((order) => ({
+      orderId: String(order.orderId || ""),
+      rem: Math.max(0, Number(order.remainingOnVehicle) || 0),
+    }))
+    .filter((order) => order.orderId && order.rem > 0);
+  if (!orders.length) return { ok: false, note: "No order remaining on this vehicle", selections: [] };
+  const orderIds = orders.map((order) => order.orderId);
+  const remMap = new Map(orders.map((order) => [order.orderId, order.rem]));
+  const out = [];
+  for (const item of selections || []) {
+    const plants = Math.max(0, Math.floor(Number(item.plants ?? item.qty) || 0));
+    if (plants < 1 || !item.batchId) continue;
+    const preferred = String(item.orderId || "");
+    const ids =
+      preferred && remMap.has(preferred)
+        ? [preferred, ...orderIds.filter((id) => id !== preferred)]
+        : orderIds;
+    const leftNow = ids.reduce((sum, id) => sum + (Number(remMap.get(id)) || 0), 0);
+    const take = takePlantsFromOrdersFifo(plants, ids, remMap);
+    if (take.unassigned > 0) {
+      return {
+        ok: false,
+        note: `This variety needs only ${fmt(leftNow)} more plants on this vehicle`,
+        selections: [],
+      };
+    }
+    for (const part of take.allocations) {
+      out.push({ batchId: item.batchId, orderId: part.orderId, plants: part.plants });
+    }
+  }
+  if (!out.length) return { ok: false, note: "No sow selections", selections: [] };
+  return { ok: true, selections: out };
+}
+
 async function applySowingSelections(dispatchDoc, row, options, selections, remarks) {
-  const orderId = pickOrderId(options, selections.reduce((sum, item) => sum + item.plants, 0));
-  if (!orderId) return { ok: false, note: "No order remaining on this vehicle" };
+  const expanded = expandSelectionsAcrossOrders(selections, options);
+  if (!expanded.ok) return { ok: false, note: expanded.note };
   const result = await applySowSelections({
     dispatchId: dispatchDoc._id,
     plantRowIndex: row.plantRowIndex,
-    selections: selections.map((item) => ({ ...item, orderId: item.orderId || orderId })),
+    selections: expanded.selections,
     remarks,
   });
   return { ok: true, result };
@@ -384,6 +424,10 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
       notes.push(`❌ ${lineLabel(row, line)} — this crop needs a batch number`);
       continue;
     }
+    const rowNeed = Math.max(
+      0,
+      plantsOnDetail(dispatchDoc, row) - (loadedByRow.get(row.plantRowIndex) || 0)
+    );
     if (!line.picks?.length) {
       notes.push(`❌ ${lineLabel(row, line)} — send sowing dates, e.g. 26/11 1200, or reply Sowing`);
       continue;
@@ -396,13 +440,21 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
       notes.push(`❌ ${lineLabel(row, line)} — ${err?.message || err}`);
       continue;
     }
-    const batches = options.batches || [];
+    const batches = filterBatchesForLine(options.batches || [], {
+      ...line,
+      dateIso: line.picks.find((pick) => pick.dateIso)?.dateIso || "",
+    });
     const done = [];
     for (const pick of line.picks) {
       try {
+        const want = Math.max(0, Math.floor(Number(pick.qty) || 0)) || rowNeed;
+        if (want < 1) {
+          done.push("how many plants?");
+          continue;
+        }
         if (pick.kind === "ready") {
           const ready = batches.filter((batch) => isReadyBatch(batch) && (Number(batch.availablePlants ?? batch.freePlants) || 0) > 0);
-          const allocated = takeFromBatches(ready, pick.qty);
+          const allocated = takeFromBatches(ready, want);
           if (!allocated.ok) {
             done.push(`ready — ${allocated.note}`);
             continue;
@@ -414,11 +466,29 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
             allocated.selections,
             `WA ready ${line.raw || ""}`
           );
-          done.push(saved.ok ? `ready — ${fmt(pick.qty)}` : `ready — ${saved.note}`);
+          done.push(saved.ok ? `ready — ${fmt(want)}` : `ready — ${saved.note}`);
+          if (saved.ok) loadedByRow.set(row.plantRowIndex, (loadedByRow.get(row.plantRowIndex) || 0) + want);
+          continue;
+        }
+        if (pick.kind === "fifo") {
+          const allocated = takeFromBatches(batches, want);
+          if (!allocated.ok) {
+            done.push(allocated.note);
+            continue;
+          }
+          const saved = await applySowingSelections(
+            dispatchDoc,
+            row,
+            options,
+            allocated.selections,
+            `WA fifo ${line.raw || ""}`
+          );
+          done.push(saved.ok ? fmt(want) : saved.note);
+          if (saved.ok) loadedByRow.set(row.plantRowIndex, (loadedByRow.get(row.plantRowIndex) || 0) + want);
           continue;
         }
         const dated = batchesOnSowingDate(batches, pick.dateIso);
-        const allocated = takeFromBatches(dated, pick.qty);
+        const allocated = takeFromBatches(dated, want);
         if (!allocated.ok) {
           done.push(`${pick.dateIso.slice(8)}/${pick.dateIso.slice(5, 7)} — ${allocated.note}`);
           continue;
@@ -431,7 +501,8 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
           `WA sowing ${pick.dateIso} ${line.raw || ""}`
         );
         const label = `${pick.dateIso.slice(8)}/${pick.dateIso.slice(5, 7)}`;
-        done.push(saved.ok ? `${label} — ${fmt(pick.qty)}` : `${label} — ${saved.note}`);
+        done.push(saved.ok ? `${label} — ${fmt(want)}` : `${label} — ${saved.note}`);
+        if (saved.ok) loadedByRow.set(row.plantRowIndex, (loadedByRow.get(row.plantRowIndex) || 0) + want);
       } catch (err) {
         done.push(err?.message || String(err));
       }
@@ -565,8 +636,11 @@ export async function loadedVehicleSlip(transportId, mode = "menu") {
     });
   }
   const total = Number(totalPlants) || 0;
+  const loadedSums = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
+  const fullyLoaded = total > 0 && isVehicleLoadCompleteByRows(dispatchDoc, loadedSums);
   return {
     loaded: total > 0,
+    fullyLoaded,
     total,
     lines: slim,
     dispatchId: String(dispatchDoc._id),
@@ -575,7 +649,7 @@ export async function loadedVehicleSlip(transportId, mode = "menu") {
       transportId: dispatchDoc.transportId || transportId,
       groups: [...grouped.values()],
       total,
-      mode,
+      mode: fullyLoaded || mode === "photo" ? mode : "partial",
     }),
     reduceReply: formatReducePlantList(dispatchDoc.transportId || transportId, slim),
   };
@@ -772,12 +846,34 @@ function filterBatchesForLine(batches, line) {
   if (line.nameHint === "fresh") {
     const fresh = list.filter((b) => /^fresh$/i.test(String(b.sowingName || "")));
     if (fresh.length) list = fresh;
-  }
-  if (line.nameHint === "old") {
+  } else if (line.nameHint === "old") {
     const old = list.filter(
       (b) => b.oldBatch || /old|june|जुन/i.test(String(b.sowingName || ""))
     );
     if (old.length) list = old;
+  } else if (line.nameHint) {
+    const hinted = list.filter(
+      (b) =>
+        varietyLooseMatch(b.sowingName, line.nameHint) ||
+        varietyLooseMatch(line.nameHint, b.sowingName) ||
+        norm(b.sowingName).includes(norm(line.nameHint)) ||
+        norm(line.nameHint).includes(norm(b.sowingName))
+    );
+    if (hinted.length) list = hinted;
+  }
+  if (line.shed) {
+    const shed = list.filter(
+      (b) => !b.shedName || pollyhouseMatchesFilter(b.shedName, line.shed) || norm(b.shedName).includes(norm(line.shed))
+    );
+    if (shed.length) list = shed;
+  }
+  if (line.variety) {
+    const named = list.filter(
+      (b) =>
+        varietyLooseMatch(b.sowingName, line.variety) ||
+        (b.sowingName && norm(line.variety).includes(norm(b.sowingName)))
+    );
+    if (named.length) list = named;
   }
   return list.filter((b) => (Number(b.availablePlants) || 0) > 0 || (Number(b.freePlants) || 0) > 0);
 }
@@ -953,15 +1049,20 @@ export async function resolveLoadLine(dispatchDoc, plantRows, line) {
  * Apply user sow picks to a previously asked line.
  */
 export async function applyLoadLinePicks({ dispatchDoc, plantRowIndex, picks, line, orderId }) {
-  const selections = picks.map((p) => ({
-    orderId: p.orderId || orderId,
-    batchId: p.batchId,
-    plants: p.qty,
-  }));
+  const options = await listSowBatchOptionsForDispatch(dispatchDoc._id, plantRowIndex);
+  const expanded = expandSelectionsAcrossOrders(
+    (picks || []).map((p) => ({
+      orderId: p.orderId || orderId,
+      batchId: p.batchId,
+      plants: p.qty,
+    })),
+    options
+  );
+  if (!expanded.ok) throw new Error(expanded.note || "No sow selections");
   const result = await applySowSelections({
     dispatchId: dispatchDoc._id,
     plantRowIndex,
-    selections,
+    selections: expanded.selections,
     remarks: `WA LOAD pick ${line?.rawLine || ""}`,
   });
   return {

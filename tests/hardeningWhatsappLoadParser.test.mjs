@@ -153,6 +153,45 @@ test("D 1482 with the shed line under it is a direct load", () => {
   assert.equal(parseDirectDispatchLoad("D 1482\nSowing").kind, "sowing_list");
 });
 
+test("shed plant variety date or qty loads one or two varieties", () => {
+  const one = parseCrateFollowMessage("पन्हाळगड टरबुज प्रचंड 7/11");
+  assert.equal(one.lines.length, 1);
+  assert.equal(one.lines[0].shed, "पन्हाळगड");
+  assert.equal(one.lines[0].plant, "टरबुज");
+  assert.equal(one.lines[0].variety, "प्रचंड");
+  assert.equal(one.lines[0].picks[0].kind, "date");
+  assert.equal(one.lines[0].picks[0].dateIso.slice(5), "11-07");
+  assert.equal(one.lines[0].picks[0].qty, 0);
+
+  const qty = parseCrateFollowMessage("विशाळगड पपई 15-नंबर Regular 1250");
+  assert.equal(qty.lines[0].shed, "विशाळगड");
+  assert.equal(qty.lines[0].plant, "पपई");
+  assert.equal(qty.lines[0].picks[0].kind, "fifo");
+  assert.equal(qty.lines[0].picks[0].qty, 1250);
+  assert.match(qty.lines[0].variety, /15-नंबर/i);
+  assert.match(qty.lines[0].nameHint || qty.lines[0].variety, /regular/i);
+
+  const named = parseCrateFollowMessage("विशाळगड पपई 15-नंबर Regular RB 9/10");
+  assert.equal(named.lines[0].picks[0].kind, "date");
+  assert.equal(named.lines[0].picks[0].dateIso.slice(5), "10-09");
+  assert.equal(named.lines[0].batchNumber, "");
+
+  const two = parseCrateFollowMessage(
+    "पन्हाळगड टरबुज प्रचंड 7/11 , विशाळगड पपई 15-नंबर Regular RB 1250"
+  );
+  assert.equal(two.lines.length, 2);
+  assert.equal(two.lines[0].shed, "पन्हाळगड");
+  assert.equal(two.lines[0].picks[0].dateIso.slice(5), "11-07");
+  assert.equal(two.lines[1].shed, "विशाळगड");
+  assert.equal(two.lines[1].picks[0].qty, 1250);
+
+  const stacked = parseCrateFollowMessage(
+    "पन्हाळगड टरबुज प्रचंड 7/11\nविशाळगड पपई 15-नंबर Regular RB 1250"
+  );
+  assert.equal(stacked.lines.length, 2);
+  assert.equal(stacked.lines[1].picks[0].qty, 1250);
+});
+
 test("variety-wise crates reply groups full and partial crates", () => {
   const text = formatVarietyCratesReply("1215", [
     {
