@@ -278,35 +278,20 @@ export async function handleHardeningLoadInboundMessage(msg) {
     const crateQuery = parseDispatchCratesQuery(text);
     if (crateQuery) {
       const opened = await replyDispatchVarietyCrates(crateQuery.transportId);
-      let reply = opened.reply;
       if (opened.dispatchId && String(opened.transportStatus || "").toUpperCase() === "CANCELLED") {
         clearSession(chatJid);
         await replyChat(msg, `${opened.reply}\n\nही गाडी कॅन्सल आहे.\nभरायची नाही.`);
         return { handled: true, reason: "dispatch_cancelled", transportId: crateQuery.transportId };
       }
       if (opened.dispatchId) {
-        const slip = await loadedVehicleSlip(opened.transportId, "menu");
-        if (slip.fullyLoaded) {
-          reply = slip.reply;
+        if (opened.loadState === "full") {
           setSession(chatJid, {
             type: "hardening_loaded_menu",
-            transportId: slip.transportId,
-            dispatchId: slip.dispatchId,
-            lines: slip.lines,
-          });
-        } else if (slip.loaded) {
-          // Partial: only what is already on the vehicle (e.g. Pandurang), not the full crate slip.
-          reply = slip.reply;
-          setSession(chatJid, {
-            type: "hardening_crate_follow",
             transportId: opened.transportId,
             dispatchId: opened.dispatchId,
+            lines: opened.lines || [],
           });
         } else {
-          reply = opened.reply;
-          if (opened.sowingAllowed) {
-            reply = `${reply}\n\nNext:\n26/11 1200 12/12 1300 ready 1200\nor reply Sowing`;
-          }
           setSession(chatJid, {
             type: "hardening_crate_follow",
             transportId: opened.transportId,
@@ -314,7 +299,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
           });
         }
       }
-      await replyChat(msg, reply);
+      await replyChat(msg, opened.reply);
       return { handled: true, reason: "dispatch_crates", transportId: crateQuery.transportId };
     }
   }

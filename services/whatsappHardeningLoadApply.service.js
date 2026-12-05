@@ -150,7 +150,7 @@ async function plantRowsForDispatch(dispatchDoc) {
 }
 
 /**
- * "D 1215" reply: crates on this transport, grouped by variety.
+ * "D 1215" reply: empty = full crate slip; partial = loaded + remaining; full = loaded menu.
  */
 export async function replyDispatchVarietyCrates(transportId) {
   const id = String(transportId || "").trim();
@@ -167,8 +167,47 @@ export async function replyDispatchVarietyCrates(transportId) {
         .lean()
     : [];
   const byId = new Map(plants.map((p) => [String(p._id), p]));
-  const grouped = new Map();
+  const plantRows = await plantRowsForDispatch(dispatchDoc);
+  const loadedSums = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
+  const slip = await loadedVehicleSlip(String(dispatchDoc.transportId || id), "menu");
+  const openSowingRows = plantRows.filter((row) => {
+    if (!row.sowingAllowed) return false;
+    const need = plantsOnDetail(dispatchDoc, row);
+    const loaded = Number(loadedSums.byRow?.get(row.plantRowIndex) || 0);
+    return need > 0 && need - loaded > Math.floor(need * 0.02);
+  });
 
+  if (slip.fullyLoaded) {
+    return {
+      reply: slip.reply,
+      dispatchId: String(dispatchDoc._id),
+      transportId: String(dispatchDoc.transportId || id),
+      transportStatus: String(dispatchDoc.transportStatus || ""),
+      vehicleName: String(dispatchDoc.vehicleName || ""),
+      sowingAllowed: false,
+      loadState: "full",
+      lines: slip.lines,
+      loaded: true,
+      fullyLoaded: true,
+    };
+  }
+
+  if (slip.loaded) {
+    return {
+      reply: slip.reply,
+      dispatchId: String(dispatchDoc._id),
+      transportId: String(dispatchDoc.transportId || id),
+      transportStatus: String(dispatchDoc.transportStatus || ""),
+      vehicleName: String(dispatchDoc.vehicleName || ""),
+      sowingAllowed: openSowingRows.length > 0,
+      loadState: "partial",
+      lines: slip.lines,
+      loaded: true,
+      fullyLoaded: false,
+    };
+  }
+
+  const grouped = new Map();
   for (const row of details) {
     const cms = byId.get(String(row.plantId || ""));
     const st = (cms?.subtypes || []).find((x) => String(x._id) === String(row.subTypeId));
@@ -187,16 +226,30 @@ export async function replyDispatchVarietyCrates(transportId) {
     grouped.set(key, cur);
   }
 
+  const driverName = String(dispatchDoc.driverName || "").trim();
+  const driverMobile = String(dispatchDoc.driverMobile || "").trim();
+  let reply = formatVarietyCratesReply(String(dispatchDoc.transportId || id), [...grouped.values()], {
+    vehicleNumber: dispatchDoc.vehicleNumber || "",
+    driverName:
+      driverMobile && driverName && !driverName.includes(driverMobile)
+        ? `${driverName} (${driverMobile})`
+        : driverName || driverMobile,
+  });
+  const sowingAllowed = openSowingRows.length > 0;
+  if (sowingAllowed) {
+    reply = `${reply}\n\nNext:\n26/11 1200 12/12 1300 ready 1200\nor reply Sowing`;
+  }
+
   return {
-    reply: formatVarietyCratesReply(String(dispatchDoc.transportId || id), [...grouped.values()], {
-      vehicleNumber: dispatchDoc.vehicleNumber || "",
-      driverName: dispatchDoc.driverName || "",
-    }),
+    reply,
     dispatchId: String(dispatchDoc._id),
     transportId: String(dispatchDoc.transportId || id),
     transportStatus: String(dispatchDoc.transportStatus || ""),
     vehicleName: String(dispatchDoc.vehicleName || ""),
-    sowingAllowed: details.length > 0 && details.every((row) => Boolean(byId.get(String(row.plantId || ""))?.sowingAllowed)),
+    sowingAllowed,
+    loadState: "empty",
+    loaded: false,
+    fullyLoaded: false,
   };
 }
 
@@ -539,16 +592,20 @@ function takeFromBatches(batches, qty) {
   return { ok: true, selections };
 }
 
-/** Active sowings on this vehicle, numbered, with plants still left. */
+/** Active sowings for varieties still short on this vehicle. */
 export async function listDispatchActiveSowings({ transportId, plant = "", variety = "" }) {
   const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
   if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}`, candidates: [] };
   if (vehicleIsCancelled(dispatchDoc)) return { reply: cancelledFillReply(dispatchDoc), candidates: [] };
   const plantRows = await plantRowsForDispatch(dispatchDoc);
+  const loadedSums = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
   const candidates = [];
 
   for (const row of plantRows) {
     if (!row.sowingAllowed) continue;
+    const need = plantsOnDetail(dispatchDoc, row);
+    const loaded = Number(loadedSums.byRow?.get(row.plantRowIndex) || 0);
+    if (need < 1 || need - loaded <= Math.floor(need * 0.02)) continue;
     const plantOk = !plant || namesLooseMatch(row.plantName, plant) || namesLooseMatch(row.subtypeName, plant);
     const varietyOk = !variety || varietyLooseMatch(row.subtypeName, variety) || varietyLooseMatch(row.plantName, variety);
     if (!plantOk || !varietyOk) continue;
@@ -573,12 +630,15 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
   }
 
   if (!candidates.length) {
-    return { reply: `TID ${dispatchDoc.transportId}\nNo active sowing with plants left.`, candidates: [] };
+    return {
+      reply: `TID ${dispatchDoc.transportId}\nNo remaining sowing to load on this vehicle.`,
+      candidates: [],
+    };
   }
   return {
     reply: [
       `TID ${dispatchDoc.transportId}`,
-      "Active sowings",
+      "Remaining sowings",
       ...candidates.map((item) => `${item.index}) ${item.label} — ${fmt(item.available)} left`),
       "",
       "Reply 1 1200 2 1000",
