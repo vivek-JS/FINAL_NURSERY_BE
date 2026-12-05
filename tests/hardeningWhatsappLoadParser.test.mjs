@@ -10,6 +10,7 @@ import {
   parseLoadEditReply,
   extractBatchFromBlob,
   formatLoadedVehicleReply,
+  formatPartialVehicleStatusReply,
   formatVarietyCratesReply,
   parseCancelDispatchCommand,
   parseCrateFollowMessage,
@@ -253,6 +254,36 @@ test("after crates: banana batch, sowing dates, ready, and Sowing", () => {
   assert.equal(parseCrateFollowMessage("Sowing प्रचंड").variety, "प्रचंड");
   assert.equal(parseCrateFollowMessage("1 1200 2 1000"), null);
   assert.equal(parseCrateFollowMessage("D 1215"), null);
+});
+
+test("partial vehicle shows loaded and remaining blocks", () => {
+  const text = formatPartialVehicleStatusReply({
+    transportId: "1479",
+    vehicleNumber: "MH19CY4382",
+    driverName: "Ananda Rathod (8080504160)",
+    loadedGroups: [{ plant: "Papaya / Pandurang", sources: [{ label: "ready", plants: 1250 }] }],
+    loadedTotal: 1250,
+    remainingRows: [
+      {
+        plant: "Watermelon",
+        variety: "Prachand",
+        pieces: [
+          { cavityName: "126 Cavity", crates: 83, plants: 10458 },
+          { cavityName: "126 Cavity", crates: 1, plants: 42 },
+        ],
+      },
+    ],
+  });
+  assert.match(text, /^TID 1479/);
+  assert.match(text, /गाडी पूर्ण लोड नाही/);
+  assert.match(text, /लोड झालेले/);
+  assert.match(text, /Papaya \/ Pandurang/);
+  assert.match(text, /ready — 1,250/);
+  assert.match(text, /एकूण loaded 1,250 रोपे/);
+  assert.match(text, /लोड बाकी/);
+  assert.match(text, /\*Watermelon · Prachand\*/);
+  assert.match(text, /\*10,500 plants\*/);
+  assert.match(text, /बाकी भरा/);
 });
 
 test("loaded vehicle slip and menu choices", () => {

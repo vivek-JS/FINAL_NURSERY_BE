@@ -9,6 +9,7 @@ import WhatsAppHardeningLoadPending from "../models/whatsappHardeningLoadPending
 import {
   datesMatchLoose,
   formatLoadedVehicleReply,
+  formatPartialVehicleStatusReply,
   formatReducePlantList,
   formatVarietyCratesReply,
   isBananaPlantName,
@@ -638,6 +639,42 @@ export async function loadedVehicleSlip(transportId, mode = "menu") {
   const total = Number(totalPlants) || 0;
   const loadedSums = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
   const fullyLoaded = total > 0 && isVehicleLoadCompleteByRows(dispatchDoc, loadedSums);
+  let reply = formatLoadedVehicleReply({
+    transportId: dispatchDoc.transportId || transportId,
+    groups: [...grouped.values()],
+    total,
+    mode: fullyLoaded || mode === "photo" ? mode : "partial",
+  });
+  if (total > 0 && !fullyLoaded && mode !== "photo") {
+    const remainingRows = [];
+    for (const row of plantRows) {
+      const need = plantsOnDetail(dispatchDoc, row);
+      const loaded = Number(loadedSums.byRow?.get(row.plantRowIndex) || 0);
+      const left = need - loaded;
+      if (need < 1 || left <= Math.floor(need * 0.02)) continue;
+      const detail = (dispatchDoc.plantsDetails || [])[row.plantRowIndex];
+      let pieces = piecesFromCrates(detail?.crates);
+      if (!pieces.length && need > 0) pieces = [{ cavityName: "", crates: 0, plants: need }];
+      remainingRows.push({
+        plant: row.plantName,
+        variety: row.subtypeName,
+        pieces: loaded > 0 ? piecesForRemainingPlants(pieces, left) : pieces,
+      });
+    }
+    const driverName = String(dispatchDoc.driverName || "").trim();
+    const driverMobile = String(dispatchDoc.driverMobile || "").trim();
+    reply = formatPartialVehicleStatusReply({
+      transportId: dispatchDoc.transportId || transportId,
+      vehicleNumber: dispatchDoc.vehicleNumber || "",
+      driverName:
+        driverMobile && driverName && !driverName.includes(driverMobile)
+          ? `${driverName} (${driverMobile})`
+          : driverName || driverMobile,
+      loadedGroups: [...grouped.values()],
+      loadedTotal: total,
+      remainingRows,
+    });
+  }
   return {
     loaded: total > 0,
     fullyLoaded,
@@ -645,14 +682,30 @@ export async function loadedVehicleSlip(transportId, mode = "menu") {
     lines: slim,
     dispatchId: String(dispatchDoc._id),
     transportId: String(dispatchDoc.transportId || transportId),
-    reply: formatLoadedVehicleReply({
-      transportId: dispatchDoc.transportId || transportId,
-      groups: [...grouped.values()],
-      total,
-      mode: fullyLoaded || mode === "photo" ? mode : "partial",
-    }),
+    reply,
     reduceReply: formatReducePlantList(dispatchDoc.transportId || transportId, slim),
   };
+}
+
+function piecesForRemainingPlants(pieces, leftPlants) {
+  const total = (pieces || []).reduce((sum, piece) => sum + (Number(piece.plants) || 0), 0);
+  const left = Math.max(0, Math.floor(Number(leftPlants) || 0));
+  if (left >= total) return pieces;
+  const per = Math.max(
+    0,
+    ...(pieces || []).map((piece) => {
+      const crates = Number(piece.crates) || 0;
+      const plants = Number(piece.plants) || 0;
+      return crates > 0 && plants > 0 ? Math.round(plants / crates) : 0;
+    })
+  );
+  if (per < 1) return [{ cavityName: "", crates: 0, plants: left }];
+  const full = Math.floor(left / per);
+  const loose = left % per;
+  const out = [];
+  if (full > 0) out.push({ cavityName: "", crates: full, plants: full * per });
+  if (loose > 0) out.push({ cavityName: "", crates: 1, plants: loose });
+  return out;
 }
 
 async function notifyAdminsOfHardeningLoad(dispatchDoc) {
