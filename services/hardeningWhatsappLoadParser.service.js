@@ -650,9 +650,9 @@ const BATCH_CODE_RE = /(?:^|\s)(RB[_\-]?\d{3,6}|R\d{2,6})(?=\s|$)/i;
 /** Shed batch names: "RB Mix", "RB मिक्स", "RB 1811", "RB1811", "RB_12". "RB15" stays a variety. */
 const SHED_BATCH_RE =
   /(?:^|\s)((?:RB|CB|SB)(?:\s+|[_-])?(?:mix|मिक्स)|(?:RB|CB|SB)\d{3,6}|(?:RB|CB|SB)(?:\s+|[_-])\d{2,6})(?=\s|$)/i;
-/** "पुरंदर RB1811 3300 रोपे" before the plant name. */
+/** "पुरंदर RB1811 3300" or bare "पुरंदर 1600 200" (digits → RB). */
 const SHED_BATCH_QTY_RE =
-  /^(.+?)\s+((?:RB|CB|SB)(?:\s+|[_-])?(?:mix|मिक्स)|(?:RB|CB|SB)\d{3,6}|(?:RB|CB|SB)(?:\s+|[_-])\d{2,6})\s+(\d+)\s*(?:रोपे|रोपं|plants?)?$/i;
+  /^(.+?)\s+((?:RB|CB|SB)(?:\s+|[_-])?(?:mix|मिक्स)|(?:RB|CB|SB)\d{3,6}|(?:RB|CB|SB)(?:\s+|[_-])\d{2,6}|(\d{2,6}))\s+(\d+)\s*(?:रोपे|रोपं|plants?)?$/i;
 
 function plantWordPattern() {
   const words = PLANT_WORDS.flat().slice().sort((a, b) => b.length - a.length);
@@ -821,9 +821,11 @@ function parseShedBatchQtyLead(lead) {
   const match = clean(lead).match(SHED_BATCH_QTY_RE);
   if (!match) return null;
   const shed = clean(match[1]);
-  const batchNumber = clean(match[2]);
-  const qty = toInt(match[3]);
+  let batchNumber = clean(match[2]);
+  const qty = toInt(match[4]);
   if (!shed || !batchNumber || qty < 1) return null;
+  // Bare "पुरंदर 1600 200" → RB 1600
+  if (/^\d{2,6}$/.test(batchNumber)) batchNumber = `RB ${batchNumber}`;
   return { shed, batchNumber, qty };
 }
 

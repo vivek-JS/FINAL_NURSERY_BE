@@ -71,6 +71,12 @@ import {
   rejectWhatsAppHardeningPending,
 } from "../controllers/whatsappHardeningLoadPending.controller.js";
 import {
+  getWhatsAppUnlinkedShedLoadOne,
+  getWhatsAppUnlinkedShedLoads,
+  postCancelUnlinkedShedLoad,
+  postLinkUnlinkedShedLoadToInstant,
+} from "../controllers/whatsappUnlinkedShedLoad.controller.js";
+import {
   postAssignVehicleDispatch,
   requireOwnAssignedDispatch,
 } from "../controllers/dispatchAssignment.controller.js";
@@ -170,6 +176,10 @@ router.get("/whatsapp-hardening-pending", getWhatsAppHardeningPending);
 router.post("/whatsapp-hardening-pending/parse-message", parseHardeningMessageToPending);
 router.post("/whatsapp-hardening-pending/:id/approve", approveWhatsAppHardeningPending);
 router.post("/whatsapp-hardening-pending/:id/reject", rejectWhatsAppHardeningPending);
+router.get("/whatsapp-unlinked-shed-loads", getWhatsAppUnlinkedShedLoads);
+router.get("/whatsapp-unlinked-shed-loads/:id", getWhatsAppUnlinkedShedLoadOne);
+router.post("/whatsapp-unlinked-shed-loads/link-instant", postLinkUnlinkedShedLoadToInstant);
+router.post("/whatsapp-unlinked-shed-loads/:id/cancel", postCancelUnlinkedShedLoad);
 router.post(
   "/secondary/acknowledge-primary-outward/:batchId/:primaryOutwardId",
   acknowledgePrimaryOutwardForSecondary

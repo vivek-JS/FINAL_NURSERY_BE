@@ -39,6 +39,7 @@ import { returnPlantsFromVehicle } from "./secondaryVehicleReturn.service.js";
 import { getAdminNumbersFromEnv } from "./whatsappAlertService.js";
 import { sendWhatsAppText } from "./whatsapp/transport.js";
 import { normalizePhoneForWhitelist } from "../utils/agriLoadLinkSigner.js";
+import { createUnlinkedShedLoadFromWhatsapp } from "./whatsappUnlinkedShedLoad.service.js";
 
 /** chatKey → session object */
 const sessions = new Map();
@@ -325,6 +326,21 @@ export async function handleHardeningLoadInboundMessage(msg) {
     return handleAckEdit(msg, session, parseLoadEditReply(text));
   }
 
+  // 2b) No D / no active vehicle session → save unlinked shed/sowing entry
+  if (text || msg.type === "image") {
+    const sessionNow = getSession(chatJid);
+    const hasVehicleSession =
+      sessionNow &&
+      ["hardening_crate_follow", "hardening_sowing_menu", "hardening_loaded_menu", "hardening_loaded_reduce", "hardening_last_ack", "hardening_ack_edit_pick"].includes(
+        sessionNow.type
+      ) &&
+      sessionNow.transportId;
+    if (!hasVehicleSession) {
+      const unlinkedHandled = await handleUnlinkedShedLoadMessage(msg, text, senderPhone);
+      if (unlinkedHandled?.handled) return unlinkedHandled;
+    }
+  }
+
   if (!text) return { handled: false, reason: "empty" };
 
   // 3) List stock — all active Fresh/Old sowings for a variety (e.g. प्रचंड)
@@ -602,6 +618,17 @@ async function handleCrateFollowText(msg, session, text) {
 async function handleSessionReply(msg, session, text) {
   const chatJid = chatKeyOf(msg);
 
+  if (session.type === "hardening_ack_edit_pick") {
+    const pick = parseSowingPickReply(text);
+    const index = pick?.mode === "single" ? pick.index : null;
+    if (!index || index < 1) {
+      await replyChat(msg, "Reply with the line number (e.g. 1)");
+      return { handled: true, reason: "ack_edit_need_line" };
+    }
+    const edit = { ...(session.pendingEdit || {}), lineIndex: index };
+    return handleAckEdit(msg, session, edit, { fromPick: true });
+  }
+
   if (session.type === "hardening_loaded_menu" || session.type === "hardening_loaded_reduce") {
     const loaded = await handleLoadedMenuText(msg, session, text);
     if (loaded?.handled) return loaded;
@@ -837,7 +864,7 @@ async function advanceSowCloseQueue(msg, session) {
   });
 }
 
-async function handleAckEdit(msg, ack, edit) {
+async function handleAckEdit(msg, ack, edit, opts = {}) {
   const chatJid = chatKeyOf(msg);
   const transportId = ack.transportId;
   try {
@@ -852,7 +879,6 @@ async function handleAckEdit(msg, ack, edit) {
         await replyChat(msg, "Nothing loaded to cancel.");
         return { handled: true };
       }
-      // Unload all lines (cap safety: one-by-one)
       for (const line of lines) {
         await unloadForEdit({
           dispatchId: dispatchDoc._id,
@@ -871,56 +897,175 @@ async function handleAckEdit(msg, ack, edit) {
       return { handled: true };
     }
 
-    let target = lines[0];
-    if (lines.length > 1 && edit.hint) {
-      const hint = edit.hint.toLowerCase();
+    let target = null;
+    if (edit.lineIndex != null) {
+      target = lines[Number(edit.lineIndex) - 1] || null;
+      if (!target) {
+        await replyChat(msg, `❌ No line ${edit.lineIndex}`);
+        return { handled: true };
+      }
+    } else if (lines.length === 1) {
+      target = lines[0];
+    } else if (edit.hint) {
+      const hint = String(edit.hint || "").toLowerCase();
+      const digits = hint.replace(/\D/g, "");
       const hit = lines.find(
         (l) =>
-          String(l.sowingDate || "").includes(hint.replace(/\D/g, "").slice(0, 4)) ||
-          String(l.batchNumber || "").toLowerCase().includes(hint) ||
-          String(l.pollyhouse || "").toLowerCase().includes(hint)
+          (digits && String(l.sowingDate || "").replace(/\D/g, "").includes(digits.slice(0, 4))) ||
+          String(l.batchNumber || "")
+            .toLowerCase()
+            .includes(hint) ||
+          String(l.pollyhouse || "")
+            .toLowerCase()
+            .includes(hint) ||
+          String(l.subtypeName || l.plantName || "")
+            .toLowerCase()
+            .includes(hint)
       );
       if (hit) target = hit;
-      else if (lines.length > 1) {
-        await replyChat(
-          msg,
-          [
-            "⏳ Which loaded line?",
-            ...lines.map(
-              (l, i) =>
-                `${i + 1}) ${l.pollyhouse || ""} ${l.sowingDate || l.batchNumber || l.secondaryOutwardId} — ${fmt(l.plants)}`
-            ),
-            "Reply with line number first, or include variety/date in edit.",
-          ].join("\n")
-        );
-        return { handled: true, reason: "ambiguous_edit" };
-      }
+    }
+
+    if (!target) {
+      setSession(chatJid, {
+        type: "hardening_ack_edit_pick",
+        transportId,
+        dispatchId: String(dispatchDoc._id),
+        pendingEdit: { action: edit.action, qty: edit.qty, hint: edit.hint || "" },
+        lines,
+      });
+      await replyChat(
+        msg,
+        [
+          "⏳ Which loaded line?",
+          ...lines.map(
+            (l, i) =>
+              `${i + 1}) ${l.pollyhouse || ""} ${l.sowingDate || l.batchNumber || l.secondaryOutwardId} — ${fmt(l.plants)}`
+          ),
+          "Reply with line number (e.g. 1)",
+        ].join("\n")
+      );
+      return { handled: true, reason: "ambiguous_edit" };
     }
 
     if (edit.action === "reduce") {
-      const qty = Math.min(edit.qty, target.plants);
+      const qty = Math.min(Math.floor(Number(edit.qty) || 0), target.plants);
+      if (qty < 1) {
+        await replyChat(msg, "❌ Enter how many to reduce");
+        return { handled: true };
+      }
       await unloadForEdit({
         dispatchId: dispatchDoc._id,
         secondaryOutwardId: target.secondaryOutwardId,
         batchId: target.batchId,
         plants: qty,
       });
+      setSession(chatJid, {
+        type: "hardening_last_ack",
+        transportId,
+        dispatchId: String(dispatchDoc._id),
+        kind: "load",
+      });
       await replyChat(msg, `✅ ${fmt(qty)} कमी — TID ${transportId}`);
-      return { handled: true };
+      return { handled: true, reason: opts.fromPick ? "ack_edit_reduce_picked" : "ack_edit_reduce" };
     }
 
     if (edit.action === "increase") {
-      await replyChat(
-        msg,
-        `वाजा (+${fmt(edit.qty)}) — send a new LOAD line for TID ${transportId} with the extra qty (safer than silent re-pick).`
-      );
-      return { handled: true };
+      const qty = Math.floor(Number(edit.qty) || 0);
+      if (qty < 1) {
+        await replyChat(msg, "❌ Enter how many to add");
+        return { handled: true };
+      }
+      const loadLine = {
+        plant: target.plantName || "",
+        variety: target.subtypeName || "",
+        batchNumber: target.batchNumber || "",
+        qty,
+        picks: target.sowingDate
+          ? [{ kind: "date", dateIso: target.sowingDate, qty }]
+          : [],
+        shed: target.pollyhouse || "",
+        nameHint: "",
+        raw: `edit +${qty}`,
+      };
+      if (!loadLine.batchNumber && !loadLine.picks.length) {
+        await replyChat(
+          msg,
+          `TID ${transportId}\n❌ Cannot auto-add — reply with shed/batch or sowing line`
+        );
+        setSession(chatJid, {
+          type: "hardening_crate_follow",
+          transportId,
+          dispatchId: String(dispatchDoc._id),
+        });
+        return { handled: true, reason: "ack_edit_increase_manual" };
+      }
+      const applied = await applyCrateFollowLoad({
+        transportId,
+        lines: [loadLine],
+      });
+      setSession(chatJid, {
+        type: "hardening_last_ack",
+        transportId,
+        dispatchId: String(dispatchDoc._id),
+        kind: "load",
+      });
+      await replyChat(msg, `✅ ${fmt(qty)} वाजा — TID ${transportId}\n${applied.reply || ""}`.trim());
+      return { handled: true, reason: opts.fromPick ? "ack_edit_increase_picked" : "ack_edit_increase" };
     }
   } catch (err) {
     await replyChat(msg, `❌ ${err?.message || err}`);
     return { handled: true };
   }
   return { handled: false };
+}
+
+async function handleUnlinkedShedLoadMessage(msg, text, senderPhone) {
+  const chatJid = chatKeyOf(msg);
+  const body = String(text || msg.caption || "").trim();
+  if (!body && msg.type !== "image") return { handled: false };
+
+  const parsed = body ? parseCrateFollowMessage(body) : null;
+  if (!parsed || parsed.kind !== "load" || !parsed.lines?.length) {
+    return { handled: false };
+  }
+
+  try {
+    let photoBuffer = null;
+    if (msg.type === "image" && typeof msg.downloadMedia === "function") {
+      const media = await msg.downloadMedia();
+      photoBuffer = media?.buffer || null;
+    }
+    const saved = [];
+    for (const line of parsed.lines) {
+      const doc = await createUnlinkedShedLoadFromWhatsapp({
+        line,
+        rawMessage: body,
+        chatJid,
+        senderPhone: senderPhone || "",
+        whatsappMessageId: String(msg.id?._serialized || msg.id?.id || msg.id || "").trim(),
+        photoBuffer,
+      });
+      saved.push(doc);
+      photoBuffer = null; // attach photo only to first line
+    }
+    const first = saved[0];
+    const label = [first.shed, first.batchNumber || first.sowingDate, first.plant, first.variety]
+      .filter(Boolean)
+      .join(" ");
+    await replyChat(
+      msg,
+      [
+        "✅ Saved (not on a vehicle)",
+        label || body,
+        `${fmt(first.qty)} plants`,
+        "Office can link on Instant Add Order",
+      ].join("\n")
+    );
+    return { handled: true, reason: "unlinked_shed_load", id: String(first._id) };
+  } catch (err) {
+    await replyChat(msg, `❌ ${err?.message || err}`);
+    return { handled: true, reason: "unlinked_shed_load_error" };
+  }
 }
 
 // Fix mistaken import — apply file doesn't export returnPlantsFromVehicleViaPick

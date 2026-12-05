@@ -1,0 +1,166 @@
+import mongoose from "mongoose";
+import AppError from "../utility/appError.js";
+import WhatsAppUnlinkedShedLoad from "../models/whatsappUnlinkedShedLoad.model.js";
+import Order from "../models/order.model.js";
+import { uploadVehicleLoadPhotoFiles } from "./vehicleLoadPhotos.service.js";
+import { ensureInstantPickupDispatch } from "./instantPickupDispatch.service.js";
+import { findDispatchActiveByIdOrTransport } from "./secondaryVehicleLoad.service.js";
+import { completeInstantOrderFromUnlinked } from "./whatsappUnlinkedShedLoadComplete.service.js";
+
+function toQty(v) {
+  return Math.max(0, Math.floor(Number(v) || 0));
+}
+
+/**
+ * Save a no-D WhatsApp load line (no stock move).
+ */
+export async function createUnlinkedShedLoadFromWhatsapp({
+  line,
+  rawMessage,
+  chatJid,
+  senderPhone,
+  whatsappMessageId,
+  photoBuffer,
+}) {
+  const qty = toQty(line?.qty);
+  const picks = Array.isArray(line?.picks) ? line.picks : [];
+  const plantsFromPicks = picks.reduce((s, p) => s + toQty(p?.qty), 0);
+  if (qty < 1 && plantsFromPicks < 1 && !line?.batchNumber && !picks.length) {
+    throw new AppError("Unlinked load needs a plant quantity", 400);
+  }
+  let photoUrls = [];
+  if (Buffer.isBuffer(photoBuffer) && photoBuffer.length) {
+    const uploaded = await uploadVehicleLoadPhotoFiles([
+      { buffer: photoBuffer, mimetype: "image/jpeg", originalname: "unlinked-load.jpg" },
+    ]);
+    photoUrls = uploaded.map((p) => p.url).filter(Boolean);
+  }
+  const sowingDate =
+    picks.find((p) => p?.kind === "date" && p.dateIso)?.dateIso ||
+    String(line?.dateIso || "").trim() ||
+    "";
+  const doc = await WhatsAppUnlinkedShedLoad.create({
+    status: "unlinked",
+    shed: String(line?.shed || "").trim(),
+    batchNumber: String(line?.batchNumber || "").trim(),
+    sowingDate,
+    plant: String(line?.plant || "").trim(),
+    variety: String(line?.variety || "").trim(),
+    qty: qty || plantsFromPicks,
+    photoUrls,
+    rawMessage: String(rawMessage || "").trim(),
+    chatJid: String(chatJid || "").trim(),
+    senderPhone: String(senderPhone || "").trim(),
+    whatsappMessageId: String(whatsappMessageId || "").trim() || undefined,
+    parsedLine: line || null,
+  });
+  return doc;
+}
+
+export async function listUnlinkedShedLoads({
+  status = "unlinked",
+  plant = "",
+  limit = 50,
+  skip = 0,
+} = {}) {
+  const filter = {};
+  if (status && status !== "all") filter.status = status;
+  if (plant) {
+    filter.plant = new RegExp(String(plant).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+  }
+  const lim = Math.min(200, Math.max(1, Math.floor(Number(limit) || 50)));
+  const off = Math.max(0, Math.floor(Number(skip) || 0));
+  const [rows, total] = await Promise.all([
+    WhatsAppUnlinkedShedLoad.find(filter).sort({ createdAt: -1 }).skip(off).limit(lim).lean(),
+    WhatsAppUnlinkedShedLoad.countDocuments(filter),
+  ]);
+  return { rows, total };
+}
+
+export async function getUnlinkedShedLoadById(id) {
+  if (!mongoose.isValidObjectId(String(id))) throw new AppError("Invalid id", 400);
+  const doc = await WhatsAppUnlinkedShedLoad.findById(id).lean();
+  if (!doc) throw new AppError("Unlinked load not found", 404);
+  return doc;
+}
+
+/**
+ * Attach unlinked entry and/or manual shed/sowing load to an instant order, then complete.
+ */
+export async function linkUnlinkedLoadToInstantOrder({
+  orderId,
+  unlinkedLoadId = "",
+  inwardSelections = [],
+  sowBatchSelections = [],
+  plantRowIndex = 0,
+  performedBy,
+}) {
+  if (!mongoose.isValidObjectId(String(orderId))) throw new AppError("Invalid orderId", 400);
+  const order = await Order.findById(orderId);
+  if (!order) throw new AppError("Order not found", 404);
+
+  let unlinked = null;
+  if (unlinkedLoadId) {
+    if (!mongoose.isValidObjectId(String(unlinkedLoadId))) {
+      throw new AppError("Invalid unlinkedLoadId", 400);
+    }
+    unlinked = await WhatsAppUnlinkedShedLoad.findById(unlinkedLoadId);
+    if (!unlinked) throw new AppError("Unlinked load not found", 404);
+    if (unlinked.status !== "unlinked") {
+      throw new AppError(`Unlinked load is already ${unlinked.status}`, 400);
+    }
+  }
+
+  let dispatchDoc =
+    (order.currentDispatchId &&
+      (await findDispatchActiveByIdOrTransport(String(order.currentDispatchId)))) ||
+    null;
+  if (!dispatchDoc) {
+    dispatchDoc = await ensureInstantPickupDispatch(order);
+  }
+  if (!dispatchDoc) throw new AppError("Could not resolve instant pickup dispatch", 400);
+
+  const inward = Array.isArray(inwardSelections) ? inwardSelections.filter(Boolean) : [];
+  const sow = Array.isArray(sowBatchSelections) ? sowBatchSelections.filter(Boolean) : [];
+
+  const loadResult = await completeInstantOrderFromUnlinked({
+    order,
+    dispatchDoc,
+    unlinked,
+    inwardSelections: inward,
+    sowBatchSelections: sow,
+    plantRowIndex,
+    performedBy,
+  });
+
+  if (unlinked) {
+    unlinked.status = "linked";
+    unlinked.orderId = order._id;
+    unlinked.publicOrderCode = order.orderId ?? null;
+    unlinked.dispatchId = dispatchDoc._id;
+    unlinked.linkedAt = new Date();
+    if (performedBy && mongoose.isValidObjectId(String(performedBy))) {
+      unlinked.linkedBy = performedBy;
+    }
+    await unlinked.save();
+  }
+
+  return {
+    orderId: String(order._id),
+    publicOrderCode: order.orderId ?? null,
+    dispatchId: String(dispatchDoc._id),
+    transportId: dispatchDoc.transportId,
+    unlinkedLoadId: unlinked ? String(unlinked._id) : "",
+    ...loadResult,
+  };
+}
+
+export async function cancelUnlinkedShedLoad(id, reason = "") {
+  const doc = await WhatsAppUnlinkedShedLoad.findById(id);
+  if (!doc) throw new AppError("Unlinked load not found", 404);
+  if (doc.status === "linked") throw new AppError("Already linked — cannot cancel", 400);
+  doc.status = "cancelled";
+  doc.cancelReason = String(reason || "").trim();
+  await doc.save();
+  return doc.toObject();
+}

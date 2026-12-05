@@ -404,6 +404,14 @@ test("a quoted crate slip keeps that transport", () => {
   assert.equal(transportIdFromCrateSlip("पुरंदर RB1811 3300"), "");
 });
 
+test("bare shed digits become RB batch", () => {
+  const parsed = parseCrateFollowMessage("पुरंदर 1600 200");
+  assert.equal(parsed?.kind, "load");
+  assert.equal(parsed.lines[0].shed, "पुरंदर");
+  assert.match(parsed.lines[0].batchNumber, /RB\s*1600/i);
+  assert.equal(parsed.lines[0].qty, 200);
+});
+
 test("shed then batch then plant count loads that shed", () => {
   const line = parseCrateFollowMessage("पुरंदर RB1811 3300 रोपे केळी").lines[0];
   assert.equal(line.plant, "केळी");
