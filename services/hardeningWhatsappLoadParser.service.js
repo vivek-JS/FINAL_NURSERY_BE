@@ -672,15 +672,18 @@ const SOWING_LIST_RE =
   /^(?:sowing|sowings|सोइंग|सॉइंग|सोईंग|सोविंग)(?:\s+(.+))?$/i;
 const BATCH_WORD_RE = /(?:batch|bact|बैच|बॅच)\s*[-–:=]?\s*([A-Za-z0-9][A-Za-z0-9_\-]*)/i;
 const BATCH_CODE_RE = /(?:^|\s)(RB[_\-]?\d{3,6}|R\d{2,6})(?=\s|$)/i;
-/** Shed batch names: "RB Mix", "RB मिक्स", bare "मिक्स"/"mix", "RB 1811", "RB1811", "RB_12". "RB15" stays a variety. */
-const MIX_BATCH_TOKEN = "(?:(?:RB|CB|SB)(?:\\s+|[_-])?(?:mix|मिक्स)|(?:mix|मिक्स))";
+/** Lagwad prefixes: RB/CB/SB/MB + VS (e.g. VS 911). "RB15" variety stays out (only 2 digits after RB without separator in variety path). */
+const BATCH_PREFIX = "(?:RB|CB|SB|MB|VS)";
+/** Shed batch names: "RB Mix", "VS 911", "vs911", bare "मिक्स", "RB 1811". */
+const MIX_BATCH_TOKEN = `(?:(?:${BATCH_PREFIX})(?:\\s+|[_-])?(?:mix|मिक्स)|(?:mix|मिक्स))`;
+const NAMED_BATCH_TOKEN = `(?:${BATCH_PREFIX})\\d{2,6}|(?:${BATCH_PREFIX})(?:\\s+|[_-])\\d{2,6}`;
 const SHED_BATCH_RE = new RegExp(
-  `(?:^|\\s)(${MIX_BATCH_TOKEN}|(?:RB|CB|SB)\\d{3,6}|(?:RB|CB|SB)(?:\\s+|[_-])\\d{2,6})(?=\\s|$)`,
+  `(?:^|\\s)(${MIX_BATCH_TOKEN}|${NAMED_BATCH_TOKEN})(?=\\s|$)`,
   "i"
 );
-/** "पुरंदर RB1811 3300", "पुरंदर 1600 200" (digits → RB), "देवगिरी मिक्स 1500" (मिक्स → RB Mix). */
+/** "रायगड vs911 1650", "पुरंदर RB1811 3300", "देवगिरी मिक्स 1500". */
 const SHED_BATCH_QTY_RE = new RegExp(
-  `^(.+?)\\s+(${MIX_BATCH_TOKEN}|(?:RB|CB|SB)\\d{3,6}|(?:RB|CB|SB)(?:\\s+|[_-])\\d{2,6}|(\\d{2,6}))\\s+(\\d+)\\s*(?:रोपे|रोपं|plants?)?$`,
+  `^(.+?)\\s+(${MIX_BATCH_TOKEN}|${NAMED_BATCH_TOKEN}|(\\d{2,6}))\\s+(\\d+)\\s*(?:रोपे|रोपं|plants?)?$`,
   "i"
 );
 
@@ -756,7 +759,7 @@ function parseOneCrateFollowSegment(ascii) {
 
   if (!marks.length) {
     const shedOnly = parseShedBatchQtyLead(ascii);
-    if (shedOnly && /^(?:RB|CB|SB)/i.test(shedOnly.batchNumber)) {
+    if (shedOnly && /^(?:RB|CB|SB|MB|VS)/i.test(shedOnly.batchNumber)) {
       return [
         {
           plant: "",
@@ -886,9 +889,12 @@ function normalizeParsedBatchNumber(batchNumber) {
   if (/^\d{2,6}$/.test(batch)) return `RB ${batch}`;
   // Bare "देवगिरी मिक्स 1500" / "mix" → RB Mix
   if (/^(?:mix|मिक्स)$/i.test(batch)) return "RB Mix";
-  // "RBमिक्स" / "RB mix" already fine; normalize spacing for Mix
-  const mixPrefixed = batch.match(/^(RB|CB|SB)\s*[_\-]?\s*(?:mix|मिक्स)$/i);
+  // "RB मिक्स" / "VS mix"
+  const mixPrefixed = batch.match(/^(RB|CB|SB|MB|VS)\s*[_\-]?\s*(?:mix|मिक्स)$/i);
   if (mixPrefixed) return `${mixPrefixed[1].toUpperCase()} Mix`;
+  // "vs911" / "VS_911" / "VS 911" → VS 911
+  const numbered = batch.match(/^(RB|CB|SB|MB|VS)\s*[_\-]?\s*(\d{2,6})$/i);
+  if (numbered) return `${numbered[1].toUpperCase()} ${numbered[2]}`;
   return batch;
 }
 
