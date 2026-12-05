@@ -641,7 +641,8 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
       "Remaining sowings",
       ...candidates.map((item) => `${item.index}) ${item.label} — ${fmt(item.available)} left`),
       "",
-      "Reply 1 1200 2 1000",
+      "Reply 1 = fill full remaining from that sowing",
+      "or 1 10500",
     ].join("\n"),
     candidates,
     dispatchId: String(dispatchDoc._id),
@@ -866,15 +867,53 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
   const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
   if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}` };
   if (vehicleIsCancelled(dispatchDoc)) return { reply: cancelledFillReply(dispatchDoc) };
+  const plantRows = await plantRowsForDispatch(dispatchDoc);
+  const loadedSums = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
   const chosen = [];
   for (const pick of picks || []) {
     const candidate = (candidates || [])[pick.index - 1];
     if (!candidate) return { reply: `❌ No sowing number ${pick.index}` };
-    const qty = pick.qty || candidate.available;
-    if (qty < 1) return { reply: `❌ Sowing ${pick.index} needs a quantity` };
+    const row = plantRows[Number(candidate.plantRowIndex)];
+    const need = row
+      ? Math.max(
+          0,
+          plantsOnDetail(dispatchDoc, row) - (Number(loadedSums.byRow?.get(row.plantRowIndex) || 0))
+        )
+      : 0;
+    const available = Math.max(0, Number(candidate.available) || 0);
+    const asked = pick.qty == null || pick.qty === "" ? null : Math.floor(Number(pick.qty) || 0);
+    let qty = 0;
+    if (asked == null) {
+      // Bare "1" / "2" — fill the whole remaining need from this sowing, or refuse.
+      if (need < 1) {
+        return { reply: `TID ${dispatchDoc.transportId}\n❌ Nothing left to load for that variety` };
+      }
+      if (available < need) {
+        return {
+          reply: [
+            `TID ${dispatchDoc.transportId}`,
+            `❌ Sowing ${pick.index} has only ${fmt(available)}`,
+            `Need ${fmt(need)} to complete — not loaded`,
+          ].join("\n"),
+        };
+      }
+      qty = need;
+    } else {
+      if (asked < 1) return { reply: `❌ Sowing ${pick.index} needs a quantity` };
+      if (available < asked) {
+        return {
+          reply: [
+            `TID ${dispatchDoc.transportId}`,
+            `❌ Sowing ${pick.index} has only ${fmt(available)}`,
+            `You asked for ${fmt(asked)} — not loaded`,
+          ].join("\n"),
+        };
+      }
+      qty = asked;
+    }
     chosen.push({ ...candidate, qty });
   }
-  if (!chosen.length) return { reply: "Reply 1 1200 2 1000" };
+  if (!chosen.length) return { reply: "Reply 1\nor 1 10500" };
 
   const byRow = new Map();
   for (const item of chosen) {

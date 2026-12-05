@@ -570,11 +570,14 @@ async function handleCrateFollowText(msg, session, text) {
         candidates: session.candidates,
         picks,
       });
-      setSession(chatJid, {
-        type: "hardening_crate_follow",
-        transportId: session.transportId,
-        dispatchId: session.dispatchId,
-      });
+      const loadedOk = /(?:^|\n)✅/.test(String(applied.reply || ""));
+      if (loadedOk) {
+        setSession(chatJid, {
+          type: "hardening_crate_follow",
+          transportId: session.transportId,
+          dispatchId: session.dispatchId,
+        });
+      }
       await replyChat(msg, applied.reply);
       return { handled: true, reason: "sowing_picks" };
     }
