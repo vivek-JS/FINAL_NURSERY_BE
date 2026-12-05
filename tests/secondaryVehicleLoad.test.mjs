@@ -181,6 +181,60 @@ describe("secondaryVehicleLoad — multi-shed loads", () => {
   });
 });
 
+describe("secondaryVehicleLoad — not-ready does not block", () => {
+  it("loads a not-ready inward instead of erroring", () => {
+    const r = allocateManualSecondaryLoads(
+      [
+        {
+          batchId: "b1",
+          secondaryInwardId: "s1",
+          batchNumber: "RB 312",
+          cavity: 126,
+          size: "R1",
+          remainingPlants: 5000,
+          dispatchEligible: false,
+          pollyhouse: "पुरंदर",
+          secondaryInwardDate: "2026-12-01",
+        },
+      ],
+      [{ secondaryInwardId: "s1", plants: 200 }]
+    );
+    assert.equal(r.ok, true);
+    assert.equal(r.totalAllocated, 200);
+    assert.equal(r.allocations[0].secondaryInwardId, "s1");
+  });
+
+  it("prefers oldest ready inward on the same batch when pick is not ready", () => {
+    const r = allocateManualSecondaryLoads(
+      [
+        {
+          batchId: "b1",
+          secondaryInwardId: "s-new",
+          batchNumber: "RB 312",
+          cavity: 126,
+          remainingPlants: 3000,
+          dispatchEligible: false,
+          pollyhouse: "पुरंदर",
+          secondaryInwardDate: "2026-12-01",
+        },
+        {
+          batchId: "b1",
+          secondaryInwardId: "s-old",
+          batchNumber: "RB 312",
+          cavity: 126,
+          remainingPlants: 2000,
+          dispatchEligible: true,
+          pollyhouse: "पुरंदर",
+          secondaryInwardDate: "2026-10-01",
+        },
+      ],
+      [{ secondaryInwardId: "s-new", plants: 200 }]
+    );
+    assert.equal(r.ok, true);
+    assert.equal(r.allocations[0].secondaryInwardId, "s-old");
+  });
+});
+
 describe("secondaryVehicleLoad — manual inward selection", () => {
   const suggestions = [
     {

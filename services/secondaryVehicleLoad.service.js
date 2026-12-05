@@ -216,10 +216,21 @@ export function allocateMultiShedFifoLoads(suggestions, shedInputs) {
 
   for (const input of inputs) {
     const pollyhouse = input.pollyhouse;
-    const inShed = (suggestions || []).filter(
+    let inShed = (suggestions || []).filter(
       (s) =>
         s.dispatchEligible && pollyhouseMatchesFilter(s.pollyhouse, pollyhouse)
     );
+    // If nothing is calendar-ready, still take oldest stock in the shed — do not block.
+    if (!inShed.length) {
+      inShed = (suggestions || [])
+        .filter((s) => pollyhouseMatchesFilter(s.pollyhouse, pollyhouse))
+        .slice()
+        .sort(
+          (a, b) =>
+            moment(a.secondaryInwardDate || a.sortInward || 0).valueOf() -
+            moment(b.secondaryInwardDate || b.sortInward || 0).valueOf()
+        );
+    }
     const shedAvailable = inShed.reduce(
       (sum, l) =>
         sum + (Number(l.remainingPlants ?? l.availableQuantity) || 0),
@@ -640,19 +651,35 @@ export function allocateManualSecondaryLoads(suggestions, inwardSelections, opts
       errors.push(`Inward entry ${sel.secondaryInwardId} not found`);
       continue;
     }
+    // Not-ready lines still load — do not block vehicle dispatch (WA/shed).
+    // Prefer an older ready inward on the same batch when one exists in suggestions.
+    let useLine = line;
     if (line.dispatchEligible === false) {
-      errors.push(`${line.batchNumber || sel.secondaryInwardId}: not dispatch-ready`);
-      continue;
+      const sameBatch = (suggestions || []).filter(
+        (s) =>
+          String(s.batchId || "") === String(line.batchId || "") &&
+          String(s.secondaryInwardId) !== String(line.secondaryInwardId) &&
+          (Number(s.remainingPlants ?? s.availableQuantity) || 0) > 0
+      );
+      const byAge = (a, b) =>
+        moment(a.secondaryInwardDate || a.sortInward || 0).valueOf() -
+        moment(b.secondaryInwardDate || b.sortInward || 0).valueOf();
+      const readyOlder = sameBatch
+        .filter((s) => s.dispatchEligible !== false)
+        .slice()
+        .sort(byAge);
+      const anyOlder = sameBatch.slice().sort(byAge);
+      useLine = readyOlder[0] || anyOlder[0] || line;
     }
-    const cav = Math.max(1, Math.floor(Number(line.cavity) || 126));
-    const allowNegative = Boolean(line.allowNegativeStock || sel.allowNegativeStock);
+    const cav = Math.max(1, Math.floor(Number(useLine.cavity) || 126));
+    const allowNegative = Boolean(useLine.allowNegativeStock || sel.allowNegativeStock);
     const rawAvail = Math.trunc(
-      Number(line.remainingPlants ?? line.availableQuantity) || 0
+      Number(useLine.remainingPlants ?? useLine.availableQuantity) || 0
     );
     const avail = allowNegative ? rawAvail : Math.max(0, rawAvail);
     if (!allowNegative && sel.plants > avail) {
       errors.push(
-        `${line.batchNumber || sel.secondaryInwardId}: only ${avail} available`
+        `${useLine.batchNumber || sel.secondaryInwardId}: only ${avail} available`
       );
       continue;
     }
@@ -660,18 +687,18 @@ export function allocateManualSecondaryLoads(suggestions, inwardSelections, opts
     const partialTrayPlants = sel.plants - fullTrays * cav;
     const numberOfTrays = fullTrays + (partialTrayPlants > 0 ? 1 : 0);
     allocations.push({
-      batchId: String(line.batchId),
-      secondaryInwardId: String(line.secondaryInwardId),
-      batchNumber: line.batchNumber,
+      batchId: String(useLine.batchId),
+      secondaryInwardId: String(useLine.secondaryInwardId),
+      batchNumber: useLine.batchNumber,
       cavity: cav,
-      numberPerCrate: Math.max(0, Math.floor(Number(line.numberPerCrate) || 0)),
-      size: line.size || "R1",
+      numberPerCrate: Math.max(0, Math.floor(Number(useLine.numberPerCrate) || 0)),
+      size: useLine.size || "R1",
       numberOfFullTrays: fullTrays,
       partialTrayPlants,
       numberOfTrays,
       plants: sel.plants,
-      pollyhouse: line.pollyhouse,
-      numberOfBottles: bottlesForVehicleLoadMove(line, numberOfTrays, sel.plants),
+      pollyhouse: useLine.pollyhouse,
+      numberOfBottles: bottlesForVehicleLoadMove(useLine, numberOfTrays, sel.plants),
       ...(allowNegative ? { allowNegativeStock: true } : {}),
       ...(Array.isArray(sel.orderAllocations) && sel.orderAllocations.length
         ? { orderAllocations: sel.orderAllocations }

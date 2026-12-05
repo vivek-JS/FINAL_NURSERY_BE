@@ -1333,7 +1333,8 @@ async function suggestionsForPickedInwards(ids) {
         batchNumber: batch?.batchNumber || "",
         remainingPlants: negative ? raw : Math.max(0, raw),
         availableQuantity: negative ? raw : Math.max(0, raw),
-        dispatchEligible: negative ? true : elig.dispatchEligible,
+        // WA shed load must not block on calendar readiness.
+        dispatchEligible: true,
         allowNegativeStock: negative,
         cavity: si.cavity,
         size: si.size || "R1",
@@ -1432,19 +1433,34 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
     };
   }
 
+  const batchMeta = await DispatchBatch.findById(batchId)
+    .select("secondaryPlantReadyDays")
+    .lean();
+  const secDays = Number(batchMeta?.secondaryPlantReadyDays) || 0;
+  const todayStart = moment().startOf("day");
   const inwards = (po.secondaryInward || [])
-    .map((si) => ({
-      secondaryInwardId: String(si._id),
-      batchId: String(batchId),
-      plants: Math.max(0, Number(si.availableQuantity) || 0),
-      pollyhouse: si.pollyhouse || "",
-    }))
+    .map((si) => {
+      const plants = Math.max(0, Number(si.availableQuantity) || 0);
+      const elig = computeSecondaryDispatchEligibility(si, secDays, todayStart);
+      return {
+        secondaryInwardId: String(si._id),
+        batchId: String(batchId),
+        plants,
+        pollyhouse: si.pollyhouse || "",
+        dispatchEligible: Boolean(elig.dispatchEligible),
+        inwardMs: moment(si.secondaryInwardDate || 0).valueOf(),
+      };
+    })
     .filter(
       (si) =>
         si.plants > 0 &&
         (!line.shed || pollyhouseMatchesFilter(si.pollyhouse, line.shed))
     )
-    .sort((a, b) => b.plants - a.plants);
+    // Ready first, then oldest inward — never drop not-ready stock.
+    .sort((a, b) => {
+      if (a.dispatchEligible !== b.dispatchEligible) return a.dispatchEligible ? -1 : 1;
+      return a.inwardMs - b.inwardMs;
+    });
 
   if (!inwards.length) {
     return {
