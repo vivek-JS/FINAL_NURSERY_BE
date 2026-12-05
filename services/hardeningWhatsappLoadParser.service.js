@@ -219,6 +219,20 @@ export function looksLikeHardeningReturnMessage(text) {
 }
 
 /**
+ * Explicit unlinked / temp shed entry: "E पुरंदर 312 111" or "ई पुरंदर RB312 111".
+ * Standalone E/ई token only — does not match words like "Edit".
+ * @returns {string|null} body after the prefix, or null if no E prefix
+ */
+export function stripUnlinkedEntryPrefix(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  const match = raw.match(/^(?:E|e|ई)(?:\s+|[\n:.\-]+)([\s\S]+)$/);
+  if (!match) return null;
+  const body = clean(devanagariToAsciiDigits(match[1]));
+  return body || null;
+}
+
+/**
  * @returns {{ kind: 'load'|'return', transportId: string, lines: Array, raw: string } | null}
  */
 export function parseHardeningWhatsappMessage(text) {

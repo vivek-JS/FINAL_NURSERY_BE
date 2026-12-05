@@ -12,6 +12,7 @@ import {
   parseLoadEditReply,
   parseStockListQuery,
   parseSowingPickReply,
+  stripUnlinkedEntryPrefix,
   transportIdFromCrateSlip,
 } from "./hardeningWhatsappLoadParser.service.js";
 import {
@@ -221,6 +222,20 @@ export async function handleHardeningLoadInboundMessage(msg) {
 
   // A quoted / tagged dispatch message selects that vehicle only.
   pinQuotedSlip(msg);
+
+  // "E पुरंदर 312 111" — force temp/unlinked entry (even if a vehicle session is open).
+  if (text) {
+    const entryBody = stripUnlinkedEntryPrefix(text);
+    if (entryBody) {
+      const unlinkedHandled = await handleUnlinkedShedLoadMessage(msg, entryBody, senderPhone);
+      if (unlinkedHandled?.handled) return unlinkedHandled;
+      await replyChat(
+        msg,
+        "❌ E entry not understood.\nExample:\nE पुरंदर 312 111"
+      );
+      return { handled: true, reason: "e_entry_parse_fail" };
+    }
+  }
 
   // "D 1482" with the load on the next line loads that vehicle immediately.
   if (text) {
