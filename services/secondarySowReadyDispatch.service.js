@@ -332,59 +332,28 @@ export async function restoreSowReadySlotAvailable({
   return { restored: qty, availablePlants: next, slotId: String(slotId) };
 }
 
-function sowingLedgerBatchNumber(plant, subtype) {
-  const name = [plant?.name, subtype?.name].map((part) => String(part || "").trim()).filter(Boolean).join(" ");
-  return name || `Sow ${String(subtype?._id || plant?._id || "")}`;
-}
-
-/** One DispatchBatch per sowing variety that has no lagwad batch. Reused on every load. */
-async function ensureSowingLedgerBatch(plant, subtype, plantId, subtypeId, session) {
-  let batchNumber = sowingLedgerBatchNumber(plant, subtype);
-  let batch = await DispatchBatch.findOne({ batchNumber }).session(session || null);
-  if (batch) {
-    const samePlant = !batch.plantCmsId || String(batch.plantCmsId) === String(plantId);
-    const sameSubtype = !batch.plantSubtypeId || String(batch.plantSubtypeId) === String(subtypeId);
-    if (samePlant && sameSubtype) {
-      if (!batch.plantCmsId || !batch.plantSubtypeId) {
-        batch.plantCmsId = plantId;
-        batch.plantSubtypeId = subtypeId;
-        await batch.save({ session: session || undefined });
-      }
-      return batch;
-    }
-    batchNumber = `${batchNumber} ${String(subtypeId).slice(-6)}`;
-    batch = await DispatchBatch.findOne({ batchNumber }).session(session || null);
-    if (batch) return batch;
-  }
-  const days = Math.max(1, Math.floor(Number(subtype?.plantReadyDays) || 30));
-  const created = await DispatchBatch.create(
-    [
-      {
-        batchNumber,
-        dateAdded: new Date(),
-        primaryPlantReadyDays: days,
-        secondaryPlantReadyDays: days,
-        plantCmsId: plantId,
-        plantSubtypeId: subtypeId,
-        isActive: true,
-      },
-    ],
-    { session: session || undefined }
-  );
-  return created[0];
+/** True lagwad / shed batch codes (RB_1601, CB 2011, …) — not SOWREADY or name ledgers. */
+function isLagwadBatchNumber(batchNumber) {
+  return /^(RB|CB|SB|MB)[\s_\-]?\d/i.test(String(batchNumber || "").trim());
 }
 
 /**
- * PlantOutward for sow loads hangs on a DispatchBatch.
- * A lagwad batch (RB_1601, RB 312, …) is used when this variety already has one.
- * A sowing variety with no lagwad batch gets one stable ledger batch, named
- * after the plant and variety, and every later load reuses it.
+ * PlantOutward for sow loads needs a DispatchBatch holder.
+ * Prefer an existing lagwad batch (RB/CB/SB…) when this variety has one.
+ * Otherwise find-or-create SOWREADY-* (original sowingAllowed path) — never throw
+ * and never invent a plant-name "ledger" batch.
  */
 export async function ensureSowReadyPlantOutward(plantId, subtypeId, session, dispatchBatchId) {
   const plant = await PlantCms.findById(plantId).select("name subtypes").lean();
   if (!plant) throw new AppError("Plant not found", 404);
   const st = (plant.subtypes || []).find((s) => String(s._id) === String(subtypeId));
-  const realBatch = { batchNumber: { $not: /^SOWREADY-/i }, isActive: { $ne: false } };
+  const readyDays = Math.max(1, Math.floor(Number(st?.plantReadyDays) || 25));
+  const lagwadQuery = {
+    plantCmsId: plantId,
+    plantSubtypeId: subtypeId,
+    isActive: { $ne: false },
+    batchNumber: { $regex: /^(RB|CB|SB|MB)[\s_\-]?\d/i },
+  };
 
   let batch = null;
   if (dispatchBatchId && mongoose.isValidObjectId(String(dispatchBatchId))) {
@@ -392,20 +361,37 @@ export async function ensureSowReadyPlantOutward(plantId, subtypeId, session, di
       _id: dispatchBatchId,
       plantCmsId: plantId,
       plantSubtypeId: subtypeId,
-      ...realBatch,
+      isActive: { $ne: false },
     }).session(session || null);
+    if (batch && !isLagwadBatchNumber(batch.batchNumber) && !/^SOWREADY-/i.test(batch.batchNumber || "")) {
+      batch = null;
+    }
   }
   if (!batch) {
-    batch = await DispatchBatch.findOne({
-      plantCmsId: plantId,
-      plantSubtypeId: subtypeId,
-      ...realBatch,
-    })
+    batch = await DispatchBatch.findOne(lagwadQuery)
       .sort({ updatedAt: -1, dateAdded: -1 })
       .session(session || null);
   }
   if (!batch) {
-    batch = await ensureSowingLedgerBatch(plant, st, plantId, subtypeId, session);
+    const batchKey = `SOWREADY-${String(plantId).slice(-6)}-${String(subtypeId).slice(-6)}`;
+    batch = await DispatchBatch.findOne({ batchNumber: batchKey }).session(session || null);
+    if (!batch) {
+      const created = await DispatchBatch.create(
+        [
+          {
+            batchNumber: batchKey,
+            dateAdded: new Date(),
+            primaryPlantReadyDays: readyDays,
+            secondaryPlantReadyDays: readyDays,
+            plantCmsId: plantId,
+            plantSubtypeId: subtypeId,
+            isActive: true,
+          },
+        ],
+        { session: session || undefined }
+      );
+      batch = created[0];
+    }
   }
 
   let po = await PlantOutward.findOne({ batchId: batch._id }).session(session || null);
