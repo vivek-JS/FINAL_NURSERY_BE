@@ -1265,6 +1265,12 @@ async function handleShortOrDriverReturn(msg, text, { isReturnGroup }) {
   });
   await replyChat(msg, result.reply);
   await recordBigReturnNotices(result, text);
+  if (result.sessions?.length) {
+    // Pick prompt ("कोणती sowing?") — keep the pending choice so the next "1" / "2" is applied
+    const first = result.sessions[0];
+    setSession(chatJid, { ...first, queue: result.sessions.slice(1) });
+    return { handled: true, reason: "short_return_pick", transportId: result.transportId };
+  }
   if (result.anyApplied) {
     setSession(chatJid, {
       type: "hardening_last_ack",
