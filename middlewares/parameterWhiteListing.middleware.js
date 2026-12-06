@@ -294,6 +294,7 @@ allowedQueryKeys.add("stockOrder");
 allowedQueryKeys.add("stockCropId");
 allowedQueryKeys.add("stockSearch");
 allowedQueryKeys.add("month"); // GET /face-attendance/dashboard — YYYY-MM
+allowedQueryKeys.add("owner"); // GET /folio-expenses — vivek | shruti
 allowedQueryKeys.add("department"); // GET /face-attendance/admin/* — Department ObjectId filter
 allowedQueryKeys.add("isOld"); // GET agri-sales-orders — era filter (new vs archived)
 allowedQueryKeys.add("employeeId"); // GET /face-attendance/admin/logs — employee ObjectId filter
