@@ -7,6 +7,7 @@ import {
   parseChoiceIndex,
   parseCreateCategory,
   parseExpenseLine,
+  parseReport,
 } from "../services/folioExpenseParser.service.js";
 
 const categories = [
@@ -23,17 +24,29 @@ test("create cat takes a name and an optional short code", () => {
     code: "CM",
   });
   assert.deepEqual(parseCreateCategory("create cat Petrol"), { name: "Petrol", code: "" });
+  assert.deepEqual(parseCreateCategory("cat Vivek"), { name: "Vivek", code: "" });
+  assert.deepEqual(parseCreateCategory("cat Vivek V"), { name: "Vivek", code: "V" });
   assert.equal(defaultCodeFromName("Petrol"), "P");
   assert.equal(parseCreateCategory("P 400"), null);
+  assert.equal(parseCreateCategory("F 300 blinkit"), null);
 });
 
 test("expense line is a short code, an amount, and an optional note", () => {
   assert.deepEqual(parseExpenseLine("P 400"), { token: "P", amount: 400, note: "" });
+  assert.deepEqual(parseExpenseLine("F 300 blinkit"), {
+    token: "F",
+    amount: 300,
+    note: "blinkit",
+  });
   assert.deepEqual(parseExpenseLine("p 400 shrutin petrol"), {
     token: "p",
     amount: 400,
     note: "shrutin petrol",
   });
+  assert.deepEqual(parseReport("report"), { month: "" });
+  assert.deepEqual(parseReport("pdf"), { month: "" });
+  assert.deepEqual(parseReport("report december"), { monthIndex: 11 });
+  assert.equal(parseReport("F 300 blinkit"), null);
   assert.equal(parseExpenseLine("hello there"), null);
   assert.equal(parseAmountOnly("300"), 300);
   assert.equal(parseAmountOnly("P 300"), null);

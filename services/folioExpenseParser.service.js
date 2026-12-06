@@ -4,7 +4,22 @@
  */
 
 const CATEGORY_COLORS = ["#94341A", "#2D6953", "#005D69", "#D97736", "#B44B2F", "#8A7870"];
-const CREATE_RE = /^create\s+cat(?:egory)?\s+(.+)$/i;
+const CREATE_RE = /^(?:create\s+)?cat(?:egory)?\s+(.+)$/i;
+const REPORT_RE = /^(?:report(?:\s+pdf)?|pdf)(?:\s+(.+))?$/i;
+const MONTHS = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
 const EXPENSE_RE = /^([A-Za-z]{1,12})\s+(\d{1,9}(?:[.,]\d{1,2})?)(?:\s+(.+))?$/;
 const AMOUNT_RE = /^(\d{1,9}(?:[.,]\d{1,2})?)$/;
 const CHOICE_RE = /^(\d{1,2})$/;
@@ -13,6 +28,18 @@ function parseAmountToken(raw) {
   const amount = Number(String(raw || "").replace(",", "."));
   if (!Number.isFinite(amount) || amount <= 0) return null;
   return Math.round(amount * 100) / 100;
+}
+
+export function parseReport(text) {
+  const match = String(text || "").trim().match(REPORT_RE);
+  if (!match) return null;
+  const rest = String(match[1] || "").trim();
+  if (!rest || /^pdf$/i.test(rest)) return { month: "" };
+  if (/^\d{4}-\d{2}$/.test(rest)) return { month: rest };
+  const lower = rest.toLowerCase();
+  const index = MONTHS.findIndex((name) => name.startsWith(lower));
+  if (index >= 0) return { monthIndex: index };
+  return { month: "" };
 }
 
 export function parseCreateCategory(text) {

@@ -5,6 +5,12 @@
 import FolioExpense from "../models/folioExpense.model.js";
 import FolioExpenseCategory from "../models/folioExpenseCategory.model.js";
 import FolioExpenseChoice from "../models/folioExpenseChoice.model.js";
+import { sendWhatsAppMedia } from "./whatsapp/transport.js";
+import {
+  loadFolioMonthReport,
+  renderFolioReportPdf,
+  resolveReportMonth,
+} from "./folioExpenseReport.service.js";
 import {
   categoryColorAt,
   defaultCodeFromName,
@@ -13,6 +19,7 @@ import {
   parseChoiceIndex,
   parseCreateCategory,
   parseExpenseLine,
+  parseReport,
 } from "./folioExpenseParser.service.js";
 
 export const FOLIO_EXPENSE_PHONE = "7588686453";
@@ -50,6 +57,11 @@ function inr(amount) {
     currency: "INR",
     maximumFractionDigits: 2,
   }).format(Number(amount) || 0);
+}
+
+function prettyName(name) {
+  if (/[a-z]/.test(name) && /[A-Z]/.test(name)) return name;
+  return name.toLowerCase().replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }
 
 function formatIst(date) {
@@ -161,6 +173,7 @@ export async function handleFolioExpenseInboundMessage(msg) {
   const created = parseCreateCategory(text);
   if (created) {
     markSeen(msgId);
+    created.name = prettyName(created.name);
     const nameKey = created.name.toLowerCase();
     const code = created.code || defaultCodeFromName(created.name);
     if (!/^[A-Z]{1,4}$/.test(code)) {
@@ -189,8 +202,30 @@ export async function handleFolioExpenseInboundMessage(msg) {
       color: categoryColorAt(await FolioExpenseCategory.countDocuments()),
       active: true,
     });
-    await reply(msg, `Created ${created.name} (${code}). Send ${code} 400 to log an expense.`);
+    await reply(msg, `Created ${created.name} (${code}). Send ${code} 300 blinkit to log an expense.`);
     return { handled: true, reason: "category_created" };
+  }
+
+  const reportAsk = parseReport(text);
+  if (reportAsk) {
+    markSeen(msgId);
+    const month = resolveReportMonth(reportAsk, spentAtFrom(msg));
+    const report = await loadFolioMonthReport(month);
+    if (!report) {
+      await reply(msg, "Send report, or report december");
+      return { handled: true, reason: "bad_report" };
+    }
+    const pdf = await renderFolioReportPdf(report);
+    const sent = await sendWhatsAppMedia(msg.chatJid || msg.from, {
+      buffer: pdf,
+      mimetype: "application/pdf",
+      fileName: `Folio-${report.month}.pdf`,
+      caption: `Folio ${report.monthLabel} · ${inr(report.total)}`,
+    });
+    if (!sent?.ok) {
+      await reply(msg, `Folio ${report.monthLabel}: ${inr(report.total)} across ${report.count} expenses`);
+    }
+    return { handled: true, reason: "report" };
   }
 
   const pending = await FolioExpenseChoice.findOne({ phone });

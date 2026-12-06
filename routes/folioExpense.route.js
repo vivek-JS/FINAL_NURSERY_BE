@@ -3,12 +3,14 @@ import mongoose from "mongoose";
 import {
   createFolioCategory,
   createFolioExpense,
+  downloadFolioReport,
   listFolioExpenses,
 } from "../controllers/folioExpense.controller.js";
 import { ensureFolioExpenseSeed } from "../services/folioExpenseSeed.service.js";
 
 const router = express.Router();
 
+router.get("/report.pdf", downloadFolioReport);
 router.get("/", listFolioExpenses);
 router.post("/categories", createFolioCategory);
 router.post("/", createFolioExpense);

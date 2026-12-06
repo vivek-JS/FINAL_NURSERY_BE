@@ -2,6 +2,7 @@ import FolioExpense from "../models/folioExpense.model.js";
 import FolioExpenseCategory from "../models/folioExpenseCategory.model.js";
 import { ensureFolioExpenseSeed } from "../services/folioExpenseSeed.service.js";
 import { categoryColorAt, defaultCodeFromName } from "../services/folioExpenseParser.service.js";
+import { loadFolioMonthReport, renderFolioReportPdf } from "../services/folioExpenseReport.service.js";
 
 function istYearMonth(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -44,6 +45,21 @@ async function monthTotal(start, end) {
     { $group: { _id: null, total: { $sum: "$amount" }, count: { $sum: 1 } } },
   ]);
   return { total: roundMoney(row?.total || 0), count: row?.count || 0 };
+}
+
+export async function downloadFolioReport(req, res) {
+  try {
+    await ensureFolioExpenseSeed();
+    const report = await loadFolioMonthReport(String(req.query.month || istYearMonth()));
+    if (!report) return res.status(400).json({ success: false, message: "Month must be YYYY-MM" });
+    const pdf = await renderFolioReportPdf(report);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="Folio-${report.month}.pdf"`);
+    return res.send(pdf);
+  } catch (err) {
+    console.error("[FolioExpense] report error:", err);
+    return res.status(500).json({ success: false, message: err?.message || "Failed to build report" });
+  }
 }
 
 export async function listFolioExpenses(req, res) {

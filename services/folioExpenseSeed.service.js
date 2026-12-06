@@ -13,7 +13,7 @@ const CATEGORIES = [
 /** December 2026 Monefy rows. Blinkit is ₹750 so Food totals ₹1,620 and the month is ₹39,520. */
 const EXPENSES = [
   { importKey: "monefy-rent", code: "H", amount: 34000, note: "Rent", day: "2026-12-01" },
-  { importKey: "monefy-blinkit", code: "F", amount: 750, note: "Blinkit ghee and all", day: "2026-12-04" },
+  { importKey: "monefy-blinkit", code: "F", amount: 750, note: "Blinkit", day: "2026-12-04" },
   { importKey: "monefy-dmart", code: "F", amount: 400, note: "Dmart", day: "2026-12-03" },
   { importKey: "monefy-zepto", code: "F", amount: 350, note: "Chaitu zepto", day: "2026-12-02" },
   { importKey: "monefy-paneer", code: "F", amount: 120, note: "Paneer", day: "2026-12-01" },
