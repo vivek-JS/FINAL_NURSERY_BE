@@ -89,10 +89,25 @@ export async function toInboundMessage(raw, { socket, sendText }) {
       name: pushName,
       id: { user, _serialized: from },
     }),
-    getChat: async () => ({
-      id: { user: jidDecode(chatJid)?.user || "", _serialized: chatJid },
-      sendMessage: (text) => sendOrThrow(sendText, chatJid, text),
-    }),
+    getChat: async () => {
+      let name = "";
+      let subject = "";
+      if (String(chatJid).endsWith("@g.us") && socket) {
+        try {
+          const meta = await socket.groupMetadata(chatJid);
+          subject = String(meta?.subject || "").trim();
+          name = subject;
+        } catch {
+          /* ignore */
+        }
+      }
+      return {
+        id: { user: jidDecode(chatJid)?.user || "", _serialized: chatJid },
+        name,
+        subject,
+        sendMessage: (text) => sendOrThrow(sendText, chatJid, text),
+      };
+    },
     reply: (text) => sendOrThrow(sendText, chatJid, text, { quoted: raw }),
     downloadMedia: async () => {
       if (type !== "imageMessage") return null;
