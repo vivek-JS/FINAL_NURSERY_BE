@@ -10,6 +10,8 @@ import {
   parseLoadedMenuChoice,
   parseHardeningWhatsappMessage,
   parseLoadEditReply,
+  parseDriverReturnLine,
+  parseShortReturnCommand,
   parseStockListQuery,
   parseSowingPickReply,
   stripUnlinkedEntryPrefix,
@@ -21,6 +23,8 @@ import {
   applyNumberedSowingPicks,
   closeSowingFromWhatsapp,
   emptyLoadedVehicle,
+  findDispatchByDriverNameHint,
+  findDispatchByReturnCropQty,
   findDispatchesMatchingBatchQtyExact,
   findSowingsNeedingClose,
   formatActiveSowingsStockReply,
@@ -36,6 +40,7 @@ import {
   unloadForEdit,
   fmt,
 } from "./whatsappHardeningLoadApply.service.js";
+import { maybeCreateBigReturnNotice } from "./whatsappReturnNotice.service.js";
 import { findDispatchActiveByIdOrTransport } from "./secondaryVehicleLoad.service.js";
 import { cancelDispatchAndRegenDc } from "./cancelDispatch.service.js";
 import { returnPlantsFromVehicle } from "./secondaryVehicleReturn.service.js";
@@ -196,6 +201,21 @@ function isRopeReturnGroup(chatJid) {
   return allowed.includes(jid);
 }
 
+async function isRopeReturnGroupMsg(msg) {
+  const chatJid = chatKeyOf(msg);
+  if (isRopeReturnGroup(chatJid)) return true;
+  if (!String(chatJid || "").endsWith("@g.us")) return false;
+  // Fallback: match group subject when env JID not set / stale
+  try {
+    const chat = await msg.getChat?.();
+    const name = String(chat?.name || chat?.subject || "").trim();
+    if (/रोपे\s*रिटर्न|rope\s*return|sapling\s*return/i.test(name)) return true;
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
 /**
  * Main inbound entry — call from group + DM routers.
  */
@@ -206,7 +226,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
   const text = String(msg.body || "").trim();
   const chatJid = chatKeyOf(msg);
   const isGroup = chatJid.endsWith("@g.us");
-  const isReturnGroup = isRopeReturnGroup(chatJid);
+  const isReturnGroup = await isRopeReturnGroupMsg(msg);
 
   // Group: only रोपे रिटर्न (or allowlisted return JIDs)
   if (isGroup && !isReturnGroup) {
@@ -224,6 +244,12 @@ export async function handleHardeningLoadInboundMessage(msg) {
 
   // A quoted / tagged dispatch message selects that vehicle only.
   pinQuotedSlip(msg);
+
+  // रोपे रिटर्न group (or DM): short "return 1479 प्रचंड 2000" / driver-style line
+  if (text && (isReturnGroup || !isGroup)) {
+    const shortReturn = await handleShortOrDriverReturn(msg, text, { isReturnGroup });
+    if (shortReturn?.handled) return shortReturn;
+  }
 
   // "E पुरंदर 312 111" — force temp/unlinked entry (even if a vehicle session is open).
   if (text) {
@@ -407,6 +433,9 @@ export async function handleHardeningLoadInboundMessage(msg) {
   });
 
   const sentId = await replyChat(msg, result.reply);
+  if (result.kind === "return") {
+    await recordBigReturnNotices(result, text);
+  }
 
   if (result.sessions?.length) {
     // Keep first ask session (multi-line asks sequential)
@@ -1155,6 +1184,100 @@ function coercePhotoBuffer(media) {
     }
   }
   return null;
+}
+
+async function recordBigReturnNotices(result, rawMessage) {
+  if (!result?.anyApplied || result.kind !== "return") return;
+  const applied = result.appliedLines || result.applied || [];
+  for (const row of applied) {
+    const qty = Number(row.plants || row.qty) || 0;
+    try {
+      await maybeCreateBigReturnNotice({
+        qty,
+        plant: row.plantName || "",
+        variety: row.subtypeName || row.variety || "",
+        transportId: result.transportId || "",
+        dispatchId: result.dispatchId || null,
+        orderId: row.orderId || null,
+        restoredTo: row.restoredTo || "sowing",
+        rawMessage,
+      });
+    } catch (err) {
+      console.error("[HardeningWA] return notice failed", err?.message || err);
+    }
+  }
+}
+
+/**
+ * return 1479 प्रचंड 2000
+ * आनंदा राठोड 2000 रोपे टरबुज प्रचंड
+ */
+async function handleShortOrDriverReturn(msg, text, { isReturnGroup }) {
+  const chatJid = chatKeyOf(msg);
+  let parsed = parseShortReturnCommand(text);
+
+  if (!parsed) {
+    const driverLine = parseDriverReturnLine(text);
+    if (!driverLine) return { handled: false };
+    if (!isReturnGroup && !/वापस|return|रिटर्न/i.test(text)) {
+      // Driver-style only auto-handled in the rope-return group
+      return { handled: false };
+    }
+    let dispatch = await findDispatchByDriverNameHint(driverLine.driverHint);
+    if (!dispatch?.transportId) {
+      dispatch = await findDispatchByReturnCropQty({
+        plant: driverLine.plant,
+        variety: driverLine.variety,
+        qty: driverLine.qty,
+      });
+    }
+    if (!dispatch?.transportId) {
+      await replyChat(
+        msg,
+        `❌ Driver / vehicle not found: ${driverLine.driverHint}\nUse: return 1479 प्रचंड 2000`
+      );
+      return { handled: true, reason: "driver_return_not_found" };
+    }
+    parsed = {
+      kind: "return",
+      transportId: dispatch.transportId,
+      lines: [
+        {
+          rawLine: driverLine.raw,
+          shed: "",
+          qty: driverLine.qty,
+          plant: driverLine.plant,
+          variety: driverLine.variety,
+          dateIso: null,
+          nameHint: "",
+          batchNumber: "",
+        },
+      ],
+      raw: driverLine.raw,
+    };
+  }
+
+  const result = await processHardeningParsed({
+    parsed,
+    chatJid,
+    senderPhone: "",
+    whatsappMessageId: String(msg.id?._serialized || msg.id?.id || msg.id || "").trim(),
+  });
+  await replyChat(msg, result.reply);
+  await recordBigReturnNotices(result, text);
+  if (result.anyApplied) {
+    setSession(chatJid, {
+      type: "hardening_last_ack",
+      transportId: result.transportId,
+      dispatchId: result.dispatchId,
+      kind: "return",
+    });
+  }
+  return {
+    handled: true,
+    reason: result.anyApplied ? "short_return_ok" : "short_return_fail",
+    transportId: result.transportId,
+  };
 }
 
 /**

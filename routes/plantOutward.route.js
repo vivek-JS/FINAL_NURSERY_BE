@@ -77,6 +77,10 @@ import {
   postLinkUnlinkedShedLoadToInstant,
 } from "../controllers/whatsappUnlinkedShedLoad.controller.js";
 import {
+  getActiveWhatsAppReturnNotices,
+  postDismissWhatsAppReturnNotice,
+} from "../controllers/whatsappReturnNotice.controller.js";
+import {
   postAssignVehicleDispatch,
   requireOwnAssignedDispatch,
 } from "../controllers/dispatchAssignment.controller.js";
@@ -180,6 +184,8 @@ router.get("/whatsapp-unlinked-shed-loads", getWhatsAppUnlinkedShedLoads);
 router.get("/whatsapp-unlinked-shed-loads/:id", getWhatsAppUnlinkedShedLoadOne);
 router.post("/whatsapp-unlinked-shed-loads/link-instant", postLinkUnlinkedShedLoadToInstant);
 router.post("/whatsapp-unlinked-shed-loads/:id/cancel", postCancelUnlinkedShedLoad);
+router.get("/whatsapp-return-notices/active", getActiveWhatsAppReturnNotices);
+router.post("/whatsapp-return-notices/:id/dismiss", postDismissWhatsAppReturnNotice);
 router.post(
   "/secondary/acknowledge-primary-outward/:batchId/:primaryOutwardId",
   acknowledgePrimaryOutwardForSecondary

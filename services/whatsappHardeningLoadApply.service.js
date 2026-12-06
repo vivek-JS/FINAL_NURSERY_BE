@@ -1825,31 +1825,57 @@ async function resolveReturnLine(dispatchDoc, line) {
   if (!matches.length) {
     return { status: "pending", note: "No loaded sowing/lines match this return", candidates: [] };
   }
+
+  // Prefer lines that can cover the requested qty
+  const needQty = Math.max(0, Math.floor(Number(line.qty) || 0));
+  if (needQty > 0 && matches.length > 1) {
+    const enough = matches.filter((l) => (Number(l.plants) || 0) >= needQty);
+    if (enough.length === 1) matches = enough;
+    else if (enough.length > 1) matches = enough;
+  }
+
   if (matches.length > 1 && !line.dateIso && !line.batchNumber) {
-    return {
-      status: "ask",
-      ask: true,
-      note: "Multiple loaded lines",
-      candidates: matches.map((l, i) => ({
-        index: i + 1,
-        label: l.label || `${l.batchNumber || l.sowingDate || l.secondaryOutwardId} (${l.plants})`,
-        batchId: l.batchId,
-        secondaryOutwardId: l.secondaryOutwardId,
-        availablePlants: l.plants,
-        sowingDate: l.sowingDate || "",
-        shedName: shed,
-        orderId: l.linkedOrderId || "",
-      })),
-    };
+    // Exact remaining qty on one line → auto-pick
+    const exact = matches.filter((l) => (Number(l.plants) || 0) === needQty);
+    if (exact.length === 1) {
+      matches = exact;
+    } else {
+      return {
+        status: "ask",
+        ask: true,
+        note: "Multiple loaded lines",
+        candidates: matches.map((l, i) => ({
+          index: i + 1,
+          label: l.label || `${l.batchNumber || l.sowingDate || l.secondaryOutwardId} (${l.plants})`,
+          batchId: l.batchId,
+          secondaryOutwardId: l.secondaryOutwardId,
+          availablePlants: l.plants,
+          sowingDate: l.sowingDate || "",
+          shedName: shed,
+          orderId: l.linkedOrderId || "",
+        })),
+      };
+    }
   }
 
   const source = matches[0];
+  if (needQty > 0 && (Number(source.plants) || 0) < needQty) {
+    return {
+      status: "pending",
+      note: `Only ${Number(source.plants) || 0} of ${source.plantName || ""} ${source.subtypeName || line.variety || ""} on vehicle — cannot return ${needQty}`,
+      candidates: [],
+    };
+  }
+  const destShed =
+    String(shed || "").trim() ||
+    String(source.pollyhouse || source.shedName || "").trim() ||
+    "Returned";
   const data = await returnPlantsFromVehicle({
     dispatchId: dispatchDoc._id,
     batchId: source.batchId,
     sourceOutwardId: source.secondaryOutwardId,
     orderId: source.linkedOrderId || undefined,
-    pollyhouse: shed,
+    pollyhouse: destShed,
     quantity: line.qty,
     reason: `WhatsApp return → sowing ${line.rawLine}`,
     source: "APP",
@@ -1865,12 +1891,186 @@ async function resolveReturnLine(dispatchDoc, line) {
         batchId: source.batchId,
         plants: line.qty,
         secondaryOutwardId: source.secondaryOutwardId,
-        label: source.label || shed,
+        label: source.label || destShed,
+        plantName: source.plantName || line.plant || "",
+        subtypeName: source.subtypeName || line.variety || "",
         restoredTo: toSowing ? "sowing" : "shed",
       },
     ],
     result: data,
   };
+}
+
+/** Rough Devanagari → Latin so आनंदा राठोड can match Ananda Rathod. */
+function foldDriverName(s) {
+  const map = {
+    आ: "a",
+    अ: "a",
+    इ: "i",
+    ई: "i",
+    उ: "u",
+    ऊ: "u",
+    ए: "e",
+    ऐ: "ai",
+    ओ: "o",
+    औ: "au",
+    क: "k",
+    ख: "kh",
+    ग: "g",
+    घ: "gh",
+    च: "ch",
+    छ: "chh",
+    ज: "j",
+    झ: "jh",
+    ट: "t",
+    ठ: "th",
+    ड: "d",
+    ढ: "dh",
+    ण: "n",
+    त: "t",
+    थ: "th",
+    द: "d",
+    ध: "dh",
+    न: "n",
+    प: "p",
+    फ: "ph",
+    ब: "b",
+    भ: "bh",
+    म: "m",
+    य: "y",
+    र: "r",
+    ल: "l",
+    व: "v",
+    श: "sh",
+    ष: "sh",
+    स: "s",
+    ह: "h",
+    ळ: "l",
+    ा: "a",
+    ि: "i",
+    ी: "i",
+    ु: "u",
+    ू: "u",
+    े: "e",
+    ै: "ai",
+    ो: "o",
+    ौ: "au",
+    ं: "n",
+    ँ: "n",
+    ः: "",
+    ्: "",
+  };
+  let out = "";
+  for (const ch of String(s || "")) {
+    if (map[ch] != null) out += map[ch];
+    else if (/[a-zA-Z0-9]/.test(ch)) out += ch.toLowerCase();
+    else if (/\s/.test(ch)) out += " ";
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
+
+/** Match LOADED vehicle by driver name hint (आनंदा राठोड → Ananda Rathod …). */
+export async function findDispatchByDriverNameHint(driverHint, { daysBack = 14 } = {}) {
+  const hintRaw = String(driverHint || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const hintFold = foldDriverName(hintRaw);
+  const hint = hintFold || hintRaw;
+  if (hint.length < 3) return null;
+  const tokens = hint.split(" ").filter((t) => t.length >= 2);
+  if (!tokens.length) return null;
+
+  const since = new Date(Date.now() - Math.max(1, daysBack) * 24 * 60 * 60 * 1000);
+  const docs = await Dispatch.find({
+    isDeleted: { $ne: true },
+    transportStatus: "LOADED",
+    createdAt: { $gte: since },
+  })
+    .select("transportId driverName vehicleName createdAt")
+    .sort({ createdAt: -1 })
+    .limit(80)
+    .lean();
+
+  const score = (driverName) => {
+    const blob = foldDriverName(driverName) || String(driverName || "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+      .replace(/\s+/g, " ");
+    if (!blob) return 0;
+    let hit = 0;
+    for (const t of tokens) {
+      if (blob.includes(t)) hit += 1;
+    }
+    return hit;
+  };
+
+  let best = null;
+  let bestScore = 0;
+  for (const d of docs) {
+    const s = score(d.driverName);
+    if (s > bestScore && s >= Math.min(2, tokens.length)) {
+      best = d;
+      bestScore = s;
+    }
+  }
+  // Single strong token match (e.g. unique surname) if only one candidate
+  if (!best && tokens.length === 1) {
+    const one = docs.filter((d) => score(d.driverName) >= 1);
+    if (one.length === 1) best = one[0];
+  }
+  return best;
+}
+
+/**
+ * Fallback when driver name fails: unique LOADED vehicle that has this plant/variety
+ * with enough returnable plants.
+ */
+export async function findDispatchByReturnCropQty({ plant = "", variety = "", qty = 0, daysBack = 14 } = {}) {
+  const need = Math.max(0, Math.floor(Number(qty) || 0));
+  if (need < 1 || (!plant && !variety)) return null;
+  const since = new Date(Date.now() - Math.max(1, daysBack) * 24 * 60 * 60 * 1000);
+  const docs = await Dispatch.find({
+    isDeleted: { $ne: true },
+    transportStatus: "LOADED",
+    createdAt: { $gte: since },
+  })
+    .select("transportId driverName createdAt")
+    .sort({ createdAt: -1 })
+    .limit(40)
+    .lean();
+
+  const hits = [];
+  for (const d of docs) {
+    try {
+      const { lines: loaded } = await collectLoadedOutwardLinesForDispatch(d._id);
+      let matches = [...(loaded || [])];
+      const enriched = [];
+      for (const l of matches) {
+        let plantName = l.plantName || "";
+        let subtypeName = l.subtypeName || "";
+        if ((!plantName || !subtypeName) && l.sowingBatchId && mongoose.isValidObjectId(l.sowingBatchId)) {
+          const entry = await SowingEntry.findOne({ sourceBatchId: l.sowingBatchId })
+            .select("plantName subtypeName")
+            .lean();
+          plantName = plantName || entry?.plantName || "";
+          subtypeName = subtypeName || entry?.subtypeName || "";
+        }
+        const plantOk = !plant || namesLooseMatch(plantName, plant);
+        const varOk = !variety || varietyLooseMatch(subtypeName, variety);
+        const plants = Number(l.plants) || 0;
+        if (plantOk && varOk && plants >= need) {
+          enriched.push(l);
+        }
+      }
+      if (enriched.length) hits.push(d);
+    } catch {
+      /* skip */
+    }
+  }
+  if (hits.length === 1) return hits[0];
+  return null;
 }
 
 export async function processHardeningParsed({
@@ -1902,6 +2102,7 @@ export async function processHardeningParsed({
   const ackLines = [];
   const askSessions = [];
   const touchedBatchIds = [];
+  const appliedLines = [];
   let anyApplied = false;
   let anyPending = false;
   const pendingLines = [];
@@ -1916,17 +2117,28 @@ export async function processHardeningParsed({
       if (resolved.status === "applied") {
         anyApplied = true;
         for (const a of resolved.applied || []) {
+          appliedLines.push({
+            ...a,
+            plantName: a.plantName || line.plant || "",
+            subtypeName: a.subtypeName || line.variety || "",
+            orderId: a.orderId || line.orderId || null,
+          });
           const dateBit = line.dateIso ? line.dateIso.slice(5).replace("-", "/") : "";
           const batchBit = line.batchNumber ? `Batch ${line.batchNumber}` : "";
+          const cropLabel = cleanAck(
+            `${a.plantName || line.plant || ""} ${a.subtypeName || line.variety || ""}`
+          );
           const where =
             parsed.kind === "return"
               ? a.restoredTo === "sowing"
-                ? " → sowing"
+                ? " → sowing (excess)"
                 : " → shed"
               : "";
           ackLines.push(
             cleanAck(
-              `• ${line.shed} — ${line.plant} ${line.variety || ""} ${batchBit} ${dateBit} — ${fmt(a.plants)}${parsed.kind === "return" ? " वापस" : ""}${where}`
+              parsed.kind === "return"
+                ? `• ${cropLabel || line.shed} — ${fmt(a.plants)} वापस${where}`
+                : `• ${line.shed} — ${line.plant} ${line.variety || ""} ${batchBit} ${dateBit} — ${fmt(a.plants)}`
             )
           );
         }
@@ -1953,20 +2165,31 @@ export async function processHardeningParsed({
         }
       }
 
+      const note = resolved.note || "Needs ERP";
+      const isHardFail = /only \d+|cannot return|not found|no loaded/i.test(note);
+      if (isHardFail && parsed.kind === "return") {
+        ackLines.push(`❌ ${note}`);
+        continue;
+      }
       anyPending = true;
       pendingLines.push({
         ...line,
         status: "pending",
-        resolveNote: resolved.note || "Needs ERP",
+        resolveNote: note,
         plantRowIndex: resolved.plantRowIndex ?? null,
         candidates: resolved.candidates || [],
       });
     } catch (err) {
+      const msg = err?.message || String(err);
+      if (parsed.kind === "return") {
+        ackLines.push(`❌ ${msg}`);
+        continue;
+      }
       anyPending = true;
       pendingLines.push({
         ...line,
         status: "failed",
-        resolveNote: err?.message || String(err),
+        resolveNote: msg,
         candidates: [],
       });
     }
@@ -1999,11 +2222,11 @@ export async function processHardeningParsed({
   let reply;
   if (anyApplied && !askSessions.length && !anyPending) {
     reply = [
-      parsed.kind === "return" ? "✅ Return done" : "✅ Load done",
+      parsed.kind === "return" ? "✅ Return OK — sowing मध्ये जमा" : "✅ Load done",
       `TID: ${transportId}`,
       ...ackLines,
       parsed.kind === "return"
-        ? "Plants added back to sowing (when load was from sowing)."
+        ? "Quantity checked · excess/remaining sowing वाढले."
         : "Stock minus + outward updated.",
     ].join("\n");
   } else if (askSessions.length) {
@@ -2015,6 +2238,8 @@ export async function processHardeningParsed({
       ...pendingLines.map((l) => `• ${l.plant} ${l.variety}: ${l.resolveNote}`),
       `Approve in ERP, then stock will update.`,
     ].join("\n");
+  } else if (ackLines.some((l) => String(l).startsWith("❌"))) {
+    reply = [`❌ Return failed`, `TID: ${transportId}`, ...ackLines].join("\n");
   } else {
     reply = `TID: ${transportId}\n${ackLines.join("\n") || "Nothing applied."}`;
   }
@@ -2029,6 +2254,7 @@ export async function processHardeningParsed({
     kind: parsed.kind,
     pendingId: pendingDoc?._id ? String(pendingDoc._id) : null,
     anyApplied,
+    appliedLines,
   };
 }
 

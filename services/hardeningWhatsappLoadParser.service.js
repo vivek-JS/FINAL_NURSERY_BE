@@ -233,6 +233,80 @@ export function stripUnlinkedEntryPrefix(text) {
 }
 
 /**
+ * Short return in रोपे रिटर्न group:
+ *   return 1479 प्रचंड 2000
+ *   return 1479 टरबुज प्रचंड 2000
+ *   वापस 1479 प्रचंड 2000
+ * @returns {{ kind:'return', transportId:string, lines:Array } | null}
+ */
+export function parseShortReturnCommand(text) {
+  const ascii = clean(devanagariToAsciiDigits(text));
+  if (!ascii) return null;
+  const m = ascii.match(
+    /^(?:return|वापस|रिटर्न|wapas)\s+(?:tid\s*[:=]?\s*)?#?([A-Za-z0-9][A-Za-z0-9_\-./]*)\s+(.+?)\s+(\d{2,7})\s*$/i
+  );
+  if (!m) return null;
+  const transportId = clean(m[1]);
+  const qty = toInt(m[3]);
+  let rest = clean(m[2]);
+  if (!transportId || qty < 1 || !rest) return null;
+  const split = splitPlantVariety(rest);
+  let plant = split.plant;
+  let variety = split.variety;
+  // Single token → variety only (प्रचंड), plant empty so match works across plants
+  if (!variety && plant) {
+    variety = plant;
+    plant = "";
+  }
+  return {
+    kind: "return",
+    transportId,
+    lines: [
+      {
+        rawLine: ascii,
+        shed: "",
+        qty,
+        plant,
+        variety,
+        dateIso: null,
+        nameHint: "",
+        batchNumber: "",
+      },
+    ],
+    raw: ascii,
+  };
+}
+
+/**
+ * Driver-style return (no TID):
+ *   आनंदा राठोड 2000 रोपे टरबुज प्रचंड
+ * @returns {{ driverHint:string, qty:number, plant:string, variety:string, raw:string } | null}
+ */
+export function parseDriverReturnLine(text) {
+  const ascii = clean(devanagariToAsciiDigits(text));
+  if (!ascii) return null;
+  if (/^(?:return|वापस|रिटर्न|load|लोड|d|e)\b/i.test(ascii)) return null;
+  const m = ascii.match(
+    /^(.+?)\s+(\d{2,7})\s*(?:रोपे|रोपं|plants?)?\s+(.+)$/i
+  );
+  if (!m) return null;
+  const driverHint = clean(m[1]);
+  const qty = toInt(m[2]);
+  const crop = clean(m[3]);
+  if (!driverHint || qty < 1 || !crop) return null;
+  // Avoid mistaking shed+batch loads for driver returns
+  if (/\b(?:RB|CB|SB|MB|VS)\b/i.test(crop) || /मिक्स|\bmix\b/i.test(crop)) return null;
+  const split = splitPlantVariety(crop);
+  let plant = split.plant;
+  let variety = split.variety;
+  if (!variety && plant) {
+    variety = plant;
+    plant = "";
+  }
+  return { driverHint, qty, plant, variety, raw: ascii };
+}
+
+/**
  * @returns {{ kind: 'load'|'return', transportId: string, lines: Array, raw: string } | null}
  */
 export function parseHardeningWhatsappMessage(text) {
