@@ -101,8 +101,9 @@ export async function returnPlantsFromVehicle({
   if (!mongoose.isValidObjectId(String(dispatchId)) || !mongoose.isValidObjectId(String(batchId))) {
     throw new AppError("Invalid vehicle or batch id", 400);
   }
+  // Shed is optional for sowing returns (the sowing entry already knows its shed).
+  // Non-sowing returns still need an explicit shed — checked below.
   const shed = String(pollyhouse ?? "").trim();
-  if (!shed) throw new AppError("Choose the shed to return plants into", 400);
   const src = VEHICLE_RETURN_SOURCES.includes(source) ? source : "APP";
   const by = performedBy && mongoose.isValidObjectId(String(performedBy)) ? performedBy : null;
   const reasonStr = String(reason ?? "").trim().slice(0, 500);
@@ -131,7 +132,7 @@ export async function returnPlantsFromVehicle({
     const po = await PlantOutward.findOne({ batchId }).session(session);
     if (!po) throw new AppError("No plant outward found for this batch", 404);
     const batchLean = await DispatchBatch.findById(batchId)
-      .select("batchNumber dateAdded primaryPlantReadyDays secondaryPlantReadyDays secondaryR2PlantReadyDays secondaryR3PlantReadyDays")
+      .select("batchNumber shedName dateAdded primaryPlantReadyDays secondaryPlantReadyDays secondaryR2PlantReadyDays secondaryR3PlantReadyDays")
       .session(session)
       .lean();
 
@@ -167,7 +168,7 @@ export async function returnPlantsFromVehicle({
         batchNumber: batchLean?.batchNumber != null ? String(batchLean.batchNumber) : ln.batchNumber || "",
         sourceOutwardId: ln.secondaryOutwardId || null,
         secondaryInwardId: null,
-        pollyhouse: shed,
+        pollyhouse: shed || batchLean?.shedName || "",
         quantity: plan.quantity,
         reason: reasonStr,
         source: src,
@@ -194,6 +195,7 @@ export async function returnPlantsFromVehicle({
       };
     }
 
+    if (!shed) throw new AppError("Choose the shed to return plants into", 400);
     const srcInward = ln.secondaryInwardId ? po.secondaryInward.id(ln.secondaryInwardId) : null;
     const cavity = Math.max(1, toInt(ln.cavity || srcInward?.cavity) || 1);
     const trays = Math.max(1, Math.ceil(plan.quantity / cavity));
