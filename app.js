@@ -440,6 +440,7 @@ import whatsappOrderBotRoute from "./routes/whatsappOrderBot.route.js";
 import whatsappAlertRoute from "./routes/whatsappAlert.route.js";
 import gadVillageAttendanceRoute from "./routes/gadVillageAttendance.route.js";
 import whatsappWorkOfRoute from "./routes/whatsappWorkOf.route.js";
+import folioExpenseRoute from "./routes/folioExpense.route.js";
 import whatsappCampaignBridgeRoute from "./routes/whatsappCampaignBridge.route.js";
 import whatsappConnectionRoute from "./routes/whatsappConnection.route.js";
 import optInWebhookRoute from "./routes/optInWebhook.route.js";
@@ -993,6 +994,12 @@ server.use("/api/v1/finance", authenticateToken, financeRoute);
 server.use("/api/v1/whatsapp-alert", authenticateToken, whatsappAlertRoute);
 server.use("/api/v1/gad-village-attendance", authenticateToken, gadVillageAttendanceRoute);
 server.use("/api/v1/nursery-work-of", authenticateToken, whatsappWorkOfRoute);
+server.use(
+  "/api/v1/folio-expenses",
+  authenticateToken,
+  authorizeRoles(["SUPER_ADMIN", "SUPERADMIN"]),
+  folioExpenseRoute
+);
 // WhatsApp linked-device QR scan / pairing (SUPER_ADMIN only)
 server.use(
   "/api/v1/whatsapp-connection",

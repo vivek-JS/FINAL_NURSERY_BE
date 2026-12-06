@@ -48,6 +48,13 @@ async function resolvePhoneJid(key, socket) {
   return remote;
 }
 
+function messageTimestampDate(value) {
+  if (value == null || value === "") return new Date();
+  const raw = typeof value === "object" && typeof value.toNumber === "function" ? value.toNumber() : Number(value);
+  if (!Number.isFinite(raw) || raw <= 0) return new Date();
+  return new Date(raw > 1e12 ? raw : raw * 1000);
+}
+
 async function sendOrThrow(sendText, jid, text, options) {
   const result = await sendText(jid, text, options);
   if (!result?.ok) throw new Error(result?.reason || "send_failed");
@@ -81,6 +88,7 @@ export async function toInboundMessage(raw, { socket, sendText }) {
     hasMedia: MEDIA_TYPES.has(type),
     quotedId: ctx?.stanzaId || null,
     quotedBody: extractText(quotedContent, quotedType),
+    timestamp: messageTimestampDate(raw?.messageTimestamp),
     type: type === "conversation" || type === "extendedTextMessage" ? "chat" : String(type || "unknown").replace(/Message$/, ""),
     _data: { notifyName: pushName, pushname: pushName },
     getContact: async () => ({

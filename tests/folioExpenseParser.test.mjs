@@ -1,0 +1,66 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  defaultCodeFromName,
+  matchCategories,
+  parseAmountOnly,
+  parseChoiceIndex,
+  parseCreateCategory,
+  parseExpenseLine,
+} from "../services/folioExpenseParser.service.js";
+
+const categories = [
+  { name: "Petrol", code: "P" },
+  { name: "Cab", code: "C" },
+  { name: "Communications", code: "CM" },
+  { name: "House", code: "H" },
+];
+
+test("create cat takes a name and an optional short code", () => {
+  assert.deepEqual(parseCreateCategory("create cat Petrol P"), { name: "Petrol", code: "P" });
+  assert.deepEqual(parseCreateCategory("create category Communications CM"), {
+    name: "Communications",
+    code: "CM",
+  });
+  assert.deepEqual(parseCreateCategory("create cat Petrol"), { name: "Petrol", code: "" });
+  assert.equal(defaultCodeFromName("Petrol"), "P");
+  assert.equal(parseCreateCategory("P 400"), null);
+});
+
+test("expense line is a short code, an amount, and an optional note", () => {
+  assert.deepEqual(parseExpenseLine("P 400"), { token: "P", amount: 400, note: "" });
+  assert.deepEqual(parseExpenseLine("p 400 shrutin petrol"), {
+    token: "p",
+    amount: 400,
+    note: "shrutin petrol",
+  });
+  assert.equal(parseExpenseLine("hello there"), null);
+  assert.equal(parseAmountOnly("300"), 300);
+  assert.equal(parseAmountOnly("P 300"), null);
+  assert.equal(parseChoiceIndex("1"), 1);
+  assert.equal(parseChoiceIndex("300"), null);
+});
+
+test("exact short code wins over a longer prefix", () => {
+  assert.deepEqual(
+    matchCategories("P", categories).map((row) => row.code),
+    ["P"]
+  );
+  assert.deepEqual(
+    matchCategories("c", categories).map((row) => row.code),
+    ["C"]
+  );
+  assert.deepEqual(
+    matchCategories("Co", categories).map((row) => row.name),
+    ["Communications"]
+  );
+  const ambiguous = [
+    { name: "Cab", code: "CA" },
+    { name: "Communications", code: "CM" },
+  ];
+  assert.deepEqual(
+    matchCategories("C", ambiguous).map((row) => row.code),
+    ["CA", "CM"]
+  );
+  assert.deepEqual(matchCategories("D", categories), []);
+});

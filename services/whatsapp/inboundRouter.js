@@ -60,12 +60,14 @@ async function routeInbound(raw) {
     { handleAgriLoadInboundMessage },
     { handleHardeningLoadInboundMessage },
     { handleWebJsInboundMessage },
+    { handleFolioExpenseInboundMessage },
   ] = await Promise.all([
     import("../whatsappCampaignBridge.service.js"),
     import("../whatsappSowingInbound.service.js"),
     import("../whatsappAgriLoadInbound.service.js"),
     import("../whatsappHardeningLoadInbound.service.js"),
     import("../whatsappOrderWebInbound.js"),
+    import("../folioExpenseInbound.service.js"),
   ]);
 
   await handleCampaignInboundMessage(msg).catch(logError("Campaign inbound"));
@@ -77,6 +79,8 @@ async function routeInbound(raw) {
     logError("Hardening load/return inbound")
   );
   if (hardening?.handled) return;
+  const folio = await handleFolioExpenseInboundMessage(msg).catch(logError("Folio expense inbound"));
+  if (folio?.handled) return;
   await handleWebJsInboundMessage(msg);
 }
 
