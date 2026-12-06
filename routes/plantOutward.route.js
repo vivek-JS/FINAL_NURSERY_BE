@@ -80,6 +80,7 @@ import {
   getActiveWhatsAppReturnNotices,
   postDismissWhatsAppReturnNotice,
 } from "../controllers/whatsappReturnNotice.controller.js";
+import { getVehicleReturns } from "../controllers/vehicleReturnList.controller.js";
 import {
   postAssignVehicleDispatch,
   requireOwnAssignedDispatch,
@@ -184,6 +185,7 @@ router.get("/whatsapp-unlinked-shed-loads", getWhatsAppUnlinkedShedLoads);
 router.get("/whatsapp-unlinked-shed-loads/:id", getWhatsAppUnlinkedShedLoadOne);
 router.post("/whatsapp-unlinked-shed-loads/link-instant", postLinkUnlinkedShedLoadToInstant);
 router.post("/whatsapp-unlinked-shed-loads/:id/cancel", postCancelUnlinkedShedLoad);
+router.get("/vehicle-returns", getVehicleReturns);
 router.get("/whatsapp-return-notices/active", getActiveWhatsAppReturnNotices);
 router.post("/whatsapp-return-notices/:id/dismiss", postDismissWhatsAppReturnNotice);
 router.post(
