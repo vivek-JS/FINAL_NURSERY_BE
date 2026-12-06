@@ -65,6 +65,45 @@ function whenLabel(value) {
   }).format(new Date(value));
 }
 
+function chatMoney(amount) {
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2,
+  }).format(Number(amount) || 0);
+}
+
+function dayLabel(value) {
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+  }).format(new Date(value));
+}
+
+export function formatFolioReportMessage(report) {
+  const categories = (report.categories || []).map(
+    (row) => `*${row.name}* (${row.code})\n${chatMoney(row.total)} · *${row.share}%*`
+  );
+  const expenses = [...(report.expenses || [])].reverse().slice(0, 15).map((row) => {
+    const note = row.note || row.categoryName || "Expense";
+    return `${dayLabel(row.spentAt)} · ${note} · *${chatMoney(row.amount)}*`;
+  });
+  return [
+    "*Folio*",
+    `*${report.monthLabel}*`,
+    "",
+    `*${chatMoney(report.total)}*`,
+    `${report.count} expenses`,
+    "",
+    "*Categories*",
+    categories.join("\n") || "None",
+    "",
+    "*Expenses*",
+    expenses.join("\n") || "None",
+  ].join("\n");
+}
+
 export function resolveReportMonth(parsed, now = new Date()) {
   if (!parsed) return istYearMonth(now);
   if (/^\d{4}-\d{2}$/.test(parsed.month || "")) return parsed.month;

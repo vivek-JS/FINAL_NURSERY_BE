@@ -44,9 +44,11 @@ test("expense line is a short code, an amount, and an optional note", () => {
     amount: 400,
     note: "shrutin petrol",
   });
-  assert.deepEqual(parseReport("report"), { month: "" });
-  assert.deepEqual(parseReport("pdf"), { month: "" });
-  assert.deepEqual(parseReport("report december"), { monthIndex: 11 });
+  assert.deepEqual(parseReport("report"), { pdf: false, month: "" });
+  assert.deepEqual(parseReport("pdf"), { pdf: true, month: "" });
+  assert.deepEqual(parseReport("report pdf"), { pdf: true, month: "" });
+  assert.deepEqual(parseReport("report december"), { pdf: false, monthIndex: 11 });
+  assert.deepEqual(parseReport("report pdf december"), { pdf: true, monthIndex: 11 });
   assert.equal(parseReport("F 300 blinkit"), null);
   assert.equal(parseListCategories("all"), true);
   assert.equal(parseListCategories("list cat"), true);

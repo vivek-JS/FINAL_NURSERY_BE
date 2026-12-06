@@ -5,7 +5,6 @@
 
 const CATEGORY_COLORS = ["#94341A", "#2D6953", "#005D69", "#D97736", "#B44B2F", "#8A7870"];
 const CREATE_RE = /^(?:create\s+)?cat(?:egory)?\s+(.+)$/i;
-const REPORT_RE = /^(?:report(?:\s+pdf)?|pdf)(?:\s+(.+))?$/i;
 const LIST_RE = /^(?:all|cats|list(?:\s+cat(?:egories|egory|s)?)?)$/i;
 const MONTHS = [
   "january",
@@ -36,15 +35,19 @@ export function parseListCategories(text) {
 }
 
 export function parseReport(text) {
-  const match = String(text || "").trim().match(REPORT_RE);
+  const match = String(text || "").trim().match(/^(report|pdf)(?:\s+(.*))?$/i);
   if (!match) return null;
-  const rest = String(match[1] || "").trim();
-  if (!rest || /^pdf$/i.test(rest)) return { month: "" };
-  if (/^\d{4}-\d{2}$/.test(rest)) return { month: rest };
-  const lower = rest.toLowerCase();
-  const index = MONTHS.findIndex((name) => name.startsWith(lower));
-  if (index >= 0) return { monthIndex: index };
-  return { month: "" };
+  let pdf = /^pdf$/i.test(match[1]);
+  let rest = String(match[2] || "").trim();
+  if (/^pdf(?:\s+|$)/i.test(rest)) {
+    pdf = true;
+    rest = rest.replace(/^pdf\s*/i, "").trim();
+  }
+  if (!rest) return { pdf, month: "" };
+  if (/^\d{4}-\d{2}$/.test(rest)) return { pdf, month: rest };
+  const index = MONTHS.findIndex((name) => name.startsWith(rest.toLowerCase()));
+  if (index >= 0) return { pdf, monthIndex: index };
+  return { pdf, month: "" };
 }
 
 export function parseCreateCategory(text) {
