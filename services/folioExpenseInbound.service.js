@@ -20,10 +20,12 @@ import {
   matchCategories,
   parseAmountOnly,
   parseChoiceIndex,
+  parseBareCategory,
   parseCreateCategory,
   parseExpenseLine,
   parseListCategories,
   parseReport,
+  parseZeroExpense,
 } from "./folioExpenseParser.service.js";
 
 const CHOICE_TTL_MS = 30 * 60 * 1000;
@@ -171,6 +173,12 @@ export async function handleFolioExpenseInboundMessage(msg) {
     return { handled: true, reason: "corrected", expenseId: quoted._id };
   }
 
+  if (parseBareCategory(text)) {
+    markSeen(msgId);
+    await reply(msg, "Send cat Gadgets to create a category. Send all to see every category.");
+    return { handled: true, reason: "category_help" };
+  }
+
   const created = parseCreateCategory(text);
   if (created) {
     markSeen(msgId);
@@ -271,6 +279,18 @@ export async function handleFolioExpenseInboundMessage(msg) {
     );
     await rememberConfirm(doc, confirmId);
     return { handled: true, reason: "choice_saved", expenseId: doc._id };
+  }
+
+  const zero = parseZeroExpense(text);
+  if (zero) {
+    const categories = await FolioExpenseCategory.find({ active: true }).lean();
+    const matches = matchCategories(zero.token, categories);
+    if (!matches.length) return { handled: false, reason: "no_category" };
+    markSeen(msgId);
+    const code = matches[0].code;
+    const sample = zero.note ? `${code} 300 ${zero.note}` : `${code} 300`;
+    await reply(msg, `Amount must be more than 0. Send ${sample}.`);
+    return { handled: true, reason: "zero_amount" };
   }
 
   const line = parseExpenseLine(text);

@@ -5,10 +5,12 @@ import {
   matchCategories,
   parseAmountOnly,
   parseChoiceIndex,
+  parseBareCategory,
   parseCreateCategory,
   parseExpenseLine,
   parseListCategories,
   parseReport,
+  parseZeroExpense,
 } from "../services/folioExpenseParser.service.js";
 
 const categories = [
@@ -30,6 +32,12 @@ test("create cat takes a name and an optional short code", () => {
   assert.equal(defaultCodeFromName("Petrol"), "P");
   assert.equal(parseCreateCategory("P 400"), null);
   assert.equal(parseCreateCategory("F 300 blinkit"), null);
+  assert.equal(parseBareCategory("Cat"), true);
+  assert.equal(parseBareCategory("create cat"), true);
+  assert.equal(parseBareCategory("cat Gadgets"), false);
+  assert.deepEqual(parseZeroExpense("G 0 test"), { token: "G", note: "test" });
+  assert.deepEqual(parseZeroExpense("G 0 viv"), { token: "G", note: "viv" });
+  assert.equal(parseExpenseLine("G 0 test"), null);
 });
 
 test("expense line is a short code, an amount, and an optional note", () => {

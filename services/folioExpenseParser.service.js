@@ -5,6 +5,8 @@
 
 const CATEGORY_COLORS = ["#94341A", "#2D6953", "#005D69", "#D97736", "#B44B2F", "#8A7870"];
 const CREATE_RE = /^(?:create\s+)?cat(?:egory)?\s+(.+)$/i;
+const BARE_CAT_RE = /^(?:create\s+)?cat(?:egory)?$/i;
+const ZERO_EXPENSE_RE = /^([A-Za-z]{1,12})\s+0(?:[.,]0{1,2})?(?:\s+(.+))?$/;
 const LIST_RE = /^(?:all|cats|list(?:\s+cat(?:egories|egory|s)?)?)$/i;
 const MONTHS = [
   "january",
@@ -48,6 +50,16 @@ export function parseReport(text) {
   const index = MONTHS.findIndex((name) => name.startsWith(rest.toLowerCase()));
   if (index >= 0) return { pdf, monthIndex: index };
   return { pdf, month: "" };
+}
+
+export function parseBareCategory(text) {
+  return BARE_CAT_RE.test(String(text || "").trim());
+}
+
+export function parseZeroExpense(text) {
+  const match = String(text || "").trim().match(ZERO_EXPENSE_RE);
+  if (!match) return null;
+  return { token: match[1], note: String(match[2] || "").trim() };
 }
 
 export function parseCreateCategory(text) {
