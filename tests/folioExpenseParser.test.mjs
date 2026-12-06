@@ -7,6 +7,7 @@ import {
   parseChoiceIndex,
   parseCreateCategory,
   parseExpenseLine,
+  parseListCategories,
   parseReport,
 } from "../services/folioExpenseParser.service.js";
 
@@ -47,6 +48,10 @@ test("expense line is a short code, an amount, and an optional note", () => {
   assert.deepEqual(parseReport("pdf"), { month: "" });
   assert.deepEqual(parseReport("report december"), { monthIndex: 11 });
   assert.equal(parseReport("F 300 blinkit"), null);
+  assert.equal(parseListCategories("all"), true);
+  assert.equal(parseListCategories("list cat"), true);
+  assert.equal(parseListCategories("list"), true);
+  assert.equal(parseListCategories("F 300 blinkit"), false);
   assert.equal(parseExpenseLine("hello there"), null);
   assert.equal(parseAmountOnly("300"), 300);
   assert.equal(parseAmountOnly("P 300"), null);

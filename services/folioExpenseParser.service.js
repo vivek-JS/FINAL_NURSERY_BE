@@ -6,6 +6,7 @@
 const CATEGORY_COLORS = ["#94341A", "#2D6953", "#005D69", "#D97736", "#B44B2F", "#8A7870"];
 const CREATE_RE = /^(?:create\s+)?cat(?:egory)?\s+(.+)$/i;
 const REPORT_RE = /^(?:report(?:\s+pdf)?|pdf)(?:\s+(.+))?$/i;
+const LIST_RE = /^(?:all|cats|list(?:\s+cat(?:egories|egory|s)?)?)$/i;
 const MONTHS = [
   "january",
   "february",
@@ -28,6 +29,10 @@ function parseAmountToken(raw) {
   const amount = Number(String(raw || "").replace(",", "."));
   if (!Number.isFinite(amount) || amount <= 0) return null;
   return Math.round(amount * 100) / 100;
+}
+
+export function parseListCategories(text) {
+  return LIST_RE.test(String(text || "").trim());
 }
 
 export function parseReport(text) {

@@ -19,6 +19,7 @@ import {
   parseChoiceIndex,
   parseCreateCategory,
   parseExpenseLine,
+  parseListCategories,
   parseReport,
 } from "./folioExpenseParser.service.js";
 
@@ -204,6 +205,18 @@ export async function handleFolioExpenseInboundMessage(msg) {
     });
     await reply(msg, `Created ${created.name} (${code}). Send ${code} 300 blinkit to log an expense.`);
     return { handled: true, reason: "category_created" };
+  }
+
+  if (parseListCategories(text)) {
+    markSeen(msgId);
+    const categories = await FolioExpenseCategory.find({ active: true }).sort({ code: 1 }).lean();
+    if (!categories.length) {
+      await reply(msg, "No categories yet. Send cat Vivek to create one.");
+      return { handled: true, reason: "list_empty" };
+    }
+    const lines = categories.map((row) => `${row.code} ${row.name}`);
+    await reply(msg, ["Categories", ...lines, "", "F 300 blinkit adds to Food."].join("\n"));
+    return { handled: true, reason: "list" };
   }
 
   const reportAsk = parseReport(text);
