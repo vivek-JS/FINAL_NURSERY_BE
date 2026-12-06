@@ -60,11 +60,11 @@ export function sowingBucket(sowBy, today) {
   return "future";
 }
 
-/** Ready, Ready Fresh, and Ready Pingat are plants already in hand. Plain Fresh is not. */
+/** Ready, Ready - 01/12, Ready Fresh, and Ready Pingat are plants already in hand. Plain Fresh is not. */
 export function isAlreadyReadySowingName(name) {
   const text = String(name || "").trim();
   if (!text) return false;
-  if (/^ready$/i.test(text)) return true;
+  if (/^ready(\s*-\s*\d{1,2}\/\d{1,2})?$/i.test(text)) return true;
   if (/ready\s*fresh/i.test(text)) return true;
   return /pingat/i.test(text);
 }

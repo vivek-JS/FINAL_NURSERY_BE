@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectionExcessRows, releasedPlantsForEntry } from "../modules/sowingEntries/collectionExcess.js";
+import { collectionExcessRows, isHandReadyStockName, releasedPlantsForEntry } from "../modules/sowingEntries/collectionExcess.js";
 
 const docs = [
   {
@@ -98,6 +98,13 @@ const handReadyDocs = [
     excessPlants: 2000,
   },
 ];
+
+test("a dated Ready name is still hand stock", () => {
+  assert.equal(isHandReadyStockName("Ready"), true);
+  assert.equal(isHandReadyStockName("Ready - 01/12"), true);
+  assert.equal(isHandReadyStockName("Ready - 03/12"), true);
+  assert.equal(isHandReadyStockName("Fresh"), false);
+});
 
 test("Ready and Ready pingat stay in the list when delivery is today or within a week", () => {
   const today = collectionExcessRows(handReadyDocs, {

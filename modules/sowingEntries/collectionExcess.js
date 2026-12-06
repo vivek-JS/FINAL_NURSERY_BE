@@ -12,11 +12,11 @@ function readyOffset(plantReadyDate, deliveryIst) {
 /** Days from today, inclusive, when Ready and Ready pingat stay bookable. */
 export const HAND_READY_DELIVERY_DAYS = 7;
 
-/** "Ready" and any Pingat name are stock already in hand. */
+/** "Ready", "Ready - 01/12", and any Pingat name are stock already in hand. */
 export function isHandReadyStockName(name) {
   const text = String(name || "").trim();
   if (!text) return false;
-  if (/^ready$/i.test(text)) return true;
+  if (/^ready(\s*-\s*\d{1,2}\/\d{1,2})?$/i.test(text)) return true;
   return /pingat/i.test(text);
 }
 

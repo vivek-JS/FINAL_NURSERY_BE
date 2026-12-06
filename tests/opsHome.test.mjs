@@ -198,6 +198,7 @@ function covered(name, extra = {}) {
 
 test("ready fresh and ready pingat warn when not dispatched, plain fresh does not", () => {
   assert.equal(isAlreadyReadySowingName("Ready Fresh"), true);
+  assert.equal(isAlreadyReadySowingName("Ready - 01/12"), true);
   assert.equal(isAlreadyReadySowingName("Ready pingat"), true);
   assert.equal(isAlreadyReadySowingName("Fresh"), false);
   const alerts = buildAlerts({
