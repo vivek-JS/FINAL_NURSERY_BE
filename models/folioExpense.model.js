@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
+import { folioOwnerByKey } from "../services/folioExpenseOwners.js";
 
-const folioExpenseSchema = new mongoose.Schema(
+function buildFolioExpenseSchema() {
+  const folioExpenseSchema = new mongoose.Schema(
   {
     categoryId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -26,10 +28,26 @@ const folioExpenseSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-folioExpenseSchema.index({ linkedMessageIds: 1 });
-folioExpenseSchema.index({ whatsappMessageId: 1 }, { sparse: true });
-folioExpenseSchema.index({ confirmMessageId: 1 }, { sparse: true });
+  folioExpenseSchema.index({ linkedMessageIds: 1 });
+  folioExpenseSchema.index({ whatsappMessageId: 1 }, { sparse: true });
+  folioExpenseSchema.index({ confirmMessageId: 1 }, { sparse: true });
+  return folioExpenseSchema;
+}
 
-const FolioExpense = mongoose.model("FolioExpense", folioExpenseSchema);
+const FolioExpense = mongoose.model("FolioExpense", buildFolioExpenseSchema());
+const FolioExpenseShruti = mongoose.model(
+  "FolioExpenseShruti",
+  buildFolioExpenseSchema(),
+  "folioexpenseshrutis"
+);
+
+const MODELS = {
+  vivek: FolioExpense,
+  shruti: FolioExpenseShruti,
+};
+
+export function folioExpensesFor(ownerKey) {
+  return MODELS[folioOwnerByKey(ownerKey).key];
+}
 
 export default FolioExpense;

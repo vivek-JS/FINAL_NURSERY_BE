@@ -1,10 +1,12 @@
 /**
- * Personal Folio ledger from one WhatsApp number.
- * 1:1 chats only. Other text from that number is left for the rest of the bot.
+ * Personal Folio ledgers for Vivek and Shruti.
+ * Categories are shared. Expenses are stored in a separate collection per person.
+ * 1:1 chats only. Other text from those numbers is left for the rest of the bot.
  */
-import FolioExpense from "../models/folioExpense.model.js";
+import { folioExpensesFor } from "../models/folioExpense.model.js";
 import FolioExpenseCategory from "../models/folioExpenseCategory.model.js";
 import FolioExpenseChoice from "../models/folioExpenseChoice.model.js";
+import { folioOwnerByPhone } from "./folioExpenseOwners.js";
 import { sendWhatsAppMedia } from "./whatsapp/transport.js";
 import {
   formatFolioReportMessage,
@@ -24,7 +26,6 @@ import {
   parseReport,
 } from "./folioExpenseParser.service.js";
 
-export const FOLIO_EXPENSE_PHONE = "7588686453";
 const CHOICE_TTL_MS = 30 * 60 * 1000;
 
 const seenMessageIds = new Set();
@@ -36,11 +37,6 @@ function markSeen(id) {
     const first = seenMessageIds.values().next().value;
     seenMessageIds.delete(first);
   }
-}
-
-function last10(value) {
-  const digits = String(value || "").replace(/\D/g, "");
-  return digits.slice(-10);
 }
 
 function messageIdOf(msg) {
@@ -77,17 +73,18 @@ function formatIst(date) {
   }).format(date);
 }
 
-async function isAllowedChat(msg) {
+async function resolveOwner(msg) {
   const chat = String(msg?.chatJid || "");
-  if (chat.endsWith("@g.us") || msg?.fromMe || msg?.isStatus) return false;
-  if (last10(msg?.from) === FOLIO_EXPENSE_PHONE) return true;
+  if (chat.endsWith("@g.us") || msg?.fromMe || msg?.isStatus) return null;
+  const direct = folioOwnerByPhone(msg?.from);
+  if (direct) return direct;
   const from = String(msg?.from || "");
-  if (!from.includes("@lid")) return false;
+  if (!from.includes("@lid")) return null;
   try {
     const contact = await msg.getContact?.();
-    return last10(contact?.number) === FOLIO_EXPENSE_PHONE;
+    return folioOwnerByPhone(contact?.number);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -96,10 +93,10 @@ async function reply(msg, text) {
   return String(sent?.messageId || "").trim();
 }
 
-async function findQuotedExpense(quotedId) {
+async function findQuotedExpense(quotedId, Expense) {
   const id = String(quotedId || "").trim();
-  if (!id) return null;
-  return FolioExpense.findOne({
+  if (!id || !Expense) return null;
+  return Expense.findOne({
     $or: [
       { whatsappMessageId: id },
       { confirmMessageId: id },
@@ -124,8 +121,8 @@ async function rememberConfirm(doc, confirmId) {
   await doc.save();
 }
 
-async function saveExpense({ category, amount, note, spentAt, rawMessage, userMessageId, phone }) {
-  return FolioExpense.create({
+async function saveExpense({ Expense, category, amount, note, spentAt, rawMessage, userMessageId, phone }) {
+  return Expense.create({
     categoryId: category._id || category.categoryId,
     amount,
     note: note || "",
@@ -139,20 +136,22 @@ async function saveExpense({ category, amount, note, spentAt, rawMessage, userMe
 }
 
 export async function handleFolioExpenseInboundMessage(msg) {
-  if (!(await isAllowedChat(msg))) return { handled: false, reason: "source_not_allowed" };
+  const owner = await resolveOwner(msg);
+  if (!owner) return { handled: false, reason: "source_not_allowed" };
+  const Expense = folioExpensesFor(owner.key);
 
   const text = String(msg?.body || "").trim();
   if (!text) return { handled: false, reason: "empty" };
 
   const msgId = messageIdOf(msg);
   if (msgId && seenMessageIds.has(msgId)) return { handled: true, reason: "duplicate" };
-  if (msgId && (await FolioExpense.exists({ whatsappMessageId: msgId }))) {
+  if (msgId && (await Expense.exists({ whatsappMessageId: msgId }))) {
     markSeen(msgId);
     return { handled: true, reason: "duplicate_db" };
   }
 
-  const phone = last10(msg?.from) || FOLIO_EXPENSE_PHONE;
-  const quoted = await findQuotedExpense(msg?.quotedId);
+  const phone = owner.phone;
+  const quoted = await findQuotedExpense(msg?.quotedId, Expense);
   if (quoted) {
     const correction = correctionFrom(text);
     if (!correction) return { handled: false, reason: "quote_not_correction" };
@@ -166,7 +165,7 @@ export async function handleFolioExpenseInboundMessage(msg) {
     const label = category?.name || "Expense";
     const confirmId = await reply(
       msg,
-      `${label} updated ${inr(previous)} → ${inr(correction.amount)}`
+      `${owner.name} · ${label} updated ${inr(previous)} → ${inr(correction.amount)}`
     );
     await rememberConfirm(quoted, confirmId);
     return { handled: true, reason: "corrected", expenseId: quoted._id };
@@ -224,7 +223,7 @@ export async function handleFolioExpenseInboundMessage(msg) {
   if (reportAsk) {
     markSeen(msgId);
     const month = resolveReportMonth(reportAsk, spentAtFrom(msg));
-    const report = await loadFolioMonthReport(month);
+    const report = await loadFolioMonthReport(month, owner.key);
     if (!report) {
       await reply(msg, "Send report, or report december");
       return { handled: true, reason: "bad_report" };
@@ -237,7 +236,7 @@ export async function handleFolioExpenseInboundMessage(msg) {
     const sent = await sendWhatsAppMedia(msg.chatJid || msg.from, {
       buffer: pdf,
       mimetype: "application/pdf",
-      fileName: `Folio-${report.month}.pdf`,
+      fileName: `Folio-${owner.name}-${report.month}.pdf`,
     });
     if (!sent?.ok) await reply(msg, "Could not send the PDF.");
     return { handled: true, reason: "report_pdf" };
@@ -255,6 +254,7 @@ export async function handleFolioExpenseInboundMessage(msg) {
       return { handled: true, reason: "choice_missing" };
     }
     const doc = await saveExpense({
+      Expense,
       category,
       amount: pending.amount,
       note: pending.note,
@@ -267,7 +267,7 @@ export async function handleFolioExpenseInboundMessage(msg) {
     markSeen(msgId);
     const confirmId = await reply(
       msg,
-      `${category.name} ${inr(pending.amount)}${pending.note ? ` · ${pending.note}` : ""} · ${formatIst(pending.spentAt)}`
+      `${owner.name} · ${category.name} ${inr(pending.amount)}${pending.note ? ` · ${pending.note}` : ""} · ${formatIst(pending.spentAt)}`
     );
     await rememberConfirm(doc, confirmId);
     return { handled: true, reason: "choice_saved", expenseId: doc._id };
@@ -311,6 +311,7 @@ export async function handleFolioExpenseInboundMessage(msg) {
   const category = matches[0];
   const spentAt = spentAtFrom(msg);
   const doc = await saveExpense({
+    Expense,
     category,
     amount: line.amount,
     note: line.note,
@@ -321,7 +322,7 @@ export async function handleFolioExpenseInboundMessage(msg) {
   });
   const confirmId = await reply(
     msg,
-    `${category.name} ${inr(line.amount)}${line.note ? ` · ${line.note}` : ""} · ${formatIst(spentAt)}`
+    `${owner.name} · ${category.name} ${inr(line.amount)}${line.note ? ` · ${line.note}` : ""} · ${formatIst(spentAt)}`
   );
   await rememberConfirm(doc, confirmId);
   return { handled: true, reason: "saved", expenseId: doc._id };

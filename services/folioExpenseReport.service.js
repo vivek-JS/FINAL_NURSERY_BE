@@ -1,6 +1,7 @@
 import PDFDocument from "pdfkit";
-import FolioExpense from "../models/folioExpense.model.js";
+import { folioExpensesFor } from "../models/folioExpense.model.js";
 import FolioExpenseCategory from "../models/folioExpenseCategory.model.js";
+import { folioOwnerByKey } from "./folioExpenseOwners.js";
 
 const INK = "#241916";
 const MUTED = "#574842";
@@ -90,7 +91,7 @@ export function formatFolioReportMessage(report) {
     return `${dayLabel(row.spentAt)} · ${note} · *${chatMoney(row.amount)}*`;
   });
   return [
-    "*Folio*",
+    `*Folio · ${report.ownerName || "Vivek"}*`,
     `*${report.monthLabel}*`,
     "",
     `*${chatMoney(report.total)}*`,
@@ -115,12 +116,14 @@ export function resolveReportMonth(parsed, now = new Date()) {
   return `${useYear}-${String(target).padStart(2, "0")}`;
 }
 
-export async function loadFolioMonthReport(ym) {
+export async function loadFolioMonthReport(ym, ownerKey = "vivek") {
   const bounds = monthBounds(ym);
   if (!bounds) return null;
+  const owner = folioOwnerByKey(ownerKey);
+  const Expense = folioExpensesFor(owner.key);
   const [categories, expenses] = await Promise.all([
     FolioExpenseCategory.find({ active: true }).lean(),
-    FolioExpense.find({ spentAt: { $gte: bounds.start, $lt: bounds.end } })
+    Expense.find({ spentAt: { $gte: bounds.start, $lt: bounds.end } })
       .sort({ spentAt: 1, createdAt: 1 })
       .lean(),
   ]);
@@ -153,6 +156,8 @@ export async function loadFolioMonthReport(ym) {
   return {
     month: bounds.ym,
     monthLabel: monthLabel(bounds.ym),
+    owner: owner.key,
+    ownerName: owner.name,
     total: Math.round(grand * 100) / 100,
     count: expenses.length,
     categories: rows,
@@ -179,7 +184,7 @@ export function renderFolioReportPdf(report) {
     const doc = new PDFDocument({
       size: "A4",
       margin: 36,
-      info: { Title: `Folio ${report.monthLabel}`, Author: "Folio" },
+      info: { Title: `Folio ${report.ownerName || ""} ${report.monthLabel}`, Author: "Folio" },
     });
     const chunks = [];
     doc.on("data", (chunk) => chunks.push(chunk));
@@ -188,13 +193,17 @@ export function renderFolioReportPdf(report) {
 
     const width = doc.page.width;
     doc.rect(0, 0, width, 108).fill(PRIMARY);
-    doc.fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(32).text("Folio", 36, 28);
-    doc.font("Helvetica").fontSize(12).text("Personal & Studio Ledger", 36, 68);
-    doc.font("Helvetica-Bold").fontSize(16).text(report.monthLabel, 280, 36, {
+    doc.fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(32).text("Folio", 36, 22);
+    doc.font("Helvetica-Bold").fontSize(22).text(report.ownerName || "", 280, 28, {
       width: width - 316,
       align: "right",
     });
-    doc.font("Helvetica").fontSize(11).fillColor("#FFEAE5").text(`${report.count} expenses`, 280, 62, {
+    doc.font("Helvetica").fontSize(12).text("Personal ledger", 36, 64);
+    doc.font("Helvetica-Bold").fontSize(12).text(report.monthLabel, 280, 60, {
+      width: width - 316,
+      align: "right",
+    });
+    doc.font("Helvetica").fontSize(11).fillColor("#FFEAE5").text(`${report.count} expenses`, 280, 78, {
       width: width - 316,
       align: "right",
     });

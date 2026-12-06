@@ -1,6 +1,7 @@
-import FolioExpense from "../models/folioExpense.model.js";
+import { folioExpensesFor } from "../models/folioExpense.model.js";
 import FolioExpenseCategory from "../models/folioExpenseCategory.model.js";
 import { ensureFolioExpenseSeed } from "../services/folioExpenseSeed.service.js";
+import { FOLIO_OWNERS, folioOwnerByKey } from "../services/folioExpenseOwners.js";
 import { categoryColorAt, defaultCodeFromName } from "../services/folioExpenseParser.service.js";
 import { loadFolioMonthReport, renderFolioReportPdf } from "../services/folioExpenseReport.service.js";
 
@@ -39,8 +40,8 @@ function roundMoney(value) {
   return Math.round(Number(value || 0) * 100) / 100;
 }
 
-async function monthTotal(start, end) {
-  const [row] = await FolioExpense.aggregate([
+async function monthTotal(Expense, start, end) {
+  const [row] = await Expense.aggregate([
     { $match: { spentAt: { $gte: start, $lt: end } } },
     { $group: { _id: null, total: { $sum: "$amount" }, count: { $sum: 1 } } },
   ]);
@@ -50,11 +51,15 @@ async function monthTotal(start, end) {
 export async function downloadFolioReport(req, res) {
   try {
     await ensureFolioExpenseSeed();
-    const report = await loadFolioMonthReport(String(req.query.month || istYearMonth()));
+    const owner = folioOwnerByKey(req.query.owner);
+    const report = await loadFolioMonthReport(String(req.query.month || istYearMonth()), owner.key);
     if (!report) return res.status(400).json({ success: false, message: "Month must be YYYY-MM" });
     const pdf = await renderFolioReportPdf(report);
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="Folio-${report.month}.pdf"`);
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="Folio-${report.ownerName}-${report.month}.pdf"`
+    );
     return res.send(pdf);
   } catch (err) {
     console.error("[FolioExpense] report error:", err);
@@ -67,17 +72,19 @@ export async function listFolioExpenses(req, res) {
     await ensureFolioExpenseSeed();
     const month = monthBounds(String(req.query.month || istYearMonth()));
     if (!month) return res.status(400).json({ success: false, message: "Month must be YYYY-MM" });
+    const owner = folioOwnerByKey(req.query.owner);
+    const Expense = folioExpensesFor(owner.key);
+    const previousStart = new Date(
+      `${shiftMonth(`${month.year}-${String(month.month).padStart(2, "0")}`, -1)}-01T00:00:00+05:30`
+    );
 
     const [categories, expenses, current, previous] = await Promise.all([
       FolioExpenseCategory.find({ active: true }).sort({ name: 1 }).lean(),
-      FolioExpense.find({ spentAt: { $gte: month.start, $lt: month.end } })
+      Expense.find({ spentAt: { $gte: month.start, $lt: month.end } })
         .sort({ spentAt: -1, createdAt: -1 })
         .lean(),
-      monthTotal(month.start, month.end),
-      monthTotal(
-        new Date(`${shiftMonth(`${month.year}-${String(month.month).padStart(2, "0")}`, -1)}-01T00:00:00+05:30`),
-        month.start
-      ),
+      monthTotal(Expense, month.start, month.end),
+      monthTotal(Expense, previousStart, month.start),
     ]);
 
     const totals = new Map();
@@ -132,6 +139,9 @@ export async function listFolioExpenses(req, res) {
 
     return res.status(200).json({
       success: true,
+      owner: owner.key,
+      ownerName: owner.name,
+      owners: FOLIO_OWNERS.map(({ key, name }) => ({ key, name })),
       month: selectedYm,
       categories: categoryRows,
       expenses: expenseRows,
@@ -193,13 +203,15 @@ export async function createFolioExpense(req, res) {
     if (Number.isNaN(spentAt.getTime())) {
       return res.status(400).json({ success: false, message: "Date is not valid" });
     }
-    const expense = await FolioExpense.create({
+    const owner = folioOwnerByKey(req.body?.owner);
+    const Expense = folioExpensesFor(owner.key);
+    const expense = await Expense.create({
       categoryId: category._id,
       amount,
       note: String(req.body?.note || "").trim(),
       spentAt,
       source: "dashboard",
-      senderPhone: req.user?.phoneNumber || req.user?.phone || "",
+      senderPhone: owner.phone,
     });
     return res.status(200).json({ success: true, expense });
   } catch (err) {
