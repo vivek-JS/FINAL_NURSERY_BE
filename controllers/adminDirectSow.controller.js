@@ -1273,9 +1273,8 @@ export const submitReadyPlantsSow = async (req, res) => {
       ...(req.body.sowingName != null ? { sowingName: req.body.sowingName } : {}),
       linkedOrderIds: [],
       isExcessiveSowing: true,
-      // Ready plants are already grown. A counted mortality is stored as expected mortality.
+      // Ready plants are already grown — the full count is kept, with no mortality reserve.
       mortalityPct: 0,
-      mortalityPlants: Math.max(0, Math.floor(Number(req.body.mortalityPlants) || 0)),
       shedName,
       sowedAt,
       plantReadyDays,
@@ -1473,7 +1472,6 @@ export const submitReadyPlantsReceive = async (req, res) => {
               shedName,
               batchNumber,
               readyDate: readyDateHintEarly,
-              mortalityPlants: Math.max(0, Math.floor(Number(req.body.mortalityPlants) || 0)),
             })
           : null;
         if (!received) {

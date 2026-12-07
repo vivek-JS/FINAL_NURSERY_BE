@@ -16,7 +16,6 @@ export async function receiveReadyPlantsOnEntry({
   shedName,
   batchNumber,
   readyDate,
-  mortalityPlants = 0,
 }) {
   if (!request?._id) return null;
   const entry = await SowingEntry.findOne({ sowingRequestId: request._id });
@@ -45,7 +44,6 @@ export async function receiveReadyPlantsOnEntry({
   const sowingDateStr = entry.sowingDate || fmtDDMMYYYY(orderSowAt);
   const plantReadyDateStr = fmtDDMMYYYY(readyAt);
   const qty = Math.max(0, Math.floor(Number(plants) || 0));
-  const mortality = Math.min(qty, Math.max(0, Math.floor(Number(mortalityPlants) || 0)));
 
   entry.plantsSowed = qty;
   entry.shedName = shedName;
@@ -54,14 +52,12 @@ export async function receiveReadyPlantsOnEntry({
   entry.out = plantReadyDateStr;
   entry.readyPlants = true;
   entry.readyPlantsReceived = true;
-  entry.noMortalityReserve = mortality <= 0;
+  entry.noMortalityReserve = true;
   entry.sowingBufferPct = 0;
-  entry.bufferPlants = mortality;
+  entry.bufferPlants = 0;
   const stamped = restamp(entry.toObject());
   entry.excessPlants = stamped.excessPlants;
-  entry.bufferPlants = stamped.bufferPlants;
-  entry.sowingBufferPct = stamped.sowingBufferPct;
-  entry.noMortalityReserve = stamped.noMortalityReserve;
+  entry.bufferPlants = 0;
   entry.remainingPlants = stamped.remainingPlants;
   await entry.save();
 
