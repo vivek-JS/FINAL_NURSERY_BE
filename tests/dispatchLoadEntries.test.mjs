@@ -19,6 +19,10 @@ test("the load row label names Pandurang and received GH 15", () => {
   assert.equal(dispatchVarietyLabel({ subtypeName: "GH15", readyPlants: true }), "GH ready");
   assert.equal(dispatchVarietyLabel({ subtypeName: "Pandurang" }), "Pandurang");
   assert.equal(
+    dispatchVarietyLabel({ subtypeName: "GH Taiwan", readyPlants: true }),
+    "GH ready"
+  );
+  assert.equal(
     shedLabelWithVariety({ shedName: "Vishalgad", subtypeName: "GH15", readyPlants: true }),
     "Vishalgad · GH ready"
   );
@@ -28,6 +32,22 @@ test("a Pandurang load reads Pandurang and GH 15", () => {
   assert.deepEqual(dispatchLoadSubtypeIds(subtypes, "pan"), ["pan", "gh"]);
   assert.deepEqual(dispatchLoadSubtypeIds(subtypes, "g9"), ["g9"]);
   assert.deepEqual(dispatchLoadSubtypeIds([{ _id: "pan", name: "Pandurang" }], "pan"), ["pan"]);
+});
+
+test("a Taiwan load reads Taiwan and GH Taiwan", () => {
+  const rows = [
+    { _id: "tw", name: "Taiwan" },
+    { _id: "ght", name: "GH Taiwan" },
+  ];
+  assert.deepEqual(dispatchLoadSubtypeIds(rows, "tw"), ["tw", "ght"]);
+  assert.deepEqual(dispatchLoadSubtypeIds(rows, "ght"), ["ght", "tw"]);
+  assert.equal(
+    keepDispatchLoadEntry(
+      { subtypeId: "ght", readyPlants: true, readyPlantsReceived: true },
+      { subtypeId: "tw", subtypes: rows }
+    ),
+    true
+  );
 });
 
 test("a GH 15 load reads GH 15 and Pandurang", () => {

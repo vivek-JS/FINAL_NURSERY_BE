@@ -1,0 +1,44 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  canonicalShedName,
+  parseGhWhatsappMessage,
+} from "../services/ghWhatsappSlipParser.service.js";
+
+test("gh ready reads mortality after the hyphen and a second sowing", () => {
+  const parsed = parseGhWhatsappMessage(`gh ready
+विशालगड gh15 13000-123
+विशालगड ghtaiwan 3000.`);
+  assert.equal(parsed.kind, "ready");
+  assert.equal(parsed.lines.length, 2);
+  assert.equal(parsed.lines[0].shedName, "Vishalgad");
+  assert.equal(parsed.lines[0].varietyKey, "gh15");
+  assert.equal(parsed.lines[0].plants, 13000);
+  assert.equal(parsed.lines[0].mortality, 123);
+  assert.equal(parsed.lines[0].sellable, 12877);
+  assert.equal(parsed.lines[1].varietyKey, "ghtaiwan");
+  assert.equal(parsed.lines[1].plants, 3000);
+  assert.equal(parsed.lines[1].mortality, 0);
+  assert.equal(parsed.lines[1].sellable, 3000);
+});
+
+test("gh pending uses the same line and gh alone is the list", () => {
+  const pending = parseGhWhatsappMessage("gh pending\nविशालगड ghtaiwan 3000");
+  assert.equal(pending.kind, "pending");
+  assert.equal(pending.lines[0].varietyKey, "ghtaiwan");
+  assert.equal(parseGhWhatsappMessage("gh").kind, "list");
+  assert.equal(parseGhWhatsappMessage("GH Ready").kind, "ready");
+});
+
+test("a number reply is a pick and other slips are left alone", () => {
+  assert.deepEqual(parseGhWhatsappMessage("1 3").numbers, [1, 3]);
+  assert.deepEqual(parseGhWhatsappMessage("1,2").numbers, [1, 2]);
+  assert.equal(parseGhWhatsappMessage("return 1479 प्रचंड 2000"), null);
+});
+
+test("shed aliases and a mortality larger than the plants", () => {
+  assert.equal(canonicalShedName("विशाळगड"), "Vishalgad");
+  assert.equal(canonicalShedName("पन्हाळगड"), "Panhalgad");
+  const parsed = parseGhWhatsappMessage("gh ready\nविशालगड gh15 10-10");
+  assert.equal(parsed.lines[0].error, "qty");
+});

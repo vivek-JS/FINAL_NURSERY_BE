@@ -5,9 +5,15 @@ function varietyKey(name) {
     .replace(/[\s_-]+/g, "");
 }
 
+/** Booked variety, then its ready-plants partner. */
+const VARIETY_PAIRS = [
+  ["pandurang", "gh15"],
+  ["taiwan", "ghtaiwan"],
+];
+
 /**
- * Pandurang and GH 15 share one excess pool on the same plant.
- * A lookup for either variety returns both. Every other subtype stays alone.
+ * Pandurang/GH 15 and Taiwan/GH Taiwan each share one excess pool.
+ * A lookup for either name in a complete pair returns both. Every other subtype stays alone.
  */
 export function coverSubtypeIds(subtypes, orderSubtypeId) {
   const id = String(orderSubtypeId || "").trim();
@@ -15,8 +21,9 @@ export function coverSubtypeIds(subtypes, orderSubtypeId) {
   const rows = Array.isArray(subtypes) ? subtypes : [];
   const selected = rows.find((row) => String(row?._id) === id);
   const key = varietyKey(selected?.name);
-  if (!selected || (key !== "pandurang" && key !== "gh15")) return [id];
-  const pair = ["pandurang", "gh15"]
+  const names = VARIETY_PAIRS.find((pair) => pair.includes(key));
+  if (!selected || !names) return [id];
+  const pair = names
     .map((name) => rows.find((row) => varietyKey(row?.name) === name))
     .map((row) => (row?._id ? String(row._id) : ""))
     .filter(Boolean);

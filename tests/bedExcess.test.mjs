@@ -236,6 +236,24 @@ test("Pandurang and GH 15 share one card labeled Pandurang + GH15", () => {
   );
 });
 
+test("Taiwan and GH Taiwan share one card", () => {
+  const groups = availableCardGroups([
+    { _id: "ght", name: "GH Taiwan", plantReadyDays: 0 },
+    { _id: "tw", name: "Taiwan", plantReadyDays: 40 },
+    { _id: "pan", name: "Pandurang", plantReadyDays: 45 },
+  ]);
+  assert.deepEqual(
+    groups.map((group) => group.subtypeName),
+    ["Taiwan + GH Taiwan", "Pandurang"]
+  );
+  const rows = pairPandurangRows([
+    { plantId: "papaya", subtypeId: "ght", subtypeName: "GH Taiwan", orders: [{ orderId: "g" }] },
+    { plantId: "papaya", subtypeId: "tw", subtypeName: "Taiwan", orders: [{ orderId: "t" }] },
+  ]);
+  assert.equal(rows[0].subtypeName, "Taiwan + GH Taiwan");
+  assert.deepEqual(rows[0].subtypeIds, ["tw", "ght"]);
+});
+
 test("Excess rows for Pandurang and GH 15 become one line", () => {
   const rows = pairPandurangRows([
     { plantId: "papaya", subtypeId: "gh", subtypeName: "GH15", orders: [{ orderId: "g", plants: 10 }] },

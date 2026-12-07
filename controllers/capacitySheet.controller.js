@@ -3,7 +3,7 @@ import moment from "moment";
 import PlantCms from "../models/plantCms.model.js";
 import PlantSlot from "../models/slots.model.js";
 import Order from "../models/order.model.js";
-import { availableCardGroups, excessWindowForPlant, isPandurangGh15Card, loadBedExcessAdjustments, loadBoardSowingEntries, nameKey } from "../utility/bedExcessSplit.js";
+import { availableCardGroups, excessWindowForPlant, foldedReadyVarietyKeys, loadBedExcessAdjustments, loadBoardSowingEntries, nameKey } from "../utility/bedExcessSplit.js";
 import { applySowingGapBoardMetrics } from "../utility/sowingGapSummaryMetrics.js";
 import {
   getNativeDeliveryCohortOrders,
@@ -502,7 +502,8 @@ function uncoveredWaitingOrders(orders, slots) {
  * Rows carry their slot length so the UI can split 1-day and 7-day varieties into separate tables.
  * groupDays > 1 buckets future dates into N-day groups from tomorrow. Now stays today.
  */
-export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFSET), { groupDays = 1 } = {}) {
+export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFSET), { groupDays = 1, plantId = "" } = {}) {
+  const scopedPlantId = plantId && mongoose.Types.ObjectId.isValid(String(plantId)) ? String(plantId) : "";
   const group = parseGroupDays(groupDays);
   const today = now.clone().startOf("day");
   // Past free → past date cards; not-yet-ready free → ready date; old/irrelevant skipped.
@@ -511,8 +512,8 @@ export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFS
   const todayYmd = today.format("YYYY-MM-DD");
 
   const [{ plants, slots, orders }, shedPayload] = await Promise.all([
-    loadSheetContext({ from, to }),
-    loadShedStockPayload(),
+    loadSheetContext({ from, to, ...(scopedPlantId ? { plantId: scopedPlantId } : {}) }),
+    loadShedStockPayload(scopedPlantId ? { plantId: scopedPlantId } : {}),
   ]);
   const plantIds = (plants || []).map((plant) => plant._id);
   const [adjustByBatch, boardEntries] = await Promise.all([
@@ -623,12 +624,11 @@ export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFS
 
   // Crops not sown here (e.g. banana) still sit in sheds: list them as stock-only rows.
   const listed = new Set(rows.map((row) => varietyKey(row.plantId, row.subtypeId)));
-  const pairedPlantIds = new Set(
-    rows.filter((row) => isPandurangGh15Card(row.subtypeName)).map((row) => String(row.plantId))
-  );
+  const foldedReady = foldedReadyVarietyKeys(rows);
   for (const [key, stock] of stockByVariety) {
+    if (scopedPlantId && String(stock.plantId) !== scopedPlantId) continue;
     if (listed.has(key) || stock.inShed < 1) continue;
-    if (nameKey(stock.subtypeName) === "gh15" && pairedPlantIds.has(String(stock.plantId))) continue;
+    if (foldedReady.has(`${stock.plantId}|${nameKey(stock.subtypeName)}`)) continue;
     rows.push({
       plantId: stock.plantId,
       plantName: stock.plantName || "Unknown plant",
@@ -658,7 +658,12 @@ export async function loadCapacityBoardPayload(now = moment().utcOffset(IST_OFFS
  */
 export const getCapacityBoard = async (req, res) => {
   try {
-    const groupKey = String(req.query?.group ?? "1");
+    const rawPlant = String(req.query?.plantId || "").trim();
+    if (rawPlant && !mongoose.Types.ObjectId.isValid(rawPlant)) {
+      return res.status(400).json({ success: false, message: "Invalid plantId" });
+    }
+    const plantId = rawPlant;
+    const groupKey = `${String(req.query?.group ?? "1")}|${plantId || "all"}`;
     const force = String(req.headers["x-cache-bust"] || "") === "1";
     if (!force) {
       const hit = boardCache.get(groupKey);
@@ -668,7 +673,7 @@ export const getCapacityBoard = async (req, res) => {
         return res.status(200).json({ success: true, ...hit, cached: true });
       }
     }
-    const payload = await loadCapacityBoardPayload(undefined, { groupDays: req.query?.group });
+    const payload = await loadCapacityBoardPayload(undefined, { groupDays: req.query?.group, plantId });
     const body = {
       ...payload,
       generatedAt: moment().utcOffset(IST_OFFSET).toISOString(),

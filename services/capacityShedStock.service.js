@@ -56,10 +56,14 @@ function lineReadiness(si, secondaryDays, today) {
  *   toOrders   plants that left against an order     (secondaryOutward.linkedOrderId)
  *   orders     per-order breakdown of toOrders
  */
-export async function loadShedStockPayload() {
+export async function loadShedStockPayload({ plantId } = {}) {
   const today = moment().startOf("day");
+  const batchQuery = { isActive: { $ne: false } };
+  if (plantId && mongoose.Types.ObjectId.isValid(String(plantId))) {
+    batchQuery.plantCmsId = new mongoose.Types.ObjectId(String(plantId));
+  }
 
-  const batches = await DispatchBatch.find({ isActive: { $ne: false } })
+  const batches = await DispatchBatch.find(batchQuery)
     .select("batchNumber plantCmsId plantSubtypeId secondaryPlantReadyDays")
     .lean();
   if (!batches.length) return emptyPayload();

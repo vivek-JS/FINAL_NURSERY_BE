@@ -92,7 +92,7 @@ export const addPlant = async (req, res) => {
 };
 
 // Helper function to create slots for a specific subtype
-const createSlotsForNewSubtype = async (plantId, subtypeId, subtype) => {
+export const createSlotsForNewSubtype = async (plantId, subtypeId, subtype) => {
   try {
     console.log(`\n📦 Creating slots for subtype ${subtype.name}...`);
     console.log('Slot Config:', {

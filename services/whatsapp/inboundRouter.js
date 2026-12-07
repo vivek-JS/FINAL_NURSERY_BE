@@ -24,9 +24,13 @@ async function routeInbound(raw) {
   const excessStock = await handleExcessStockInboundMessage(msg).catch(logError("Excess stock inbound"));
   if (excessStock?.handled) return;
 
-  // Group chats: rope-return → Lagwad → Work-of diary → Village Attendance → Sowing.
+  // Group chats: GH unload → rope-return → Lagwad → Work-of diary → Village Attendance → Sowing.
   // Lagwad, daily work, and sowing stay on separate handlers.
   if (String(msg.chatJid || "").endsWith("@g.us")) {
+    const { handleGhWhatsappInboundMessage } = await import("../whatsappGhInbound.service.js");
+    const gh = await handleGhWhatsappInboundMessage(msg).catch(logError("GH inbound"));
+    if (gh?.handled) return;
+
     const [
       { handleHardeningLoadInboundMessage },
       { handleLagwadSlipInboundMessage },

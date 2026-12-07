@@ -29,34 +29,58 @@ export function excessWindowForPlant(plantName) {
 
 /** One Excess line when both varieties exist on the same plant. */
 export const PANDURANG_GH15_LABEL = "Pandurang + GH15";
+export const TAIWAN_GH_LABEL = "Taiwan + GH Taiwan";
+
+/** Booked variety first, ready-plants partner second. */
+const VARIETY_PAIRS = [
+  { booked: "pandurang", ready: "gh15", label: PANDURANG_GH15_LABEL },
+  { booked: "taiwan", ready: "ghtaiwan", label: TAIWAN_GH_LABEL },
+];
 
 export function isPandurangGh15Card(name) {
   const key = nameKey(name);
   return key === "pandurang" || key === "pandurang+gh15";
 }
 
+/** Plant + ready-variety keys already folded into a booked card, so stock-only rows stay hidden. */
+export function foldedReadyVarietyKeys(rows) {
+  const keys = new Set();
+  for (const row of rows || []) {
+    const key = nameKey(row?.subtypeName);
+    const plantId = String(row?.plantId || "");
+    for (const pair of VARIETY_PAIRS) {
+      if (key === pair.booked || key === nameKey(pair.label)) keys.add(`${plantId}|${pair.ready}`);
+    }
+  }
+  return keys;
+}
+
+function completePairs(list, nameOf) {
+  const found = [];
+  for (const pair of VARIETY_PAIRS) {
+    const booked = list.find((row) => nameOf(row) === pair.booked);
+    const ready = list.find((row) => nameOf(row) === pair.ready);
+    if (booked && ready) found.push({ pair, booked, ready });
+  }
+  return found;
+}
+
 /**
- * Pandurang and GH 15 are one card, labeled Pandurang + GH15.
+ * Pandurang + GH 15, and Taiwan + GH Taiwan, are one card each.
  * Every other subtype stays on its own card.
  */
 export function availableCardGroups(subtypes) {
   const list = Array.isArray(subtypes) ? subtypes : [];
-  const pandurang = list.find((row) => nameKey(row?.name) === "pandurang");
-  const gh15 = list.find((row) => nameKey(row?.name) === "gh15");
-  const pair = Boolean(pandurang && gh15);
-  const groups = [];
+  const pairs = completePairs(list, (row) => nameKey(row?.name));
+  const used = new Set(pairs.flatMap((item) => [item.booked, item.ready]));
+  const groups = pairs.map((item) => ({
+    subtypeId: String(item.booked._id || ""),
+    subtypeName: item.pair.label,
+    plantReadyDays: item.booked.plantReadyDays,
+    members: [item.booked, item.ready],
+  }));
   for (const subtype of list) {
-    const key = nameKey(subtype?.name);
-    if (pair && key === "gh15") continue;
-    if (pair && key === "pandurang") {
-      groups.push({
-        subtypeId: String(pandurang._id || ""),
-        subtypeName: PANDURANG_GH15_LABEL,
-        plantReadyDays: pandurang.plantReadyDays,
-        members: [pandurang, gh15],
-      });
-      continue;
-    }
+    if (used.has(subtype)) continue;
     groups.push({
       subtypeId: String(subtype?._id || ""),
       subtypeName: subtype?.name || "",
@@ -67,7 +91,7 @@ export function availableCardGroups(subtypes) {
   return groups;
 }
 
-/** Fold Pandurang and GH 15 variety rows into one line. Other rows stay as they are. */
+/** Fold each booked/ready pair into one line. Other rows stay as they are. */
 export function pairPandurangRows(rows) {
   const byPlant = new Map();
   for (const row of rows || []) {
@@ -78,17 +102,14 @@ export function pairPandurangRows(rows) {
   }
   const paired = [];
   for (const list of byPlant.values()) {
-    const pandurang = list.find((row) => nameKey(row?.subtypeName) === "pandurang");
-    const gh15 = list.find((row) => nameKey(row?.subtypeName) === "gh15");
-    const used = new Set();
-    if (pandurang && gh15) {
-      used.add(pandurang);
-      used.add(gh15);
+    const pairs = completePairs(list, (row) => nameKey(row?.subtypeName));
+    const used = new Set(pairs.flatMap((item) => [item.booked, item.ready]));
+    for (const item of pairs) {
       paired.push({
-        ...pandurang,
-        subtypeName: PANDURANG_GH15_LABEL,
-        subtypeIds: [String(pandurang.subtypeId || ""), String(gh15.subtypeId || "")].filter(Boolean),
-        orders: [...(pandurang.orders || []), ...(gh15.orders || [])],
+        ...item.booked,
+        subtypeName: item.pair.label,
+        subtypeIds: [String(item.booked.subtypeId || ""), String(item.ready.subtypeId || "")].filter(Boolean),
+        orders: [...(item.booked.orders || []), ...(item.ready.orders || [])],
       });
     }
     for (const row of list) {

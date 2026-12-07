@@ -40,6 +40,12 @@ test("a Pandurang order can take GH 15 excess on the same plant", () => {
   assert.deepEqual(coverSubtypeIds(subtypes, "g9"), ["g9"]);
   assert.deepEqual(coverSubtypeIds([{ _id: "pan", name: "Pandurang" }], "pan"), ["pan"]);
   assert.deepEqual(coverSubtypeIds([{ _id: "gh", name: "GH15" }], "gh"), ["gh"]);
+  const taiwan = [
+    { _id: "tw", name: "Taiwan" },
+    { _id: "ght", name: "GH Taiwan" },
+  ];
+  assert.deepEqual(coverSubtypeIds(taiwan, "tw"), ["tw", "ght"]);
+  assert.deepEqual(coverSubtypeIds(taiwan, "ght"), ["tw", "ght"]);
 });
 
 test("a pick above the free plants is refused", () => {

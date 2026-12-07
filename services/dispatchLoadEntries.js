@@ -5,8 +5,14 @@ function varietyKey(name) {
     .replace(/[\s_-]+/g, "");
 }
 
+/** Booked variety and its ready-plants partner load together. */
+const VARIETY_PAIRS = [
+  ["pandurang", "gh15"],
+  ["taiwan", "ghtaiwan"],
+];
+
 /**
- * Pandurang and GH 15 load together. The selected variety stays first.
+ * Pandurang/GH 15 and Taiwan/GH Taiwan load together. The selected variety stays first.
  * Every other variety stays on its own subtype.
  * @returns {string[]}
  */
@@ -16,19 +22,21 @@ export function dispatchLoadSubtypeIds(subtypes, subtypeId) {
   const rows = Array.isArray(subtypes) ? subtypes : [];
   const selected = rows.find((row) => String(row?._id) === id);
   const key = varietyKey(selected?.name);
-  if (key !== "pandurang" && key !== "gh15") return [id];
-  const partnerName = key === "pandurang" ? "gh15" : "pandurang";
-  const partner = rows.find((row) => varietyKey(row?.name) === partnerName);
-  const partnerId = partner?._id ? String(partner._id) : "";
-  if (!partnerId || partnerId === id) return [id];
-  return [id, partnerId];
+  const names = VARIETY_PAIRS.find((pair) => pair.includes(key));
+  if (!names) return [id];
+  const ids = names
+    .map((name) => rows.find((row) => varietyKey(row?.name) === name))
+    .map((row) => (row?._id ? String(row._id) : ""))
+    .filter(Boolean);
+  if (ids.length < 2 || !ids.includes(id)) return [id];
+  return [id, ...ids.filter((item) => item !== id)];
 }
 
 /** Label the shed app already prints on the sowing row. */
 export function dispatchVarietyLabel(doc) {
   const name = String(doc?.subtypeName || "").trim();
   const key = name.toLowerCase().replace(/[\s_-]+/g, "");
-  if (doc?.readyPlants === true && key === "gh15") return "GH ready";
+  if (doc?.readyPlants === true && (key === "gh15" || key === "ghtaiwan")) return "GH ready";
   return name;
 }
 
