@@ -107,3 +107,24 @@ export function parseGhWhatsappMessage(text) {
   if (numbers) return { kind: "pick", numbers };
   return null;
 }
+
+function phoneDigits(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.length === 10) return `91${digits}`;
+  return digits;
+}
+
+/** Group allowlist, or a direct chat from an admin number. */
+export function ghCommandAllowed({ chatJid, from, groupJids = [], adminPhones = [] }) {
+  const ids = [chatJid, from].map((value) => String(value || "").trim()).filter(Boolean);
+  const groups = groupJids.map((value) => String(value || "").trim()).filter(Boolean);
+  if (ids.some((id) => groups.includes(id))) return true;
+  if (String(chatJid || "").endsWith("@g.us")) return false;
+  const allowed = new Set(adminPhones.map(phoneDigits).filter(Boolean));
+  return ids.some((id) => {
+    if (id.endsWith("@g.us")) return false;
+    const phone = phoneDigits(id.split("@")[0]);
+    return phone && allowed.has(phone);
+  });
+}

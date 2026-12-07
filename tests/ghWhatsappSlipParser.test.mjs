@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   canonicalShedName,
+  ghCommandAllowed,
   parseGhWhatsappMessage,
 } from "../services/ghWhatsappSlipParser.service.js";
 
@@ -34,6 +35,38 @@ test("a number reply is a pick and other slips are left alone", () => {
   assert.deepEqual(parseGhWhatsappMessage("1 3").numbers, [1, 3]);
   assert.deepEqual(parseGhWhatsappMessage("1,2").numbers, [1, 2]);
   assert.equal(parseGhWhatsappMessage("return 1479 प्रचंड 2000"), null);
+});
+
+test("gh is allowed in the sowing group and in an admin direct chat", () => {
+  const groupJids = ["120363020500385104@g.us"];
+  const adminPhones = ["7588686452"];
+  assert.equal(
+    ghCommandAllowed({
+      chatJid: "120363020500385104@g.us",
+      from: "120363020500385104@g.us",
+      groupJids,
+      adminPhones,
+    }),
+    true
+  );
+  assert.equal(
+    ghCommandAllowed({
+      chatJid: "917588686452@s.whatsapp.net",
+      from: "917588686452@s.whatsapp.net",
+      groupJids,
+      adminPhones,
+    }),
+    true
+  );
+  assert.equal(
+    ghCommandAllowed({
+      chatJid: "919999999999@s.whatsapp.net",
+      from: "919999999999@s.whatsapp.net",
+      groupJids,
+      adminPhones,
+    }),
+    false
+  );
 });
 
 test("shed aliases and a mortality larger than the plants", () => {

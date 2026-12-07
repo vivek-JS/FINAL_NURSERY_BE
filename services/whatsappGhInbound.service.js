@@ -15,7 +15,8 @@ import {
   submitReadyPlantsSow,
 } from "../controllers/adminDirectSow.controller.js";
 import { sendWhatsAppText } from "./whatsapp/transport.js";
-import { parseGhWhatsappMessage, varietyKey } from "./ghWhatsappSlipParser.service.js";
+import { getAdminNumbersFromEnv } from "./whatsappAlertService.js";
+import { ghCommandAllowed, parseGhWhatsappMessage, varietyKey } from "./ghWhatsappSlipParser.service.js";
 
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const sessions = new Map();
@@ -64,11 +65,20 @@ function allowedGroupJids() {
     .filter(Boolean);
 }
 
+function adminPhones() {
+  return [process.env.ADMIN_PHONE, ...getAdminNumbersFromEnv()]
+    .flatMap((value) => String(value || "").split(","))
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
 function isAllowedSource(msg) {
-  const allowed = allowedGroupJids();
-  if (!allowed.length) return false;
-  const ids = [msg?.chatJid, msg?.from].map((value) => String(value || "").trim()).filter(Boolean);
-  return ids.some((id) => allowed.includes(id));
+  return ghCommandAllowed({
+    chatJid: msg?.chatJid,
+    from: msg?.from,
+    groupJids: allowedGroupJids(),
+    adminPhones: adminPhones(),
+  });
 }
 
 function fmt(n) {
@@ -328,7 +338,11 @@ export async function handleGhWhatsappInboundMessage(msg) {
   const chatKey = chatKeyOf(msg);
   const session = getSession(chatKey);
   if (parsed.kind === "pick" && session?.type !== "gh_list") return { handled: false };
-  if (!isAllowedSource(msg)) return { handled: false };
+  if (!isAllowedSource(msg)) {
+    const chat = String(msg?.chatJid || "");
+    console.log(`[GH inbound] skipped ${parsed.kind} ${chat.endsWith("@g.us") ? "group" : "dm"}`);
+    return { handled: false };
+  }
 
   const messageId = String(msg?.id?._serialized || msg?.id?.id || "").trim();
   if (markSeen(messageId)) return { handled: true, reason: "duplicate" };

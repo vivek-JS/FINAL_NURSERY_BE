@@ -74,6 +74,13 @@ async function routeInbound(raw) {
     import("../folioExpenseInbound.service.js"),
   ]);
 
+  if (/^gh\b/i.test(String(msg.body || "").trim())) {
+    console.log(`[WhatsApp inbound] dm gh len=${String(msg.body || "").trim().length}`);
+  }
+  const { handleGhWhatsappInboundMessage } = await import("../whatsappGhInbound.service.js");
+  const ghDm = await handleGhWhatsappInboundMessage(msg).catch(logError("GH inbound"));
+  if (ghDm?.handled) return;
+
   await handleCampaignInboundMessage(msg).catch(logError("Campaign inbound"));
   const sowing = await handleSowingSlipInboundMessage(msg).catch(logError("Sowing slip inbound"));
   if (sowing?.handled) return;
