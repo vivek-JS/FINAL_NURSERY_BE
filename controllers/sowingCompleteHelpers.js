@@ -420,6 +420,23 @@ export async function applyPlantsToLinkedSlots(request, plantsSowed, meta = {}) 
 
   const readyDays = readyDaysGlobal || 0;
   const impact = sowQtySlotImpact(plantsSowed, { isExcess, mortalityPct });
+  const mortalityPlants = Math.max(0, Math.floor(Number(meta.mortalityPlants) || 0));
+  const mortalityStamp =
+    mortalityPlants > 0
+      ? {
+          noMortalityReserve: false,
+          sowingBufferPct: 0,
+          bufferPlants: Math.min(mortalityPlants, Math.max(0, Math.floor(Number(plantsSowed) || 0))),
+        }
+      : Number.isFinite(overrideMort) && overrideMort === 0
+        ? {
+            noMortalityReserve: true,
+            sowingBufferPct: 0,
+            bufferPlants: 0,
+          }
+        : Number.isFinite(overrideMort) && overrideMort > 0
+          ? { sowingBufferPct: clampMortalityPct(overrideMort, 10) }
+          : {};
   const entry = await upsertSowingEntryForRequest(request, {
     sowingDate: sowingDateStr,
     plantReadyDate: plantReadyDateStr,
@@ -441,15 +458,7 @@ export async function applyPlantsToLinkedSlots(request, plantsSowed, meta = {}) 
           Math.max(0, plantsSowed - Math.max(0, Number(meta.excessPlants) || 0))
         ),
     excessPlants: isExcess ? plantsSowed : Math.max(0, Number(meta.excessPlants) || 0),
-    ...(Number.isFinite(overrideMort) && overrideMort === 0
-      ? {
-          noMortalityReserve: true,
-          sowingBufferPct: 0,
-          bufferPlants: 0,
-        }
-      : Number.isFinite(overrideMort) && overrideMort > 0
-        ? { sowingBufferPct: clampMortalityPct(overrideMort, 10) }
-        : {}),
+    ...mortalityStamp,
     linkedOrderIds,
     batchNumber: meta.batchNumber || "",
     readyPlants: meta.readyPlants === true,

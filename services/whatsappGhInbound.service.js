@@ -289,7 +289,8 @@ async function applyLine({ mode, line, pending, used, plants, user, shades, pref
         {
           requestId: row.requestId,
           batchNumber: today.dmy,
-          plants: line.sellable,
+          plants: line.plants,
+          mortalityPlants: line.mortality,
           shedName,
           readyDate,
           laboursLadies: 1,
@@ -306,7 +307,8 @@ async function applyLine({ mode, line, pending, used, plants, user, shades, pref
     {
       plantId: String(ensured.plant._id),
       subtypeId: String(ensured.subtype._id),
-      plantsSowed: line.sellable,
+      plantsSowed: line.plants,
+      mortalityPlants: line.mortality,
       shedName: mode === "pending" ? "Pending receive" : shedName,
       batchNumber: mode === "pending" ? "" : today.dmy,
       readyDate,
