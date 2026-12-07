@@ -195,13 +195,13 @@ export const createSlotsForNewSubtype = async (plantId, subtypeId, subtype) => {
       console.log(`Generated ${slots.length} slots for year ${year}`);
       
       if (plantSlotDoc) {
-        // Add new subtype slots to existing document
+        // Push only the new subtype. A full save revalidates other subtypes
+        // that already have negative reserved plants and would reject this one.
         console.log(`Adding to existing PlantSlot document for year ${year}`);
-        plantSlotDoc.subtypeSlots.push({
-          subtypeId: subtypeId,
-          slots: slots
-        });
-        await plantSlotDoc.save();
+        await PlantSlot.updateOne(
+          { _id: plantSlotDoc._id },
+          { $push: { subtypeSlots: { subtypeId, slots } } }
+        );
       } else {
         // Create new plant slot document
         console.log(`Creating new PlantSlot document for year ${year}`);

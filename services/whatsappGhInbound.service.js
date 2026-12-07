@@ -96,6 +96,16 @@ function istToday() {
   return { dmy: `${day}-${month}-${year}`, ymd: `${year}-${month}-${day}` };
 }
 
+function shiftYmd(ymd, days) {
+  const [year, month, day] = String(ymd || "").split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  date.setUTCDate(date.getUTCDate() + (Number(days) || 0));
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(date.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 async function replyChat(msg, text) {
   const jid = msg?.chatJid || msg?.from;
   const body = String(text || "").trim();
@@ -111,8 +121,10 @@ async function replyChat(msg, text) {
   await sendWhatsAppText(jid, body);
 }
 
+const DEFAULT_GH_SHED = "Vishalgad";
+
 function formatList(rows) {
-  const example = ["gh ready", "विशालगड gh15 13000-123", "विशालगड ghtaiwan 3000"];
+  const example = ["gh ready", "gh15 13000-123", "ghtaiwan 3000"];
   if (!rows.length) return ["कोणतीही GH pending नाही.", ...example].join("\n");
   const lines = ["GH pending"];
   rows.forEach((row, index) => {
@@ -244,14 +256,18 @@ function resolveShed(canonical, shades) {
 }
 
 function takePending(pending, used, key, preferIds) {
-  const open = pending.filter((row) => row.varietyKey === key && !used.has(row.id));
-  const preferred = preferIds?.length ? open.filter((row) => preferIds.includes(row.id)) : [];
-  return preferred[0] || open[0] || null;
+  if (!preferIds?.length) return null;
+  return (
+    pending.find(
+      (row) => row.varietyKey === key && !used.has(row.id) && preferIds.includes(row.id)
+    ) || null
+  );
 }
 
-function lineLabel(line, subtypeName) {
+function lineLabel(line, subtypeName, readyDate) {
   const mort = line.mortality > 0 ? ` · मर ${fmt(line.mortality)}` : "";
-  return `${subtypeName || line.varietyToken} · ${line.shedName} · ${fmt(line.sellable)}${mort}`;
+  const ready = readyDate ? ` · ready ${readyDate}` : "";
+  return `${subtypeName || line.varietyToken} · ${line.shedName || DEFAULT_GH_SHED} · ${fmt(line.sellable)}${mort}${ready}`;
 }
 
 async function applyLine({ mode, line, pending, used, plants, user, shades, preferIds, today }) {
@@ -259,13 +275,14 @@ async function applyLine({ mode, line, pending, used, plants, user, shades, pref
   if (line.error) return `❌ ${line.raw}`;
   const ensured = await ensureVariety(plants, line.varietyKey);
   if (ensured.error) return `❌ ${line.varietyToken}: ${ensured.error}`;
-  const shedName = resolveShed(line.shedName, shades);
+  const shedName = resolveShed(line.shedName || DEFAULT_GH_SHED, shades);
   const subtypeName = ensured.subtype?.name || line.varietyToken;
-  const note = `WhatsApp gh ${mode} · ${line.plants} plants · mortality ${line.mortality}`;
+  const readyDate = shiftYmd(today.ymd, line.readyInDays || 0);
+  const note = `WhatsApp gh ${mode} · ${line.plants} plants · mortality ${line.mortality} · ready ${readyDate}`;
   if (mode === "ready") {
     const row = takePending(pending, used, line.varietyKey, preferIds);
     if (row) {
-      if (!row.requestId) return `❌ ${lineLabel(line, subtypeName)}: no sowing request`;
+      if (!row.requestId) return `❌ ${lineLabel(line, subtypeName, readyDate)}: no sowing request`;
       used.add(row.id);
       const saved = await callSow(
         submitReadyPlantsReceive,
@@ -274,14 +291,14 @@ async function applyLine({ mode, line, pending, used, plants, user, shades, pref
           batchNumber: today.dmy,
           plants: line.sellable,
           shedName,
-          readyDate: today.ymd,
+          readyDate,
           laboursLadies: 1,
           laboursGents: 0,
         },
         user
       );
-      if (!saved.ok) return `❌ ${lineLabel(line, subtypeName)}: ${saved.message}`;
-      return `✅ ${lineLabel(line, subtypeName)} · received ${row.requestNumber || ""}`.trim();
+      if (!saved.ok) return `❌ ${lineLabel(line, subtypeName, readyDate)}: ${saved.message}`;
+      return `✅ ${lineLabel(line, subtypeName, readyDate)} · received ${row.requestNumber || ""}`.trim();
     }
   }
   const saved = await callSow(
@@ -290,9 +307,9 @@ async function applyLine({ mode, line, pending, used, plants, user, shades, pref
       plantId: String(ensured.plant._id),
       subtypeId: String(ensured.subtype._id),
       plantsSowed: line.sellable,
-      shedName: shedName || (mode === "pending" ? "Pending receive" : ""),
+      shedName: mode === "pending" ? "Pending receive" : shedName,
       batchNumber: mode === "pending" ? "" : today.dmy,
-      readyDate: today.ymd,
+      readyDate,
       sowDate: today.ymd,
       pendingReceive: mode === "pending",
       laboursLadies: mode === "pending" ? 0 : 1,
@@ -301,10 +318,14 @@ async function applyLine({ mode, line, pending, used, plants, user, shades, pref
     },
     user
   );
-  if (!saved.ok) return `❌ ${lineLabel(line, subtypeName)}: ${saved.message}`;
+  if (!saved.ok) return `❌ ${lineLabel(line, subtypeName, readyDate)}: ${saved.message}`;
   const word = mode === "pending" ? "pending" : "new sowing";
   const created = ensured.createdSubtype ? " · GH Taiwan added" : "";
-  return `✅ ${lineLabel(line, subtypeName)} · ${word} ${saved.data.requestNumber || ""}${created}`.trim();
+  return `✅ ${lineLabel(line, subtypeName, readyDate)} · ${word} ${saved.data.requestNumber || ""}${created}`.trim();
+}
+
+export async function recordGhWhatsappSlip({ mode, lines, preferIds }) {
+  return applySlip({ mode, lines, preferIds });
 }
 
 async function applySlip({ mode, lines, preferIds }) {
@@ -368,7 +389,7 @@ export async function handleGhWhatsappInboundMessage(msg) {
         selectedIds: chosen.map((row) => row.id),
       });
       const names = chosen.map((row) => `${row.plantName} ${row.subtypeName}`.trim()).join("\n");
-      await replyChat(msg, `${names}\ngh ready\nविशालगड gh15 13000-123`);
+      await replyChat(msg, `${names}\ngh ready\ngh15 13000-123`);
       return { handled: true, reason: "gh_pick" };
     }
 
@@ -376,8 +397,8 @@ export async function handleGhWhatsappInboundMessage(msg) {
       await replyChat(
         msg,
         parsed.kind === "pending"
-          ? "gh pending\nविशालगड ghtaiwan 3000"
-          : "gh ready\nविशालगड gh15 13000-123\nविशालगड ghtaiwan 3000"
+          ? "gh pending\nghtaiwan 3000"
+          : "gh ready\ngh15 13000-123\nghtaiwan 3000"
       );
       return { handled: true, reason: "gh_empty" };
     }

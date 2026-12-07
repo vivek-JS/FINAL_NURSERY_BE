@@ -1,4 +1,4 @@
-/** Short GH unload lines: place, variety token, plants, optional mortality. */
+/** Short GH unload lines: variety, plants, optional mortality, optional ready-in days. */
 
 const DEVANAGARI_DIGITS = "०१२३४५६७८९";
 
@@ -30,6 +30,12 @@ function shedKey(raw) {
     .replace(/[\s._-]+/g, "");
 }
 
+function isKnownShed(raw) {
+  const key = shedKey(raw);
+  if (!key) return false;
+  return SHEDS.some((shed) => shed.keys.some((item) => shedKey(item) === key));
+}
+
 /** English shed name used on sowing entries. Unknown text is kept as typed. */
 export function canonicalShedName(raw) {
   const text = String(raw || "").trim();
@@ -47,27 +53,46 @@ function cleanLine(line) {
     .trim();
 }
 
-/** One sowing line, or an error object when the line is not empty and does not parse. */
+/**
+ * One sowing line: `gh15 13000-123` or `gh15 13000-123 3`.
+ * The last number is days until ready. A known shed may still lead the line.
+ */
 export function parseGhLine(line) {
   const raw = String(line || "").trim();
   const clean = cleanLine(raw);
   if (!clean) return null;
-  const match = clean.match(/^(.+?)\s+(\S+)\s+(\d+)(?:-(\d+))?\s*$/);
-  if (!match) return { raw, error: "line" };
-  const plants = Number(match[3]);
-  const mortality = match[4] ? Number(match[4]) : 0;
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length < 2 || parts.length > 4) return { raw, error: "line" };
+
+  let shed = "";
+  let index = 0;
+  if (parts.length >= 3 && isKnownShed(parts[0])) {
+    shed = parts[0];
+    index = 1;
+  }
+  const varietyToken = parts[index];
+  const qtyToken = parts[index + 1];
+  const daysToken = parts[index + 2];
+  if (!varietyToken || !qtyToken) return { raw, error: "line" };
+  const qty = String(qtyToken).match(/^(\d+)(?:-(\d+))?$/);
+  if (!qty || (daysToken != null && !/^\d+$/.test(daysToken))) return { raw, error: "line" };
+
+  const plants = Number(qty[1]);
+  const mortality = qty[2] ? Number(qty[2]) : 0;
+  const readyInDays = daysToken != null ? Number(daysToken) : 0;
   if (!Number.isFinite(plants) || plants < 1 || mortality > plants || plants - mortality < 1) {
     return { raw, error: "qty", plants, mortality };
   }
   return {
     raw,
-    shed: match[1].trim(),
-    shedName: canonicalShedName(match[1]),
-    varietyToken: match[2],
-    varietyKey: varietyKey(match[2]),
+    shed,
+    shedName: shed ? canonicalShedName(shed) : "",
+    varietyToken,
+    varietyKey: varietyKey(varietyToken),
     plants,
     mortality,
     sellable: plants - mortality,
+    readyInDays,
   };
 }
 

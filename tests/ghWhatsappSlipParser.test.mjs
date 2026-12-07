@@ -8,23 +8,38 @@ import {
 
 test("gh ready reads mortality after the hyphen and a second sowing", () => {
   const parsed = parseGhWhatsappMessage(`gh ready
-विशालगड gh15 13000-123
-विशालगड ghtaiwan 3000.`);
+gh15 13000-123
+ ghtaiwan 3000.`);
   assert.equal(parsed.kind, "ready");
   assert.equal(parsed.lines.length, 2);
-  assert.equal(parsed.lines[0].shedName, "Vishalgad");
+  assert.equal(parsed.lines[0].shedName, "");
   assert.equal(parsed.lines[0].varietyKey, "gh15");
   assert.equal(parsed.lines[0].plants, 13000);
   assert.equal(parsed.lines[0].mortality, 123);
   assert.equal(parsed.lines[0].sellable, 12877);
+  assert.equal(parsed.lines[0].readyInDays, 0);
   assert.equal(parsed.lines[1].varietyKey, "ghtaiwan");
   assert.equal(parsed.lines[1].plants, 3000);
   assert.equal(parsed.lines[1].mortality, 0);
   assert.equal(parsed.lines[1].sellable, 3000);
+  assert.equal(parsed.lines[1].readyInDays, 0);
+});
+
+test("a trailing number is days until ready, and a shed can still lead the line", () => {
+  const parsed = parseGhWhatsappMessage(`gh ready
+gh15 13000-123 3
+ghtaiwan 3000 3`);
+  assert.equal(parsed.lines[0].readyInDays, 3);
+  assert.equal(parsed.lines[0].sellable, 12877);
+  assert.equal(parsed.lines[1].varietyKey, "ghtaiwan");
+  assert.equal(parsed.lines[1].readyInDays, 3);
+  const withShed = parseGhWhatsappMessage("gh ready\nविशालगड gh15 13000-123 3");
+  assert.equal(withShed.lines[0].shedName, "Vishalgad");
+  assert.equal(withShed.lines[0].readyInDays, 3);
 });
 
 test("gh pending uses the same line and gh alone is the list", () => {
-  const pending = parseGhWhatsappMessage("gh pending\nविशालगड ghtaiwan 3000");
+  const pending = parseGhWhatsappMessage("gh pending\nghtaiwan 3000");
   assert.equal(pending.kind, "pending");
   assert.equal(pending.lines[0].varietyKey, "ghtaiwan");
   assert.equal(parseGhWhatsappMessage("gh").kind, "list");
