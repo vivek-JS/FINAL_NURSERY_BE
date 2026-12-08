@@ -627,7 +627,7 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
   const batchNotOnVehicle =
     !anyOk && notes.some((note) => /is not on this vehicle/i.test(String(note || "")));
   return {
-    reply: loadReplyWithPhotoAsk(dispatchDoc.transportId, notes),
+    reply: loadReplyWithPhotoAsk(dispatchDoc.transportId, notes, { askPhoto: anyOk && !fullyLoaded }),
     fullyLoaded,
     batchNotOnVehicle,
     transportId: String(dispatchDoc.transportId || transportId || ""),
@@ -1004,16 +1004,21 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
     fullyLoaded = isVehicleLoadCompleteByRows(dispatchDoc, afterSums);
   }
   return {
-    reply: loadReplyWithPhotoAsk(dispatchDoc.transportId, notes),
+    reply: loadReplyWithPhotoAsk(dispatchDoc.transportId, notes, {
+      askPhoto: notes.some((note) => note.startsWith("✅")) && !fullyLoaded,
+    }),
     fullyLoaded,
     transportId: String(dispatchDoc.transportId || transportId || ""),
     dispatchId: String(dispatchDoc._id),
   };
 }
 
-function loadReplyWithPhotoAsk(transportId, notes) {
+/** Ask for load photo only while the vehicle is still partial — not after गाडी भरली. */
+function loadReplyWithPhotoAsk(transportId, notes, { askPhoto = true } = {}) {
   const lines = [`TID ${transportId}`, ...(notes || [])];
-  if ((notes || []).some((note) => String(note).startsWith("✅"))) lines.push("फोटो पाठवा");
+  const wantPhoto =
+    askPhoto && (notes || []).some((note) => String(note).startsWith("✅"));
+  if (wantPhoto) lines.push("फोटो पाठवा");
   return lines.join("\n");
 }
 
