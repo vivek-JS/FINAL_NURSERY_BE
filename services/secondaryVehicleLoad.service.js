@@ -37,11 +37,71 @@ const BATCH_SELECT_FIELDS =
 
 export const DISPATCH_SHED_ALLOWED_STATUSES = ["PENDING", "IN_TRANSIT", "LOADED"];
 
+/** Fort / shed aliases: WA "तोरणागड" ↔ ERP "Torna (तोरणा) (5)". */
+const POLLYHOUSE_ALIAS_GROUPS = [
+  ["torna", "torana", "toranagad", "toranagadh", "तोरणा", "तोरणागड"],
+  ["purandar", "पुरंदर"],
+  ["raigad", "रायगड"],
+  ["rajgad", "राजगड"],
+  ["kondhana", "kondh", "कोंढाणा", "कोंढाना"],
+  ["vishalgad", "vishal", "विशाळगड", "विशालगड"],
+  ["panhalgad", "panhal", "पन्हाळगड", "पन्हालगड"],
+  ["salher", "सलहेर", "साळहेर"],
+  ["devgiri", "देवगिरी"],
+];
+
+function compactPollyToken(raw) {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s._\-()]+/g, "");
+}
+
+/** Keys from "Torna (तोरणा) (5)" / "तोरणागड" / "Purandar (पुरंदर)". */
+function pollyhouseMatchKeys(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  const keys = new Set();
+  if (!s) return keys;
+  keys.add(compactPollyToken(s));
+  const noSlot = s.replace(/\(\s*\d+\s*\)\s*$/g, "").trim();
+  if (noSlot) keys.add(compactPollyToken(noSlot));
+  const labeled = noSlot.match(/^([^(]+?)(?:\s*\(([^)]+)\))?\s*$/);
+  if (labeled) {
+    const eng = labeled[1].trim();
+    const inner = String(labeled[2] || "").trim();
+    if (eng) keys.add(compactPollyToken(eng));
+    if (inner) keys.add(compactPollyToken(inner));
+  }
+  for (const part of s.split(/[^a-z0-9\u0900-\u097f]+/i).filter(Boolean)) {
+    keys.add(compactPollyToken(part));
+  }
+  const seed = [...keys];
+  for (const group of POLLYHOUSE_ALIAS_GROUPS) {
+    const compactGroup = group.map((g) => compactPollyToken(g)).filter(Boolean);
+    if (seed.some((k) => compactGroup.includes(k))) {
+      for (const g of compactGroup) keys.add(g);
+    }
+  }
+  keys.delete("");
+  return keys;
+}
+
 export function pollyhouseMatchesFilter(linePollyhouse, filterPollyhouse) {
-  const ph = String(linePollyhouse || "").trim().toLowerCase();
-  const f = String(filterPollyhouse || "").trim().toLowerCase();
-  if (!ph || !f) return false;
-  return ph === f || ph.includes(f) || f.includes(ph);
+  const a = pollyhouseMatchKeys(linePollyhouse);
+  const b = pollyhouseMatchKeys(filterPollyhouse);
+  if (!a.size || !b.size) return false;
+  for (const k of a) {
+    if (b.has(k)) return true;
+  }
+  // Short Marathi/English stems: तोरणा ⊂ तोरणागड, house ⊂ R1 House
+  for (const x of a) {
+    if (x.length < 3) continue;
+    for (const y of b) {
+      if (y.length < 3) continue;
+      if (x.includes(y) || y.includes(x)) return true;
+    }
+  }
+  return false;
 }
 
 /** Scale bottles when moving fewer trays than the source inward row. */

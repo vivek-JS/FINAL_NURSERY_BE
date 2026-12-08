@@ -1622,10 +1622,10 @@ async function suggestionsForPickedInwards(ids) {
  * Banana / shed LOAD using DispatchBatch number + shed inward.
  */
 async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
+  // Match RB_1601 / RB 1601 / rb-1601 / 1601 (default RB) case-insensitively.
   const batches = await DispatchBatch.find({ isActive: { $ne: false } })
     .select("_id batchNumber")
     .sort({ createdAt: -1 })
-    .limit(400)
     .lean();
   const matched = batches.filter((b) => batchNumbersMatch(b.batchNumber, line.batchNumber));
   if (!matched.length) {
@@ -1733,10 +1733,11 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
       return a.inwardMs - b.inwardMs;
     });
 
+  const batchLabel = matched[0].batchNumber || line.batchNumber;
   if (!inwards.length) {
     return {
       status: "pending",
-      note: `No available shed stock for batch ${line.batchNumber} at ${line.shed}`,
+      note: `No available shed stock for batch ${batchLabel} at ${line.shed}`,
       plantRowIndex: row.plantRowIndex,
     };
   }
@@ -1756,7 +1757,7 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
   if (left > 0) {
     return {
       status: "pending",
-      note: `Only ${line.qty - left} available on batch ${line.batchNumber} at ${line.shed}`,
+      note: `Only ${line.qty - left} available on batch ${batchLabel} at ${line.shed}`,
       plantRowIndex: row.plantRowIndex,
     };
   }

@@ -90,6 +90,16 @@ describe("secondaryVehicleLoad — pollyhouse filter", () => {
     assert.equal(pollyhouseMatchesFilter("R1 House", "house"), true);
     assert.equal(pollyhouseMatchesFilter("A", "B"), false);
   });
+
+  it("matches Torna ERP label with तोरणागड / Torna aliases", () => {
+    assert.equal(pollyhouseMatchesFilter("Torna (तोरणा) (5)", "तोरणागड"), true);
+    assert.equal(pollyhouseMatchesFilter("Torna (तोरणा) (5)", "तोरणा"), true);
+    assert.equal(pollyhouseMatchesFilter("Torna (तोरणा) (5)", "torna"), true);
+    assert.equal(pollyhouseMatchesFilter("Torna (तोरणा) (5)", "TORNA"), true);
+    assert.equal(pollyhouseMatchesFilter("Purandar (पुरंदर) (6)", "पुरंदर"), true);
+    assert.equal(pollyhouseMatchesFilter("Purandar (पुरंदर) (6)", "purandar"), true);
+    assert.equal(pollyhouseMatchesFilter("Torna (तोरणा) (5)", "पुरंदर"), false);
+  });
 });
 
 describe("secondaryVehicleLoad — multi-shed loads", () => {
