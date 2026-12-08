@@ -156,6 +156,35 @@ function clearSession(chatKey) {
   sessions.delete(chatKey);
 }
 
+/** After a load: keep following a partial vehicle; drop the session once the vehicle is full. */
+function setSessionAfterVehicleLoad(chatJid, applied, fallbackTransportId = "") {
+  if (applied?.plantRowPick) {
+    setSession(chatJid, {
+      type: "hardening_plant_row_pick",
+      transportId: applied.plantRowPick.transportId || fallbackTransportId,
+      dispatchId: applied.plantRowPick.dispatchId || applied.dispatchId || "",
+      pendingLine: applied.plantRowPick.pendingLine,
+      candidates: applied.plantRowPick.candidates || [],
+    });
+    return "plant_row_pick";
+  }
+  if (applied?.fullyLoaded) {
+    clearSession(chatJid);
+    return "cleared_full";
+  }
+  const transportId = applied?.transportId || fallbackTransportId;
+  if (!transportId) {
+    clearSession(chatJid);
+    return "cleared";
+  }
+  setSession(chatJid, {
+    type: "hardening_crate_follow",
+    transportId,
+    dispatchId: applied?.dispatchId || "",
+  });
+  return "crate_follow";
+}
+
 async function resolveSenderMobile(msg) {
   const from = msg?.from || "";
   const direct = normalizePhoneForWhitelist(from.split("@")[0]);
@@ -586,13 +615,7 @@ async function handleDirectDispatchLoad(msg, direct) {
     });
     let reply = applied.reply;
     if (applied.plantRowPick) {
-      setSession(chatJid, {
-        type: "hardening_plant_row_pick",
-        transportId: applied.plantRowPick.transportId || direct.transportId,
-        dispatchId: applied.plantRowPick.dispatchId || "",
-        pendingLine: applied.plantRowPick.pendingLine,
-        candidates: applied.plantRowPick.candidates || [],
-      });
+      setSessionAfterVehicleLoad(chatJid, applied, direct.transportId);
       await replyChat(msg, reply);
       return { handled: true, reason: "plant_row_pick", transportId: direct.transportId };
     }
@@ -608,11 +631,7 @@ async function handleDirectDispatchLoad(msg, direct) {
         reply = `${reply}\n❌ Photo not saved. ${err?.message || err}`;
       }
     }
-    setSession(chatJid, {
-      type: "hardening_crate_follow",
-      transportId: direct.transportId,
-      dispatchId: "",
-    });
+    setSessionAfterVehicleLoad(chatJid, applied, direct.transportId);
     await replyChat(msg, reply);
   } catch (err) {
     await replyChat(msg, `❌ ${err?.message || err}`);
@@ -651,11 +670,15 @@ async function handleCrateFollowText(msg, session, text) {
       });
       const loadedOk = /(?:^|\n)✅/.test(String(applied.reply || ""));
       if (loadedOk) {
-        setSession(chatJid, {
-          type: "hardening_crate_follow",
-          transportId: session.transportId,
-          dispatchId: session.dispatchId,
-        });
+        // Prefer fullyLoaded from apply when present; otherwise keep following.
+        if (applied.fullyLoaded) clearSession(chatJid);
+        else {
+          setSession(chatJid, {
+            type: "hardening_crate_follow",
+            transportId: session.transportId,
+            dispatchId: session.dispatchId,
+          });
+        }
       }
       await replyChat(msg, applied.reply);
       return { handled: true, reason: "sowing_picks" };
@@ -668,21 +691,15 @@ async function handleCrateFollowText(msg, session, text) {
         transportId: session.transportId,
         lines: parsed.lines,
       });
-      if (applied.plantRowPick) {
-        setSession(chatJid, {
-          type: "hardening_plant_row_pick",
-          transportId: applied.plantRowPick.transportId || session.transportId,
-          dispatchId: applied.plantRowPick.dispatchId || session.dispatchId || "",
-          pendingLine: applied.plantRowPick.pendingLine,
-          candidates: applied.plantRowPick.candidates || [],
-        });
-      } else {
-        setSession(chatJid, {
-          type: "hardening_crate_follow",
-          transportId: session.transportId,
-          dispatchId: session.dispatchId || "",
-        });
+      // Batch not on this TID → search other open vehicles by batch + qty
+      if (applied?.batchNotOnVehicle) {
+        clearSession(chatJid);
+        const rematch = await handleAutoMatchBatchQtyMessage(msg, text, "");
+        if (rematch?.handled) return rematch;
+        await replyChat(msg, applied.reply);
+        return { handled: true, reason: "crate_follow_batch_miss_no_match" };
       }
+      setSessionAfterVehicleLoad(chatJid, applied, session.transportId);
       await replyChat(msg, applied.reply);
     } catch (err) {
       await replyChat(msg, `❌ ${err?.message || err}`);
@@ -784,6 +801,13 @@ async function handleSessionReply(msg, session, text) {
   if (session.type === "hardening_loaded_menu" || session.type === "hardening_loaded_reduce") {
     const loaded = await handleLoadedMenuText(msg, session, text);
     if (loaded?.handled) return loaded;
+    // Full vehicle menu: a new shed/batch/qty line is for another TID — drop this session
+    // so the no-D auto-match can search open dispatches.
+    const parsedLoad = parseCrateFollowMessage(text);
+    if (parsedLoad?.kind === "load") {
+      clearSession(chatJid);
+      return { handled: false, reason: "loaded_menu_release_for_search" };
+    }
   }
 
   if (session.type === "hardening_crate_follow" || session.type === "hardening_sowing_menu") {
@@ -1349,11 +1373,11 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
         reply = `${reply}\n❌ Photo not saved. ${err?.message || err}`;
       }
     }
-    setSession(chatJid, {
-      type: "hardening_crate_follow",
-      transportId: hit.transportId,
-      dispatchId: hit.dispatchId || "",
-    });
+    setSessionAfterVehicleLoad(chatJid, {
+      ...applied,
+      transportId: applied.transportId || hit.transportId,
+      dispatchId: applied.dispatchId || hit.dispatchId || "",
+    }, hit.transportId);
     await replyChat(msg, reply);
     return {
       handled: true,

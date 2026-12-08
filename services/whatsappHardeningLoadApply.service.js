@@ -606,14 +606,32 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
         plantRowPick.candidates
       ),
       plantRowPick,
+      transportId: String(dispatchDoc.transportId || transportId || ""),
+      dispatchId: String(dispatchDoc._id),
     };
   }
-  if (!notes.length) return { reply: "Send a batch, sowing dates, or Sowing." };
-  if (notes.some((note) => note.startsWith("✅"))) {
-    await notifyAdminsOfHardeningLoad(dispatchDoc);
+  if (!notes.length) {
+    return {
+      reply: "Send a batch, sowing dates, or Sowing.",
+      transportId: String(dispatchDoc.transportId || transportId || ""),
+      dispatchId: String(dispatchDoc._id),
+    };
   }
+  const anyOk = notes.some((note) => note.startsWith("✅"));
+  let fullyLoaded = false;
+  if (anyOk) {
+    await notifyAdminsOfHardeningLoad(dispatchDoc);
+    const loadedSums = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
+    fullyLoaded = isVehicleLoadCompleteByRows(dispatchDoc, loadedSums);
+  }
+  const batchNotOnVehicle =
+    !anyOk && notes.some((note) => /is not on this vehicle/i.test(String(note || "")));
   return {
     reply: loadReplyWithPhotoAsk(dispatchDoc.transportId, notes),
+    fullyLoaded,
+    batchNotOnVehicle,
+    transportId: String(dispatchDoc.transportId || transportId || ""),
+    dispatchId: String(dispatchDoc._id),
   };
 }
 
@@ -979,11 +997,17 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
       notes.push(`❌ ${err?.message || err}`);
     }
   }
+  let fullyLoaded = false;
   if (notes.some((note) => note.startsWith("✅"))) {
     await notifyAdminsOfHardeningLoad(dispatchDoc);
+    const afterSums = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
+    fullyLoaded = isVehicleLoadCompleteByRows(dispatchDoc, afterSums);
   }
   return {
     reply: loadReplyWithPhotoAsk(dispatchDoc.transportId, notes),
+    fullyLoaded,
+    transportId: String(dispatchDoc.transportId || transportId || ""),
+    dispatchId: String(dispatchDoc._id),
   };
 }
 
