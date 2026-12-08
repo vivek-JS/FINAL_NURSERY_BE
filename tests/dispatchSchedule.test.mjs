@@ -16,11 +16,13 @@ const crops = [
   {
     plantId: "papaya",
     plantName: "Papaya",
+    sowingAllowed: true,
     subtypes: [{ subtypeId: "taiwan", subtypeName: "Taiwan" }],
   },
   {
     plantId: "melon",
     plantName: "Watermelon",
+    sowingAllowed: true,
     subtypes: [{ subtypeId: "sugar", subtypeName: "Sugar Baby" }],
   },
 ];
@@ -62,6 +64,10 @@ test("past ready is ready now on the current period only, and future ready stays
       { plantId: "banana", subtypeId: "g9", availableQuantity: 500, expectedReadyDate: ist("2027-01-08"), inwardDate: ist("2026-12-20") },
       { plantId: "papaya", subtypeId: "taiwan", availableQuantity: 100, expectedReadyDate: ist("2026-12-04"), inwardDate: ist("2026-11-01") },
     ],
+    sowings: [
+      { plantId: "papaya", subtypeId: "taiwan", plants: 400, expectedReadyDate: "2026-12-04" },
+      { plantId: "melon", subtypeId: "sugar", plants: 1260, expectedReadyDate: "2026-12-09" },
+    ],
     liveCountByPlant: { Banana: "2026-10-04", Papaya: null, Watermelon: null },
   });
 
@@ -92,11 +98,15 @@ test("past ready is ready now on the current period only, and future ready stays
   assert.equal(quiet, undefined);
 
   const papaya = cell(schedule, "papaya", "1–10 Dec", "papaya|taiwan");
-  assert.equal(papaya.alreadyReady, 90);
+  assert.equal(papaya.alreadyReady, 400);
   assert.equal(papaya.willBeReady, 0);
-  assert.equal(papaya.position, 90);
+  assert.equal(papaya.position, 400);
   assert.deepEqual(papaya.days, []);
 
-  assert.equal(schedule.crops.find((crop) => crop.key === "watermelon").varieties.length, 0);
+  const melon = cell(schedule, "watermelon", "1–10 Dec", "melon|sugar");
+  assert.equal(melon.alreadyReady, 0);
+  assert.equal(melon.willBeReady, 1260);
+  assert.equal(melon.position, 1260);
+  assert.deepEqual(melon.days.map((day) => [day.label, day.willBeReady]), [["9 Dec", 1260]]);
   assert.ok(schedule.crops.find((crop) => crop.key === "banana").varieties.every((variety) => variety.subtypeName !== "Vasai"));
 });

@@ -112,7 +112,7 @@ function liveCountFor(line, crops, liveCountByPlant) {
  * Delivery before the current decade rolls into that decade. Ready-on-or-before today
  * is ready now on the current decade only. Later ready dates stay on their own day.
  */
-export function buildDispatchSchedule({ today, crops, orders, lines, liveCountByPlant, months = SCHEDULE_MONTHS }) {
+export function buildDispatchSchedule({ today, crops, orders, lines, sowings, liveCountByPlant, months = SCHEDULE_MONTHS }) {
   const bounds = scheduleBounds(today, months);
   if (!bounds) return { today: "", from: "", to: "", crops: [] };
   const todayYear = Number(bounds.today.slice(0, 4));
@@ -125,11 +125,13 @@ export function buildDispatchSchedule({ today, crops, orders, lines, liveCountBy
   const prepared = (crops || []).map((crop) => ({
     ...crop,
     plantId: String(crop.plantId),
+    sowingAllowed: crop.sowingAllowed === true,
     subtypes: (crop.subtypes || []).map((subtype) => ({
       subtypeId: String(subtype.subtypeId),
       subtypeName: subtype.subtypeName || "Variety",
     })),
   }));
+  const sowingPlantIds = new Set(prepared.filter((crop) => crop.sowingAllowed).map((crop) => crop.plantId));
 
   function cropOf(plantId) {
     return prepared.find((crop) => crop.plantId === String(plantId));
@@ -179,23 +181,37 @@ export function buildDispatchSchedule({ today, crops, orders, lines, liveCountBy
     dayFor(key, ymd).delivery += qty;
   }
 
-  for (const line of lines || []) {
-    const subtypeId = String(line.subtypeId || "");
-    if (!line.plantId || !subtypeId) continue;
-    const qty = lagwadBoardQty(line, liveCountFor(line, prepared, liveCountByPlant));
-    if (!qty) continue;
-    ensureSubtype(line.plantId, subtypeId);
-    const key = varietyKey(line.plantId, subtypeId);
-    const ymd = ymdOf(line.expectedReadyDate);
+  function placeStock(plantId, subtypeId, ymd, qty) {
+    if (!qty || !plantId || !subtypeId) return;
+    ensureSubtype(plantId, subtypeId);
+    const key = varietyKey(plantId, subtypeId);
     if (!ymd || ymd <= bounds.today) {
       cellFor(current.key, key).alreadyReady += qty;
-      continue;
+      return;
     }
-    if (ymd > bounds.to) continue;
+    if (ymd > bounds.to) return;
     const decade = decadeOf(ymd, todayYear);
-    if (!decade || !knownPeriods.has(decade.key)) continue;
+    if (!decade || !knownPeriods.has(decade.key)) return;
     cellFor(decade.key, key).willBeReady += qty;
     dayFor(key, ymd).willBeReady += qty;
+  }
+
+  for (const line of lines || []) {
+    const subtypeId = String(line.subtypeId || "");
+    if (!line.plantId || !subtypeId || sowingPlantIds.has(String(line.plantId))) continue;
+    placeStock(
+      line.plantId,
+      subtypeId,
+      ymdOf(line.expectedReadyDate),
+      lagwadBoardQty(line, liveCountFor(line, prepared, liveCountByPlant))
+    );
+  }
+
+  // Sowing-allowed crops have no lagwad. Stock is plants still expected from the sowing, after mortality.
+  for (const sowing of sowings || []) {
+    const subtypeId = String(sowing.subtypeId || "");
+    if (!sowingPlantIds.has(String(sowing.plantId))) continue;
+    placeStock(sowing.plantId, subtypeId, ymdOf(sowing.expectedReadyDate), Math.floor(Number(sowing.plants) || 0));
   }
 
   const payload = [];
