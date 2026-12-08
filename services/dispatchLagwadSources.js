@@ -9,7 +9,7 @@ import { DISPATCH_DUE_STATUSES } from "../utility/dispatchLagwadBuckets.js";
 import { createShortTtlCache } from "../utility/shortTtlCache.js";
 
 const ORDER_SELECT =
-  "-_id orderStatus numberOfPlants additionalPlants remainingPlants deliveryDate quotaSource vehicleLoaded vehicleLoadedQuantity sowingDone sowingCoverSources.plants sowingPartialCover.plants";
+  "-_id orderStatus numberOfPlants additionalPlants remainingPlants deliveryDate plantSubtype quotaSource vehicleLoaded vehicleLoadedQuantity sowingDone sowingCoverSources.plants sowingPartialCover.plants";
 const oid = (id) => new mongoose.Types.ObjectId(String(id));
 const sharedCache = createShortTtlCache(30_000);
 const cropCache = createShortTtlCache(5 * 60_000);

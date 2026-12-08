@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { getDispatchLagwad } from "../services/dispatchLagwad.service.js";
+import { loadDispatchSchedule } from "../services/dispatchSchedule.service.js";
 import { getDispatchSlotDetail } from "../services/dispatchSlotDetail.service.js";
 import { loadCropOptions } from "../services/dispatchLagwadSources.js";
 import { getActualStock } from "../services/actualStock.service.js";
@@ -19,6 +20,20 @@ export const getDispatchActualStock = async (req, res) => {
   } catch (error) {
     console.error("getDispatchActualStock error:", error);
     return res.status(500).json({ success: false, message: "Failed to load actual stock" });
+  }
+};
+
+export const getDispatchSchedule = async (req, res) => {
+  try {
+    const key = "dispatch-schedule";
+    const hit = req.query._t ? null : cache.get(key);
+    if (hit) return res.status(200).json({ success: true, ...hit, cached: true });
+    const body = { ...(await loadDispatchSchedule()), generatedAt: new Date().toISOString() };
+    cache.set(key, body);
+    return res.status(200).json({ success: true, ...body });
+  } catch (error) {
+    console.error("getDispatchSchedule error:", error);
+    return res.status(500).json({ success: false, message: "Failed to load dispatch schedule" });
   }
 };
 

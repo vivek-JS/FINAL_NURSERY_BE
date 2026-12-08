@@ -142,6 +142,7 @@ import {
   getDispatchActualStock,
   getDispatchLagwadBoard,
   getDispatchLagwadCrops,
+  getDispatchSchedule,
   getDispatchSlotLines,
 } from "../controllers/dispatchLagwad.controller.js";
 import { askDispatchAnalyst } from "../controllers/dispatchAsk.controller.js";
@@ -190,6 +191,7 @@ router.get("/capacity-sheet/board", getCapacityBoard);
 router.get("/capacity-sheet/virtual-cover", getVirtualCover);
 router.get("/capacity-sheet/safe-zone/orders", getSafeZoneOrders);
 router.get("/capacity-sheet/safe-zone", getSafeZone);
+router.get("/dispatch-schedule", getDispatchSchedule); // Desktop: banana, papaya, watermelon by calendar decade
 router.get("/dispatch-lagwad/actual-stock", getDispatchActualStock); // Ram Live: count-day stock + lagwad − actual dispatch
 router.get("/dispatch-lagwad/crops", getDispatchLagwadCrops); // Ram Live: crop/variety picker for dispatch tab
 router.get("/dispatch-lagwad/slot", getDispatchSlotLines); // Ram Live: orders and age-wise lagwad for one can-sell card
