@@ -17,6 +17,21 @@ function toQty(v) {
   return Math.max(0, Math.floor(Number(v) || 0));
 }
 
+function formatAvailableShedsHint(secondaryInward = []) {
+  const byShed = new Map();
+  for (const si of secondaryInward || []) {
+    const qty = Math.max(0, Math.floor(Number(si?.availableQuantity) || 0));
+    if (qty < 1) continue;
+    const ph = String(si?.pollyhouse || "").trim() || "Unknown shed";
+    byShed.set(ph, (byShed.get(ph) || 0) + qty);
+  }
+  if (!byShed.size) return "";
+  const lines = [...byShed.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([ph, qty]) => `• ${ph} — ${qty.toLocaleString("en-IN")}`);
+  return `\nAvailable sheds:\n${lines.join("\n")}`;
+}
+
 async function validateBatchAndShedStock(batchNumber, shed) {
   const bn = String(batchNumber || "").trim();
   if (!bn || batchNumbersMatch(bn, "RB Mix")) return bn;
@@ -39,7 +54,8 @@ async function validateBatchAndShedStock(batchNumber, shed) {
         pollyhouseMatchesFilter(si.pollyhouse, sh)
     );
     if (!hasStock) {
-      throw new AppError(`No available shed stock for batch ${canonical} at ${sh}`, 400);
+      const hint = formatAvailableShedsHint(po?.secondaryInward);
+      throw new AppError(`No available shed stock for batch ${canonical} at ${sh}${hint}`, 400);
     }
   }
   return canonical;

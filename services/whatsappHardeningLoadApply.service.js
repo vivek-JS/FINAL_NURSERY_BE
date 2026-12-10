@@ -1747,9 +1747,22 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
 
   const batchLabel = matched[0].batchNumber || line.batchNumber;
   if (!inwards.length) {
+    const byShed = new Map();
+    for (const si of po.secondaryInward || []) {
+      const q = Math.max(0, Math.floor(Number(si?.availableQuantity) || 0));
+      if (q < 1) continue;
+      const ph = String(si?.pollyhouse || "").trim() || "Unknown shed";
+      byShed.set(ph, (byShed.get(ph) || 0) + q);
+    }
+    const hint = byShed.size
+      ? `\nAvailable sheds:\n${[...byShed.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .map(([ph, q]) => `• ${ph} — ${fmt(q)}`)
+          .join("\n")}`
+      : "";
     return {
       status: "pending",
-      note: `No available shed stock for batch ${batchLabel} at ${line.shed}`,
+      note: `No available shed stock for batch ${batchLabel} at ${line.shed}${hint}`,
       plantRowIndex: row.plantRowIndex,
     };
   }
