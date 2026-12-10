@@ -1362,7 +1362,7 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
         line: { rawLine: "sowing list" },
         orderId: items.find((item) => item.orderId)?.orderId || "",
       });
-      notes.push(...items.map((item) => `✅ ${item.index}) ${item.label} — ${fmt(item.qty)}`));
+      notes.push(...items.map((item) => `✅ ${item.label} — ${fmt(item.qty)}`));
     } catch (err) {
       notes.push(`❌ ${err?.message || err}`);
     }
