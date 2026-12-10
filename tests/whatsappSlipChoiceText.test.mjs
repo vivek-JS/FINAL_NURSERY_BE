@@ -86,10 +86,10 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
       "3) *27/11* — बाकी *73,530*",
       "",
       "26/11 1000  06/12 4000",
-      "केळी R123 7700",
+      "पुरंदर 1233 11999",
     ].join("\n")
   );
-  assert.doesNotMatch(formatCavitySowingList("1524", [], { bananaQty: 0 }), /केळी R123/);
+  assert.doesNotMatch(formatCavitySowingList("1524", [], { bananaQty: 0 }), /पुरंदर 1233/);
 });
 
 test("reply 1 keeps a linked sowing and still pre-fills varieties with none", () => {
