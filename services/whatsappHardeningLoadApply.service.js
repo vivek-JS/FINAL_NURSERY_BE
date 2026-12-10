@@ -649,7 +649,18 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
     }
 
     if (pickErrors.length) {
-      notes.push(`❌ ${lineLabel(row, line)}\n${pickErrors.join("\n")}`);
+      const avail = (options.batches || [])
+        .filter((b) => (Number(b.availablePlants ?? b.freePlants) || 0) > 0)
+        .slice(0, 12)
+        .map((b) => {
+          const dt = String(b.sowingDate || "").match(/(\d{4})-(\d{2})-(\d{2})/);
+          const dStr = dt ? `${dt[3]}/${dt[2]}` : b.sowingDate || "";
+          const name = [b.sowingName, b.shedName].filter(Boolean).join(" · ");
+          const left = Number(b.availablePlants ?? b.freePlants) || 0;
+          return `• ${[dStr, name].filter(Boolean).join(" — ")} (${fmt(left)})`;
+        });
+      const availBlock = avail.length ? `\nउपलब्ध सोइंग:\n${avail.join("\n")}` : "\nउपलब्ध सोइंग नाहीत";
+      notes.push(`❌ ${lineLabel(row, line)}\n${pickErrors.join("\n")}${availBlock}`);
       continue;
     }
 
