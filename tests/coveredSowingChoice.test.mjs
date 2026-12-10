@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  coveredSowingDateDecision,
+  formatCoverSowingChoiceReply,
+} from "../services/whatsappHardeningLoadApply.service.js";
+
+const covered = [
+  { batchId: "b-order", sowingDate: "2026-11-12", availablePlants: 20000 },
+];
+
+test("covered sowing date fills without asking", () => {
+  const decision = coveredSowingDateDecision({
+    pickDateIso: "2026-11-12",
+    want: 18000,
+    datedBatches: [{ batchId: "b-order", availablePlants: 20000 }],
+    covered,
+    loadedByBatch: new Map(),
+  });
+  assert.equal(decision.action, "fill");
+});
+
+test("a different day with enough plants asks, and option 2 can refill after unload", () => {
+  const decision = coveredSowingDateDecision({
+    pickDateIso: "2026-11-19",
+    want: 18000,
+    datedBatches: [{ batchId: "b-typed", availablePlants: 18000 }],
+    covered: [{ batchId: "b-order", sowingDate: "12-11-2026", availablePlants: 2000 }],
+    loadedByBatch: new Map([["b-order", 16000]]),
+  });
+  assert.equal(decision.action, "ask");
+  assert.equal(decision.coveredAvailable, 18000);
+  const text = formatCoverSowingChoiceReply({
+    transportId: "1520",
+    crop: "simbha",
+    decision,
+  });
+  assert.match(text, /ही ऑर्डरची sowing 12\/11 ची होती/);
+  assert.match(text, /वरील sowing \(19\/11\) मधून द्यायची आहे का/);
+  assert.match(text, /1 होय — 19\/11 मधून 18,000 भरतो/);
+  assert.match(text, /2 नाही — गाडी खाली करून 12\/11 मधून भरतो/);
+});
+
+test("a short named sowing still asks, and option 1 does not promise the fill", () => {
+  const decision = coveredSowingDateDecision({
+    pickDateIso: "2026-12-01",
+    want: 18000,
+    datedBatches: [{ batchId: "b-typed", availablePlants: 10000 }],
+    covered: [{ batchId: "b-order", sowingDate: "19-11-2026", availablePlants: 64000 }],
+    loadedByBatch: new Map(),
+  });
+  assert.equal(decision.action, "ask");
+  const text = formatCoverSowingChoiceReply({
+    transportId: "1520",
+    crop: "simbha",
+    decision,
+  });
+  assert.equal(
+    text,
+    [
+      "TID 1520",
+      "simbha",
+      "ही ऑर्डरची sowing 19/11 ची होती.",
+      "तरी वरील sowing (1/12) मधून द्यायची आहे का?",
+      "1 होय — 1/12 वर 10,000 रोपे आहेत, 18,000 पुरे नाहीत",
+      "2 नाही — गाडी खाली करून 19/11 मधून भरतो",
+    ].join("\n")
+  );
+});
+
+test("option 2 stays closed when the order sowing cannot supply the qty", () => {
+  const decision = coveredSowingDateDecision({
+    pickDateIso: "2026-11-19",
+    want: 18000,
+    datedBatches: [{ batchId: "b-typed", availablePlants: 18000 }],
+    covered: [{ batchId: "b-order", sowingDate: "2026-11-12", availablePlants: 4000 }],
+    loadedByBatch: new Map(),
+  });
+  assert.equal(decision.action, "ask");
+  assert.equal(decision.coveredAvailable, 4000);
+  const text = formatCoverSowingChoiceReply({
+    transportId: "1520",
+    crop: "simbha",
+    decision,
+  });
+  assert.match(text, /4,000 रोपे आहेत, 18,000 पुरे नाहीत/);
+  assert.doesNotMatch(text, /गाडी खाली करून/);
+});

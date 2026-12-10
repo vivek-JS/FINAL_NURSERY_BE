@@ -340,6 +340,108 @@ function lineLabel(row, line) {
   return [line?.plant || row?.plantName, line?.variety || row?.subtypeName].filter(Boolean).join(" · ");
 }
 
+function dayMonthLabel(raw) {
+  const s = String(raw || "").trim();
+  const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (ymd) return `${Number(ymd[3])}/${Number(ymd[2])}`;
+  const dmy = s.match(/^(\d{1,2})[./-](\d{1,2})/);
+  if (dmy) return `${Number(dmy[1])}/${Number(dmy[2])}`;
+  return s;
+}
+
+function batchStock(batch) {
+  return Math.max(0, Number(batch?.availablePlants ?? batch?.freePlants ?? batch?.available) || 0);
+}
+
+function coveredSowingsFromOptions(options) {
+  const out = [];
+  const seen = new Set();
+  for (const order of options?.orders || []) {
+    for (const link of order?.linked || []) {
+      const batchId = String(link?.batchId || "");
+      if (!batchId || seen.has(batchId)) continue;
+      seen.add(batchId);
+      out.push({
+        batchId,
+        sowingDate: String(link.sowingDate || ""),
+        sowingName: String(link.sowingName || ""),
+        available: batchStock(link),
+      });
+    }
+  }
+  return out;
+}
+
+function loadedPlantsByBatch(loadedLines) {
+  const map = new Map();
+  for (const line of loadedLines || []) {
+    const id = String(line?.batchId || "");
+    if (!id) continue;
+    map.set(id, (map.get(id) || 0) + (Number(line.plants) || 0));
+  }
+  return map;
+}
+
+/**
+ * A date that is the order's covered sowing fills now.
+ * A different day asks. Each reply fills only when that sowing has the full qty.
+ */
+export function coveredSowingDateDecision({ pickDateIso, want, datedBatches, covered, loadedByBatch }) {
+  const need = Math.max(0, Math.floor(Number(want) || 0));
+  const links = (covered || []).map((link) => {
+    const batchId = String(link.batchId || "");
+    const available = batchStock(link);
+    const returning = Math.max(0, Number(loadedByBatch?.get(batchId) || 0));
+    return {
+      batchId,
+      sowingDate: String(link.sowingDate || ""),
+      sowingName: String(link.sowingName || ""),
+      available,
+      afterUnload: available + returning,
+    };
+  });
+  if (!links.length) return { action: "fill" };
+  if (links.some((link) => datesMatchLoose(link.sowingDate, pickDateIso))) return { action: "fill" };
+  const typedAvailable = (datedBatches || []).reduce((sum, batch) => sum + batchStock(batch), 0);
+  return {
+    action: "ask",
+    typedDateIso: pickDateIso,
+    want: need,
+    typedAvailable,
+    coveredAvailable: links.reduce((sum, link) => sum + link.afterUnload, 0),
+    covered: links,
+  };
+}
+
+export function formatCoverSowingChoiceReply({ transportId, crop, decision }) {
+  const typed = dayMonthLabel(decision.typedDateIso);
+  const coveredDates = [
+    ...new Set((decision.covered || []).map((link) => dayMonthLabel(link.sowingDate)).filter(Boolean)),
+  ];
+  const coveredLabel = coveredDates.join(", ") || "ऑर्डरची sowing";
+  const lines = [
+    `TID ${transportId}`,
+    crop,
+    `ही ऑर्डरची sowing ${coveredLabel} ची होती.`,
+    `तरी वरील sowing (${typed}) मधून द्यायची आहे का?`,
+  ];
+  if (decision.typedAvailable >= decision.want) {
+    lines.push(`1 होय — ${typed} मधून ${fmt(decision.want)} भरतो`);
+  } else {
+    lines.push(
+      `1 होय — ${typed} वर ${fmt(decision.typedAvailable)} रोपे आहेत, ${fmt(decision.want)} पुरे नाहीत`
+    );
+  }
+  if (decision.coveredAvailable >= decision.want) {
+    lines.push(`2 नाही — गाडी खाली करून ${coveredLabel} मधून भरतो`);
+  } else {
+    lines.push(
+      `2 नाही — ऑर्डरच्या sowing वर ${fmt(decision.coveredAvailable)} रोपे आहेत, ${fmt(decision.want)} पुरे नाहीत`
+    );
+  }
+  return lines.join("\n");
+}
+
 /** One sowing qty can cover several orders on the same variety — split FIFO. */
 function expandSelectionsAcrossOrders(selections, options) {
   const orders = (options?.orders || [])
@@ -575,6 +677,35 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
       : allForLine.filter((b) => !isGhSowingBatch(b));
     const batches = ghFiltered;
 
+    if (!loadLine.coverChoice) {
+      const loadedByBatch = loadedPlantsByBatch(loadedLines);
+      for (const pick of line.picks || []) {
+        if (pick.kind !== "date" || !pick.dateIso) continue;
+        const askWant = Math.max(0, Math.floor(Number(pick.qty) || 0)) || rowNeed;
+        const decision = coveredSowingDateDecision({
+          pickDateIso: pick.dateIso,
+          want: askWant,
+          datedBatches: batchesOnSowingDate(batches, pick.dateIso),
+          covered: coveredSowingsFromOptions(options),
+          loadedByBatch,
+        });
+        if (decision.action !== "ask") continue;
+        return {
+          reply: formatCoverSowingChoiceReply({
+            transportId: dispatchDoc.transportId,
+            crop: loadLine.variety || line.variety || lineLabel(row, loadLine),
+            decision,
+          }),
+          coverChoice: {
+            ...decision,
+            pendingLine: { ...loadLine, picks: line.picks || [] },
+          },
+          transportId: String(dispatchDoc.transportId || transportId || ""),
+          dispatchId: String(dispatchDoc._id),
+        };
+      }
+    }
+
     // Pre-validate ALL picks before applying ANY of them.
     // If even 1 pick is missing or short, do NOT proceed with any pick.
     const planned = [];
@@ -622,6 +753,36 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
           usedByBatchId.set(id, (usedByBatchId.get(id) || 0) + (Number(s.plants) || 0));
         }
         planned.push({ pick, want, selections: allocated.selections, label: "", notePrefix: "WA fifo" });
+        continue;
+      }
+      if (loadLine.coverChoice === "order") {
+        const coveredIds = new Set(coveredSowingsFromOptions(options).map((item) => item.batchId));
+        const pool = withRemaining(options.batches || []).filter((batch) =>
+          coveredIds.has(String(batch.batchId || ""))
+        );
+        const allocated = takeFromBatches(pool, want);
+        if (!allocated.ok) {
+          pickErrors.push(`order sowing — ${allocated.note}`);
+          continue;
+        }
+        for (const s of allocated.selections) {
+          const id = String(s.sowingEntryId || s.batchId || "");
+          usedByBatchId.set(id, (usedByBatchId.get(id) || 0) + (Number(s.plants) || 0));
+        }
+        const labels = [
+          ...new Set(
+            coveredSowingsFromOptions(options)
+              .map((item) => dayMonthLabel(item.sowingDate))
+              .filter(Boolean)
+          ),
+        ].join(", ");
+        planned.push({
+          pick,
+          want,
+          selections: allocated.selections,
+          label: labels,
+          notePrefix: "WA order sowing",
+        });
         continue;
       }
       const dateLabel = `${pick.dateIso.slice(8)}/${pick.dateIso.slice(5, 7)}`;

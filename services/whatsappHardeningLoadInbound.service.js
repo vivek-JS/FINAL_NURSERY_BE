@@ -165,6 +165,16 @@ function clearSession(chatKey) {
 
 /** After a load: keep following a partial vehicle; drop the session once the vehicle is full. */
 function setSessionAfterVehicleLoad(chatJid, applied, fallbackTransportId = "") {
+  if (applied?.coverChoice) {
+    setSession(chatJid, {
+      type: "hardening_cover_sowing_choice",
+      transportId: applied.transportId || fallbackTransportId,
+      dispatchId: applied.dispatchId || "",
+      pendingLine: applied.coverChoice.pendingLine,
+      coverChoice: applied.coverChoice,
+    });
+    return "cover_sowing_choice";
+  }
   if (applied?.plantRowPick) {
     setSession(chatJid, {
       type: "hardening_plant_row_pick",
@@ -791,6 +801,64 @@ async function handleSessionReply(msg, session, text) {
       await replyChat(msg, `❌ ${err?.message || err}`);
     }
     return { handled: true, reason: "dispatch_qty_picked" };
+  }
+
+  if (session.type === "hardening_cover_sowing_choice") {
+    const pick = parseSowingPickReply(text);
+    const index = pick?.mode === "single" ? pick.index : null;
+    if (index !== 1 && index !== 2) {
+      await replyChat(msg, "1 होय किंवा 2 नाही");
+      return { handled: true, reason: "cover_choice_need_number" };
+    }
+    const choice = session.coverChoice || {};
+    if (index === 1 && !(Number(choice.typedAvailable) >= Number(choice.want))) {
+      await replyChat(
+        msg,
+        `वरील sowing वर ${fmt(choice.typedAvailable)} रोपे आहेत. ${fmt(choice.want)} पुरे नाहीत.`
+      );
+      return { handled: true, reason: "cover_choice_typed_short" };
+    }
+    if (index === 2 && !(Number(choice.coveredAvailable) >= Number(choice.want))) {
+      await replyChat(
+        msg,
+        `ऑर्डरच्या sowing वर ${fmt(choice.coveredAvailable)} रोपे आहेत. ${fmt(choice.want)} पुरे नाहीत. गाडी खाली केली नाही.`
+      );
+      return { handled: true, reason: "cover_choice_order_short" };
+    }
+    let unloadedReply = "";
+    try {
+      if (index === 2) {
+        const emptied = await emptyLoadedVehicle(session.transportId);
+        if (/खाली केली/.test(String(emptied?.reply || ""))) unloadedReply = emptied.reply;
+      }
+      const applied = await applyCrateFollowLoad({
+        transportId: session.transportId,
+        lines: [
+          {
+            ...(session.pendingLine || {}),
+            coverChoice: index === 1 ? "typed" : "order",
+          },
+        ],
+      });
+      const filled = /(?:^|\n)✅/.test(String(applied.reply || ""));
+      if (filled) {
+        setSessionAfterVehicleLoad(
+          chatJid,
+          {
+            ...applied,
+            transportId: applied.transportId || session.transportId,
+            dispatchId: applied.dispatchId || session.dispatchId || "",
+          },
+          session.transportId
+        );
+      }
+      const body = [unloadedReply, applied.reply].filter(Boolean).join("\n\n");
+      await replyChat(msg, body);
+    } catch (err) {
+      const body = [unloadedReply, `❌ ${err?.message || err}`].filter(Boolean).join("\n\n");
+      await replyChat(msg, body);
+    }
+    return { handled: true, reason: index === 1 ? "cover_choice_typed" : "cover_choice_order" };
   }
 
   if (session.type === "hardening_plant_row_pick") {
