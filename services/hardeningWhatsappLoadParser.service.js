@@ -243,7 +243,7 @@ export function parseShortReturnCommand(text) {
   const ascii = clean(devanagariToAsciiDigits(text));
   if (!ascii) return null;
   const m = ascii.match(
-    /^(?:return|वापस|रिटर्न|wapas)\s+(?:tid\s*[:=]?\s*)?#?([A-Za-z0-9][A-Za-z0-9_\-./]*)\s+(.+?)\s+(\d{2,7})\s*$/i
+    /^(?:r|आर|return|वापस|रिटर्न|wapas)\s+(?:(?:tid|dc|चलन)\s*[:=]?\s*)?#?([A-Za-z0-9][A-Za-z0-9_\-./]*)\s+(.+?)\s+(\d{1,7})\s*$/i
   );
   if (!m) return null;
   const transportId = clean(m[1]);
@@ -251,10 +251,11 @@ export function parseShortReturnCommand(text) {
   let rest = clean(m[2]);
   if (!transportId || qty < 1 || !rest) return null;
   const split = splitPlantVariety(rest);
-  let plant = split.plant;
-  let variety = split.variety;
-  // Single token → variety only (प्रचंड), plant empty so match works across plants
-  if (!variety && plant) {
+  const plantOnly = !split.variety && plantWordPattern().test(` ${rest} `);
+  let plant = plantOnly ? rest : split.plant;
+  let variety = plantOnly ? "" : split.variety;
+  // Single non-plant token → variety only (प्रचंड), plant empty so match works across plants
+  if (!variety && plant && !plantOnly) {
     variety = plant;
     plant = "";
   }

@@ -1324,6 +1324,32 @@ async function handleShortOrDriverReturn(msg, text, { isReturnGroup }) {
     };
   }
 
+  if (parsed?.transportId) {
+    // Allow DC / Order number (e.g. "R 3873 banana 32" or "चलन no =3873") by resolving to its Dispatch transportId.
+    const directDispatch = await findDispatchActiveByIdOrTransport(parsed.transportId);
+    if (!directDispatch && /^\d+$/.test(String(parsed.transportId))) {
+      const Order = (await import("../models/order.model.js")).default;
+      const Dispatch = (await import("../models/dispatch.model.js")).default;
+      const ord = await Order.findOne({
+        $or: [{ orderId: Number(parsed.transportId) }, { orderId: String(parsed.transportId) }],
+      })
+        .select("_id")
+        .lean();
+      if (ord?._id) {
+        const linked = await Dispatch.findOne({
+          isDeleted: { $ne: true },
+          "orderDispatchDetails.orderId": ord._id,
+        })
+          .sort({ createdAt: -1 })
+          .select("transportId")
+          .lean();
+        if (linked?.transportId) {
+          parsed.transportId = String(linked.transportId);
+        }
+      }
+    }
+  }
+
   const result = await processHardeningParsed({
     parsed,
     chatJid,
