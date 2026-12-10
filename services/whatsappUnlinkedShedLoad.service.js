@@ -32,7 +32,7 @@ function formatAvailableShedsHint(secondaryInward = []) {
   return `\nAvailable sheds:\n${lines.join("\n")}`;
 }
 
-async function validateBatchAndShedStock(batchNumber, shed) {
+export async function validateBatchAndShedStock(batchNumber, shed) {
   const bn = String(batchNumber || "").trim();
   if (!bn || batchNumbersMatch(bn, "RB Mix")) return bn;
   const batches = await DispatchBatch.find({ isActive: { $ne: false } })

@@ -47,7 +47,10 @@ import { returnPlantsFromVehicle } from "./secondaryVehicleReturn.service.js";
 import { getAdminNumbersFromEnv } from "./whatsappAlertService.js";
 import { sendWhatsAppText } from "./whatsapp/transport.js";
 import { normalizePhoneForWhitelist } from "../utils/agriLoadLinkSigner.js";
-import { createUnlinkedShedLoadFromWhatsapp } from "./whatsappUnlinkedShedLoad.service.js";
+import {
+  createUnlinkedShedLoadFromWhatsapp,
+  validateBatchAndShedStock,
+} from "./whatsappUnlinkedShedLoad.service.js";
 
 /** chatKey → session object */
 const sessions = new Map();
@@ -1332,6 +1335,14 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
     (l) => l?.batchNumber && (Number(l.qty) || 0) > 0 && !l.plant
   );
   if (!line) return { handled: false };
+
+  // Validate batch + shed stock first so wrong batch/shed shows the exact error + available sheds list.
+  try {
+    await validateBatchAndShedStock(line.batchNumber, line.shed);
+  } catch (err) {
+    await replyChat(msg, `❌ ${err?.message || err}`);
+    return { handled: true, reason: "auto_match_batch_or_shed_invalid" };
+  }
 
   const matched = await findDispatchesMatchingBatchQtyExact({
     batchNumber: line.batchNumber,
