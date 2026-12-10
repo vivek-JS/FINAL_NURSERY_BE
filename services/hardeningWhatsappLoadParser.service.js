@@ -868,6 +868,17 @@ function parseOneCrateFollowSegment(ascii) {
         return [dateLine];
       }
     }
+    // Variety + sowing name (regular / regular rb / mini jumbo / fresh / old) + qty without plant word:
+    // "pandurang regular 123", "pandurang regular rb 123", "पांडुरंग रेग्युलर 123"
+    if (
+      /(?:regular|reglar|रेग्युलर|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old|जुने)/i.test(ascii) &&
+      /\d+\s*(?:रोपे|रोपं|plants?)?$/i.test(ascii)
+    ) {
+      const hintLine = parseFollowChunk("", ascii, 0, {});
+      if (hintLine && hintLine.picks?.length && hintLine.variety) {
+        return [hintLine];
+      }
+    }
     return [];
   }
 
@@ -1059,8 +1070,8 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
   }
 
   if (!qty) {
-    const only = rest.match(/^(.*?)(?:^|\s)(\d{2,6})\s*(?:रोपे|रोपं|plants?)?$/i);
-    if (only && (plant || batchNumber) && !banana) {
+    const only = rest.match(/^(.*?)(?:^|\s)(\d{1,6})\s*(?:रोपे|रोपं|plants?)?$/i);
+    if (only && !banana) {
       qty = toInt(only[2]);
       rest = clean(only[1] || "");
     } else {
@@ -1075,14 +1086,20 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
   const stripped = stripFreshOld(rest);
   if (stripped.hint) nameHint = stripped.hint;
   rest = stripped.text;
-  // "Regular RB" / "Mini Jumbo" stays a sowing-name hint when no date qty was given.
-  if (!nameHint && /\b(?:regular|रेग्युलर|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old)\b/i.test(rest)) {
-    nameHint = rest;
+  // "Regular RB" / "Regular" / "Mini Jumbo" stays a sowing-name hint; strip it from variety if another word precedes it.
+  if (!nameHint) {
+    const hintRe = /\b((?:regular|reglar|रेग्युलर)(?:\s+rb)?|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old)\b/i;
+    const hm = rest.match(hintRe);
+    if (hm) {
+      nameHint = clean(hm[1]).replace(/\breglar\b/i, "regular");
+      const withoutHint = clean(rest.replace(hintRe, " "));
+      if (withoutHint) rest = withoutHint;
+    }
   }
 
   const variety = clean(rest.replace(/^\d+$/, ""));
   if (!plant && !batchNumber && !picks.length && !qty) return null;
-  if (qty > 0 && !picks.length && !batchNumber && plant && !banana) {
+  if (qty > 0 && !picks.length && !batchNumber && (plant || variety) && !banana) {
     picks.push({ kind: "fifo", qty });
   }
   return {
