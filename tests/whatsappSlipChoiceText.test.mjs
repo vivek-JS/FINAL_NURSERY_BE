@@ -88,30 +88,33 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
       "3) *27/11* — बाकी *73,530*",
       "",
       "1 5 4 13",
-      "1 3000 2 5000",
+      "2-3000 4-500",
+      "2 3 4-5000",
       "पुरंदर 1233 11999",
     ].join("\n")
   );
   const plain = formatCavitySowingList("1524", [{ cavity: "45 Cavity", crop: "Papaya · W-46", label: "1) *28/11* — बाकी *1,270*" }]);
-  assert.match(plain, /1 3000 2 5000/);
+  assert.match(plain, /2-3000 4-500/);
+  assert.match(plain, /2 3 4-5000/);
   assert.doesNotMatch(plain, /पुरंदर 1233/);
 });
 
 test("number reply and the banana line fill together", () => {
-  const split = splitSowingMenuReply("1 3000 2 5000\nपुरंदर 1233 11999");
+  const split = splitSowingMenuReply("2-3000 4-500\nपुरंदर 1233 11999", { maxIndex: 20 });
   assert.deepEqual(split.pick.picks, [
-    { index: 1, qty: 3000 },
-    { index: 2, qty: 5000 },
+    { index: 2, qty: 3000 },
+    { index: 4, qty: 500 },
   ]);
   assert.equal(split.loadLines.length, 1);
   assert.equal(split.loadLines[0].shed, "पुरंदर");
   assert.equal(split.loadLines[0].batchNumber, "RB 1233");
   assert.equal(split.loadLines[0].qty, 11999);
 
-  const sameLine = splitSowingMenuReply("1 3000 2 5000 पुरंदर 1233 11999");
+  const sameLine = splitSowingMenuReply("2 3 4-5000 पुरंदर 1233 11999", { maxIndex: 20 });
   assert.deepEqual(sameLine.pick.picks, [
-    { index: 1, qty: 3000 },
-    { index: 2, qty: 5000 },
+    { index: 2, qty: null },
+    { index: 3, qty: null },
+    { index: 4, qty: 5000 },
   ]);
   assert.equal(sameLine.loadLines[0].batchNumber, "RB 1233");
 });

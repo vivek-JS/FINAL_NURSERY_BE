@@ -356,7 +356,7 @@ const BANANA_TAIL_RE =
   /^(.*?)(?:^|\s)((?:पुरंदर|पन्हाळगड|पन्हालगड|विशाळगड|विशालगड|कोंढाणा|कोंढाना|सलहेर|purandar|panhalgad|panhal|vishalgad|kondhana|salher)\s+\d{2,6}\s+\d{1,6})\s*$/i;
 
 /**
- * "1 3000 2 5000" fills numbered sowings.
+ * "1 5 4 13" or "2-3000 4-500" fills numbered sowings.
  * A shed line under it, "पुरंदर 1233 11999", fills the banana on the same vehicle.
  */
 export function splitSowingMenuReply(text, options = {}) {
@@ -393,9 +393,9 @@ function sowingPickError(message) {
 
 /**
  * Parse sow-pick reply.
- * "2" or "1 5 4 13" fills those sowing numbers.
- * "2 300 4 5999" splits quantities. A number bigger than the list is a quantity.
- * Pass maxIndex (how many sowings were listed) so 1 5 4 13 is not read as quantities.
+ * Space starts the next sowing: "1 5 4 13" or "2 3 4-5000".
+ * A hyphen is the quantity: "2-3000 4-500".
+ * Pass maxIndex so a bare number past the list is an error, not a quantity.
  */
 export function parseSowingPickReply(text, options = {}) {
   const ascii = clean(devanagariToAsciiDigits(text));
@@ -403,28 +403,31 @@ export function parseSowingPickReply(text, options = {}) {
   if (/^(?:सर्व|all|fifo)\b/i.test(ascii)) return { mode: "all" };
   const maxIndex = Math.floor(Number(options.maxIndex) || 0);
 
-  if (!/[:=]/.test(ascii) && maxIndex > 0) {
-    if (ascii.replace(/\d+/g, "").trim()) return null;
-    const nums = [...ascii.matchAll(/\d+/g)].map((match) => parseInt(match[0], 10));
-    if (!nums.length) return null;
+  if (maxIndex > 0) {
+    const normalized = ascii.replace(/\s*[-–—:]\s*/g, "-");
+    const tokens = normalized.split(/\s+/).filter(Boolean);
+    if (!tokens.length) return null;
     const picks = [];
     const seen = new Set();
-    for (let i = 0; i < nums.length; i += 1) {
-      const index = nums[i];
+    for (const token of tokens) {
+      const bare = token.match(/^(\d+)$/);
+      const withQty = token.match(/^(\d+)-(\d+)$/);
+      if (!bare && !withQty) {
+        return sowingPickError("❌ चुकीचे उत्तर. असे लिहा — 1 5 4 13 किंवा 2-3000 4-500");
+      }
+      const index = parseInt((bare || withQty)[1], 10);
+      const qty = withQty ? parseInt(withQty[2], 10) : null;
       if (index < 1 || index > maxIndex) {
+        const prev = picks.length ? picks[picks.length - 1] : null;
+        if (qty == null && prev && prev.qty == null && index > maxIndex) {
+          return sowingPickError(`❌ ${index} यादीत नाही. प्रमाण असे लिहा — ${prev.index}-${index}`);
+        }
         return sowingPickError(`❌ ${index} यादीत नाही`);
       }
-      if (seen.has(index)) return sowingPickError(`❌ ${index} दोनदा`);
-      const next = nums[i + 1];
-      if (next != null && (next < 1 || next > maxIndex)) {
-        if (next < 1) return sowingPickError(`❌ ${index} साठी प्रमाण द्या`);
-        seen.add(index);
-        picks.push({ index, qty: next });
-        i += 1;
-        continue;
-      }
+      if (seen.has(index)) return sowingPickError(`❌ ${index} दोनदा आला`);
+      if (qty != null && qty < 1) return sowingPickError(`❌ ${index} साठी प्रमाण 0 पेक्षा जास्त द्या`);
       seen.add(index);
-      picks.push({ index, qty: null });
+      picks.push({ index, qty });
     }
     if (picks.length === 1 && picks[0].qty == null) return { mode: "single", index: picks[0].index };
     return { mode: "multi", picks };

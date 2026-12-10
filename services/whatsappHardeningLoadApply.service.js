@@ -1310,7 +1310,7 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
     }
     chosen.push({ ...candidate, qty, explicit: asked != null });
   }
-  if (!chosen.length) return { reply: "Reply 1 5 4 13\nor 2 300 4 5999" };
+  if (!chosen.length) return { reply: "1 5 4 13\nकिंवा 2-3000 4-500" };
 
   const byRow = new Map();
   for (const item of chosen) {
@@ -1321,7 +1321,7 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
   for (const items of byRow.values()) {
     if (items.length > 1 && items.some((item) => !item.explicit)) {
       const nums = items.map((item) => item.index).join(" ");
-      const sample = items.map((item, i) => `${item.index} ${i === 0 ? 300 : 5999}`).join(" ");
+      const sample = items.map((item, i) => `${item.index}-${i === 0 ? 300 : 500}`).join(" ");
       return {
         reply: `TID ${dispatchDoc.transportId}\n❌ ${nums} एका variety चे आहेत\nप्रमाण द्या — ${sample}`,
       };

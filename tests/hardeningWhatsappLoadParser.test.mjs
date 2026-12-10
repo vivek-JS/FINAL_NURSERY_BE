@@ -103,14 +103,23 @@ test("sowing pick reply single and multi", () => {
     { index: 4, qty: null },
     { index: 13, qty: null },
   ]);
-  const split = parseSowingPickReply("2 300 4 5999", { maxIndex: 20 });
+  const split = parseSowingPickReply("2-3000 4-500", { maxIndex: 20 });
   assert.deepEqual(split.picks, [
-    { index: 2, qty: 300 },
-    { index: 4, qty: 5999 },
+    { index: 2, qty: 3000 },
+    { index: 4, qty: 500 },
   ]);
-  assert.equal(parseSowingPickReply("5 14 5", { maxIndex: 20 }).mode, "error");
-  assert.match(parseSowingPickReply("5 14 5", { maxIndex: 20 }).message, /दोनदा/);
-  assert.equal(parseSowingPickReply("99", { maxIndex: 13 }).mode, "error");
+  const mixed = parseSowingPickReply("2 3 4-5000", { maxIndex: 20 });
+  assert.deepEqual(mixed.picks, [
+    { index: 2, qty: null },
+    { index: 3, qty: null },
+    { index: 4, qty: 5000 },
+  ]);
+  const spacedQty = parseSowingPickReply("2 300", { maxIndex: 20 });
+  assert.equal(spacedQty.mode, "error");
+  assert.match(spacedQty.message, /2-300/);
+  assert.match(parseSowingPickReply("5-14 5", { maxIndex: 20 }).message, /दोनदा/);
+  assert.match(parseSowingPickReply("99", { maxIndex: 13 }).message, /यादीत नाही/);
+  assert.match(parseSowingPickReply("2-", { maxIndex: 13 }).message, /चुकीचे/);
 });
 
 test("load edit reply कमी / वाजा / cancel", () => {
