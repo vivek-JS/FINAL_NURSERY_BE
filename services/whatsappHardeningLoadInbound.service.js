@@ -7,6 +7,7 @@ import {
   parseCrateFollowMessage,
   parseDirectDispatchLoad,
   parseDispatchCratesQuery,
+  parseRemainingDispatchQuery,
   parseLoadedMenuChoice,
   parseHardeningWhatsappMessage,
   parseLoadEditReply,
@@ -27,6 +28,8 @@ import {
   findDispatchByReturnCropQty,
   findDispatchesMatchingBatchQtyExact,
   findDispatchesMatchingVarietyQtyExact,
+  listRemainingDispatchesForDay,
+  formatRemainingDispatchesReply,
   findSowingsNeedingClose,
   formatActiveSowingsStockReply,
   formatDispatchQtyPickList,
@@ -346,6 +349,24 @@ export async function handleHardeningLoadInboundMessage(msg) {
         await replyChat(msg, `❌ ${err?.message || err}`);
       }
       return { handled: true, reason: "cancel_d", transportId: tid };
+    }
+  }
+
+  // "rem D" / "rem D 7/12" / "7 december remaining dispatch" — open dispatches for a day.
+  if (text) {
+    const remQuery = parseRemainingDispatchQuery(text);
+    if (remQuery) {
+      if (!remQuery.dayIso) {
+        await replyChat(msg, `❌ तारीख समजली नाही: ${remQuery.label}\nउदा: rem D 7/12  किंवा  7 december remaining dispatch`);
+        return { handled: true, reason: "rem_d_bad_date" };
+      }
+      try {
+        const list = await listRemainingDispatchesForDay({ dayIso: remQuery.dayIso });
+        await replyChat(msg, formatRemainingDispatchesReply(remQuery.dayIso, list.rows));
+      } catch (err) {
+        await replyChat(msg, `❌ ${err?.message || err}`);
+      }
+      return { handled: true, reason: "rem_d_list", dayIso: remQuery.dayIso };
     }
   }
 

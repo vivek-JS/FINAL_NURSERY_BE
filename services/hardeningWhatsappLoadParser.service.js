@@ -394,6 +394,69 @@ export function parseDispatchCratesQuery(text) {
   return null;
 }
 
+const MONTH_BY_WORD = new Map([
+  ["jan", 1], ["january", 1], ["जानेवारी", 1],
+  ["feb", 2], ["february", 2], ["फेब्रुवारी", 2],
+  ["mar", 3], ["march", 3], ["मार्च", 3],
+  ["apr", 4], ["april", 4], ["एप्रिल", 4],
+  ["may", 5], ["मे", 5],
+  ["jun", 6], ["june", 6], ["जून", 6],
+  ["jul", 7], ["july", 7], ["जुलै", 7],
+  ["aug", 8], ["august", 8], ["ऑगस्ट", 8],
+  ["sep", 9], ["sept", 9], ["september", 9], ["सप्टेंबर", 9],
+  ["oct", 10], ["october", 10], ["ऑक्टोबर", 10],
+  ["nov", 11], ["november", 11], ["नोव्हेंबर", 11],
+  ["dec", 12], ["december", 12], ["डिसेंबर", 12], ["दिसंबर", 12],
+]);
+
+function istTodayIso() {
+  return new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function dayMonthToIso(day, monthWord, year = "") {
+  const month = MONTH_BY_WORD.get(String(monthWord || "").toLowerCase());
+  const d = Number(day);
+  if (!month || !(d >= 1 && d <= 31)) return "";
+  const y = year || istTodayIso().slice(0, 4);
+  return `${y}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+/** Rest of a "rem D …" line: "", "आज", "7/12", "7 december". */
+function dayQueryFromText(rest) {
+  const s = clean(rest);
+  if (!s || /^(?:today|आज)$/i.test(s)) return { dayIso: istTodayIso(), label: "आज" };
+  if (/^\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?$/.test(s)) {
+    const iso = parseLooseSowingDate(s);
+    return { dayIso: iso, label: s };
+  }
+  const dm = s.match(/^(\d{1,2})\s+([A-Za-z\u0900-\u097F]+)(?:\s+(\d{4}))?$/);
+  if (dm) return { dayIso: dayMonthToIso(dm[1], dm[2], dm[3] || ""), label: s };
+  return { dayIso: "", label: s };
+}
+
+/**
+ * "rem D" (today), "rem D 7/12", "बाकी डी 7/12",
+ * "7 december remaining dispatch", "7 dec rem D" → day to list remaining dispatches for.
+ * @returns {{ dayIso: string, label: string } | null}
+ */
+export function parseRemainingDispatchQuery(text) {
+  const rawText = String(text || "").trim();
+  if (!rawText || /\n/.test(rawText)) return null;
+  const ascii = clean(devanagariToAsciiDigits(rawText));
+  const words = ascii.split(/\s+/);
+  if (words.length >= 2 && /^(?:rem|remaining|बाकी|रेम)$/i.test(words[0]) && /^(?:d|डी|dispatch|डिस्पॅच|गाड्या)$/i.test(words[1])) {
+    return dayQueryFromText(words.slice(2).join(" "));
+  }
+  const dm = ascii.match(/^(\d{1,2})\s+([A-Za-z\u0900-\u097F]+)(?:\s+(\d{4}))?\s*(.*)$/);
+  if (dm && MONTH_BY_WORD.has(dm[2].toLowerCase())) {
+    const tail = clean(dm[4] || "");
+    if (/\b(?:remaining|rem|बाकी|रेम|dispatch|dispatches|डिस्पॅच|गाड्या|d|डी)\b/i.test(tail)) {
+      return { dayIso: dayMonthToIso(dm[1], dm[2], dm[3] || ""), label: `${dm[1]} ${dm[2]}` };
+    }
+  }
+  return null;
+}
+
 /**
  * "D 1482" on the first line and the load under it.
  *   D 1482

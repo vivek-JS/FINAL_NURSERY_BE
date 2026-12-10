@@ -1269,6 +1269,69 @@ export async function findDispatchesMatchingVarietyQtyExact({ plant = "", variet
   return { ok: true, hits };
 }
 
+/**
+ * All open dispatches created on one IST day (dayIso YYYY-MM-DD) that still have plants left to load.
+ */
+export async function listRemainingDispatchesForDay({ dayIso }) {
+  const start = new Date(`${dayIso}T00:00:00+05:30`);
+  if (!dayIso || Number.isNaN(start.getTime())) return { ok: false, rows: [] };
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+
+  const dispatches = await Dispatch.find({
+    isDeleted: { $ne: true },
+    transportStatus: { $in: ["PENDING", "IN_TRANSIT", "LOADED"] },
+    createdAt: { $gte: start, $lt: end },
+  })
+    .select("transportId transportStatus plantsDetails orderDispatchDetails createdAt")
+    .sort({ createdAt: 1 })
+    .lean();
+
+  const rows = [];
+  for (const d of dispatches) {
+    const plantRows = await plantRowsForDispatch(d);
+    const loadedByRow = loadedByRowFromDispatch(d);
+    const crops = [];
+    let totalRemaining = 0;
+    for (const row of plantRows) {
+      const need = plantsOnDetail(d, row);
+      const remaining = remainingNeedForRow(d, row, loadedByRow);
+      if (remaining <= Math.floor(need * 0.02)) continue;
+      totalRemaining += remaining;
+      crops.push({
+        plantName: row.plantName || "",
+        subtypeName: row.subtypeName || "",
+        remaining,
+        need,
+      });
+    }
+    if (!crops.length) continue;
+    const orderCode = plantRows.find((r) => r.publicOrderCode)?.publicOrderCode || "";
+    rows.push({
+      transportId: d.transportId,
+      publicOrderCode: orderCode,
+      transportStatus: d.transportStatus,
+      crops,
+      totalRemaining,
+    });
+  }
+  return { ok: true, rows };
+}
+
+export function formatRemainingDispatchesReply(dayIso, rows) {
+  const [y, m, d] = String(dayIso || "").split("-");
+  const title = `📋 बाकी डिस्पॅच — ${d}/${m}/${y}`;
+  if (!rows.length) return `${title}\nकोणतीही बाकी गाडी नाही.`;
+  const total = rows.reduce((s, r) => s + r.totalRemaining, 0);
+  const lines = rows.map((r, i) => {
+    const ord = r.publicOrderCode ? ` #${r.publicOrderCode}` : "";
+    const crop = r.crops
+      .map((c) => `   ${[c.plantName, c.subtypeName].filter(Boolean).join(" · ")} — बाकी ${fmt(c.remaining)} / ${fmt(c.need)}`)
+      .join("\n");
+    return `${i + 1}) TID ${r.transportId}${ord} (${r.transportStatus})\n${crop}`;
+  });
+  return [title, `गाड्या: ${rows.length} · एकूण बाकी: ${fmt(total)}`, ...lines].join("\n");
+}
+
 export function formatDispatchQtyPickList(batchNumber, shed, qty, hits) {
   const lines = [
     `Batch ${batchNumber}${shed ? ` · ${shed}` : ""} — ${fmt(qty)}`,
