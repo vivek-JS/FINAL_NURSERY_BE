@@ -222,7 +222,8 @@ export async function ensureOrderDcNumbersIfEligible(orderDoc, session = null, d
     return { setFields: {}, primaryLabel: null, order: orderDoc };
   }
 
-  // On a vehicle / instant pickup: issue when office clicks Delivery Challan.
+  // On a vehicle: issue when office clicks Delivery Challan.
+  // Partial loads stay DISPATCH_PROCESS and still get a number, same as DISPATCHED.
   // Also allow DISPATCHED / remaining=0 orders (instant) even before load.
   const onDispatch = Boolean(dispatchDoc?._id || orderDoc.currentDispatchId);
   const remaining =
@@ -230,8 +231,14 @@ export async function ensureOrderDcNumbersIfEligible(orderDoc, session = null, d
       ? Number(orderDoc.remainingPlants)
       : null;
 
-  let eligible = onDispatch && (status === "DISPATCHED" || status === "COMPLETED" || status === "PARTIALLY_COMPLETED");
-  if (!eligible && remaining === 0 && status === "DISPATCHED") {
+  const issueStatuses = new Set([
+    "DISPATCHED",
+    "DISPATCH_PROCESS",
+    "COMPLETED",
+    "PARTIALLY_COMPLETED",
+  ]);
+  let eligible = onDispatch && issueStatuses.has(status);
+  if (!eligible && remaining === 0 && (status === "DISPATCHED" || status === "DISPATCH_PROCESS")) {
     eligible = !(await hasPendingLinkedAgriLoadForOrder(orderDoc._id, session));
   }
 
