@@ -1085,8 +1085,8 @@ function startOfIstDay(daysAgo = 0) {
 }
 
 /**
- * No-D auto match: find open vehicles where remaining (or full need) equals WA qty.
- * Exact qty only — vehicles created today or yesterday (IST).
+ * No-D auto match: find open unloaded vehicles where remaining (or full need) equals WA qty.
+ * Exact qty only — vehicles created on/after 2 Dec 2026 (IST).
  */
 export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) {
   const want = Math.max(0, Math.floor(Number(qty) || 0));
@@ -1095,7 +1095,7 @@ export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) 
   if (!found.ok) return { ok: false, note: found.note, hits: [] };
   const { batch } = found;
   const plantId = String(batch.plantCmsId);
-  const since = startOfIstDay(1); // yesterday 00:00 IST
+  const since = new Date("2026-12-02T00:00:00+05:30");
 
   const dispatches = await Dispatch.find({
     isDeleted: { $ne: true },
