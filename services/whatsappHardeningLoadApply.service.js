@@ -23,6 +23,7 @@ import { batchNumbersMatch } from "./lagwadWhatsappSlipParser.service.js";
 import {
   formatSowingChangeLine,
   SLIP_SOWING_CHOICE_FOOTER,
+  formatSlipFillPaste,
   SOWING_CHANGE_FORMAT,
 } from "./whatsappSlipChoiceText.js";
 import Dispatch from "../models/dispatch.model.js";
@@ -190,6 +191,31 @@ async function plantRowsForDispatch(dispatchDoc) {
   });
 }
 
+function slipChoicesFromRows(dispatchDoc, rows, sowingsByKey, loadedByRow) {
+  return (rows || [])
+    .map((row) => {
+      const idKey = `${String(row.plantId || "").trim()}\0${String(row.subTypeId || "").trim()}`;
+      const linked = sowingsByKey?.get?.(idKey) || [];
+      const token = String(linked[0]?.label || "").match(/\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?/);
+      const dateIso = token ? parseLooseSowingDate(token[0]) : "";
+      const need = plantsOnDetail(dispatchDoc, row);
+      const loaded = Number(loadedByRow?.get?.(row.plantRowIndex) || 0);
+      return {
+        plant: row.plantName || "",
+        variety: row.subtypeName || "",
+        qty: Math.max(0, need - loaded),
+        dateIso,
+      };
+    })
+    .filter((row) => row.qty > 0);
+}
+
+function appendFillPaste(reply, transportId, slipChoices) {
+  const paste = formatSlipFillPaste(transportId, slipChoices);
+  if (!paste) return reply;
+  return [reply, SLIP_SOWING_CHOICE_FOOTER, paste].filter(Boolean).join("\n\n");
+}
+
 /**
  * "D 1215" reply: empty = full crate slip; partial = loaded + remaining; full = loaded menu.
  */
@@ -234,13 +260,17 @@ export async function replyDispatchVarietyCrates(transportId) {
   }
 
   if (slip.loaded) {
+    const sowingsByKey = await linkedSowingsByVarietyForDispatch(dispatchDoc).catch(() => new Map());
+    const slipChoices = slipChoicesFromRows(dispatchDoc, openSowingRows, sowingsByKey, loadedSums.byRow);
+    const reply = appendFillPaste(slip.reply, dispatchDoc.transportId || id, slipChoices);
     return {
-      reply: slip.reply,
+      reply,
       dispatchId: String(dispatchDoc._id),
       transportId: String(dispatchDoc.transportId || id),
       transportStatus: String(dispatchDoc.transportStatus || ""),
       vehicleName: String(dispatchDoc.vehicleName || ""),
       sowingAllowed: openSowingRows.length > 0,
+      slipChoices,
       loadState: "partial",
       lines: slip.lines,
       loaded: true,
@@ -287,21 +317,8 @@ export async function replyDispatchVarietyCrates(transportId) {
         : driverName || driverMobile,
   });
   const sowingAllowed = openSowingRows.length > 0;
-  const slipChoices = openSowingRows.map((row) => {
-    const idKey = `${String(row.plantId || "").trim()}\0${String(row.subTypeId || "").trim()}`;
-    const linked = sowingsByKey.get(idKey) || [];
-    const token = String(linked[0]?.label || "").match(/\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?/);
-    const dateIso = token ? parseLooseSowingDate(token[0]) : "";
-    return {
-      plant: row.plantName || "",
-      variety: row.subtypeName || "",
-      qty: plantsOnDetail(dispatchDoc, row),
-      dateIso,
-    };
-  }).filter((row) => row.qty > 0);
-  if (sowingAllowed) {
-    reply = `${reply}\n\n${SLIP_SOWING_CHOICE_FOOTER}`;
-  }
+  const slipChoices = slipChoicesFromRows(dispatchDoc, openSowingRows, sowingsByKey, loadedSums.byRow);
+  if (sowingAllowed) reply = appendFillPaste(reply, dispatchDoc.transportId || id, slipChoices);
 
   return {
     reply,

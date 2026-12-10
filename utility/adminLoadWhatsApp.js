@@ -8,7 +8,11 @@ import {
   piecesFromCrates,
   splitDispatchPlantLabel,
 } from "../services/hardeningWhatsappLoadParser.service.js";
-import { SLIP_SOWING_CHOICE_FOOTER, slipChoiceVarieties } from "../services/whatsappSlipChoiceText.js";
+import {
+  SLIP_SOWING_CHOICE_FOOTER,
+  formatSlipFillPaste,
+  slipChoiceVarieties,
+} from "../services/whatsappSlipChoiceText.js";
 import { cratePiecesForSlip, trayMapForCrateRows } from "../services/instantPickupDispatch.service.js";
 import {
   getAdminNumbersFromEnv,
@@ -435,7 +439,8 @@ export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = 
       if (!cancelled) {
         const varieties = slipChoiceVarieties(dispatch?.plantsDetails, sowingsByKey);
         if (varieties.length) {
-          body = `${body}\n\n${SLIP_SOWING_CHOICE_FOOTER}`;
+          const paste = formatSlipFillPaste(dispatch.transportId, varieties);
+          body = [body, SLIP_SOWING_CHOICE_FOOTER, paste].filter(Boolean).join("\n\n");
           const { rememberSlipChoice } = await import("../services/whatsappHardeningLoadInbound.service.js");
           rememberSlipChoice(targets, {
             type: "hardening_slip_choice",

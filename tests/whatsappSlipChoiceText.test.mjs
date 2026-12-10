@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { parseDirectDispatchLoad } from "../services/hardeningWhatsappLoadParser.service.js";
 import {
   formatSowingChangeLine,
   formatSowingChangeList,
+  formatSlipFillPaste,
   formatVarietyChangeAsk,
   slipChoiceVarieties,
   SLIP_SOWING_CHOICE_FOOTER,
@@ -56,4 +58,39 @@ test("reply 1 keeps a linked sowing and still pre-fills varieties with none", ()
   assert.equal(rows[1].variety, "Impact");
   assert.equal(rows[1].dateIso, "");
   assert.equal(rows[1].qty, 18000);
+});
+
+test("copy-paste fill keeps a linked sowing and leaves the rest for the system to add", () => {
+  const text = formatSlipFillPaste("1524", [
+    { plant: "Papaya", variety: "W-46", qty: 1270, dateIso: "2026-11-28" },
+    { plant: "Watermelon", variety: "Impact", qty: 18000, dateIso: "" },
+    { plant: "Papaya", variety: "Vikram 77", qty: 180, dateIso: "" },
+    { plant: "Papaya", variety: "Pandurang", qty: 270, dateIso: "" },
+    { plant: "Banana", variety: "G9", qty: 7700, dateIso: "" },
+  ]);
+  assert.equal(
+    text,
+    [
+      "D 1524",
+      "Papaya W-46 28/11 1270",
+      "Watermelon Impact 18000",
+      "Papaya Vikram 77 180",
+      "Papaya Pandurang 270",
+    ].join("\n")
+  );
+  const parsed = parseDirectDispatchLoad(text);
+  assert.equal(parsed.kind, "load");
+  assert.equal(parsed.transportId, "1524");
+  assert.equal(parsed.lines.length, 4);
+  assert.equal(parsed.lines[0].picks[0].kind, "date");
+  assert.equal(parsed.lines[0].picks[0].dateIso, "2026-11-28");
+  assert.equal(parsed.lines[0].picks[0].qty, 1270);
+  assert.equal(parsed.lines[1].variety, "Impact");
+  assert.equal(parsed.lines[1].picks[0].kind, "fifo");
+  assert.equal(parsed.lines[1].picks[0].qty, 18000);
+  assert.equal(parsed.lines[2].variety, "Vikram 77");
+  assert.equal(parsed.lines[2].picks[0].kind, "fifo");
+  assert.equal(parsed.lines[2].picks[0].qty, 180);
+  assert.equal(parsed.lines[3].variety, "Pandurang");
+  assert.equal(parsed.lines[3].picks[0].qty, 270);
 });

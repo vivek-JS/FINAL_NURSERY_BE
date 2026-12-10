@@ -77,3 +77,30 @@ export function slipChoiceVarieties(plantsDetails, sowingsByKey) {
   });
   return varieties;
 }
+
+function shortDay(iso) {
+  const match = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return "";
+  return `${Number(match[3])}/${Number(match[2])}`;
+}
+
+/**
+ * Block the sender copies back to fill this vehicle.
+ * A linked sowing keeps its date. Varieties with none are qty only — the load adds the sowing.
+ */
+export function formatSlipFillPaste(transportId, varieties) {
+  const tid = String(transportId || "").trim();
+  const lines = [];
+  for (const row of varieties || []) {
+    if (isBananaPlantName(row?.plant) || isBananaPlantName(row?.variety)) continue;
+    const plant = String(row?.plant || "").trim();
+    const variety = String(row?.variety || "").trim();
+    const qty = Math.floor(Number(row?.qty) || 0);
+    if ((!plant && !variety) || qty < 1) continue;
+    const name = [plant, variety].filter(Boolean).join(" ");
+    const day = shortDay(row?.dateIso);
+    lines.push(day ? `${name} ${day} ${qty}` : `${name} ${qty}`);
+  }
+  if (!tid || !lines.length) return "";
+  return [`D ${tid}`, ...lines].join("\n");
+}
