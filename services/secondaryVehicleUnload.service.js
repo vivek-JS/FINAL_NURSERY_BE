@@ -589,7 +589,6 @@ export async function executeSecondaryVehicleUnload({
     const results = [];
     let totalUnloaded = 0;
     let slotRestoreTotal = 0;
-    const orderIdsTouched = new Set();
 
     for (const sel of selections) {
       const lineResult = await executeOneSecondaryUnloadLine({
@@ -603,28 +602,36 @@ export async function executeSecondaryVehicleUnload({
       results.push(lineResult);
       totalUnloaded += lineResult.plants;
       slotRestoreTotal += lineResult.slotRestore || 0;
-      if (lineResult.linkedOrderId) orderIdsTouched.add(lineResult.linkedOrderId);
     }
 
-    const resolvedOrderId =
-      linkedOrderId || (orderIdsTouched.size === 1 ? [...orderIdsTouched][0] : null);
+    const plantsByOrder = new Map();
+    for (const lineResult of results) {
+      const orderId = String(lineResult.linkedOrderId || "").trim();
+      if (!orderId) continue;
+      plantsByOrder.set(orderId, (plantsByOrder.get(orderId) || 0) + (Number(lineResult.plants) || 0));
+    }
+    if (linkedOrderId && !plantsByOrder.size) {
+      plantsByOrder.set(String(linkedOrderId), totalUnloaded);
+    }
 
-    let orderUnloaded = null;
-    if (resolvedOrderId) {
-      orderUnloaded = await reduceDispatchOrderShedLoaded({
+    const orderUnloaded = [];
+    for (const [orderId, plants] of plantsByOrder) {
+      const reduced = await reduceDispatchOrderShedLoaded({
         session,
         dispatchDoc: freshDispatch,
-        orderId: resolvedOrderId,
-        plantsUnloaded: totalUnloaded,
+        orderId,
+        plantsUnloaded: plants,
       });
       await revertOrderAfterUnload({
         session,
-        orderId: resolvedOrderId,
-        plantsUnloaded: totalUnloaded,
+        orderId,
+        plantsUnloaded: plants,
         linkedDispatchDoc: freshDispatch,
         performedBy,
       });
+      if (reduced) orderUnloaded.push(reduced);
     }
+    const resolvedOrderId = orderUnloaded.length === 1 ? orderUnloaded[0].orderId : linkedOrderId || null;
     await syncAllOrdersVehicleLoadedFlag({ session, dispatchDoc: freshDispatch });
 
     const newStatus = await syncDispatchTransportStatusAfterShedChange({
@@ -639,7 +646,7 @@ export async function executeSecondaryVehicleUnload({
       allocations: results,
       totalUnloaded,
       slotRestoreTotal,
-      orderUnloaded,
+      orderUnloaded: orderUnloaded.length === 1 ? orderUnloaded[0] : orderUnloaded.length ? orderUnloaded : null,
       linkedOrderId: resolvedOrderId,
       transportStatus: newStatus,
     };
