@@ -14,10 +14,17 @@ import {
   formatReducePlantList,
   formatVarietyCratesReply,
   isBananaPlantName,
+  isCupSowingName,
+  parseLooseSowingDate,
   piecesFromCrates,
   splitDispatchPlantLabel,
 } from "./hardeningWhatsappLoadParser.service.js";
 import { batchNumbersMatch } from "./lagwadWhatsappSlipParser.service.js";
+import {
+  formatSowingChangeLine,
+  SLIP_SOWING_CHOICE_FOOTER,
+  SOWING_CHANGE_FORMAT,
+} from "./whatsappSlipChoiceText.js";
 import Dispatch from "../models/dispatch.model.js";
 import DispatchBatch from "../models/dispatchBatch.model.js";
 import PlantOutward from "../models/plantOutward.model.js";
@@ -138,6 +145,7 @@ function labelSowing(batch) {
   const isOld = batch.oldBatch || /^old|june|जुन/i.test(name);
   const isFresh = /^fresh\b/i.test(name);
   if (isFresh) return `Fresh${date ? ` ${date}` : ""}`;
+  if (isCupSowingName(name)) return `Cup${date ? ` ${date}` : ""}`;
   if (isOld || name) return `${name || "Old"}${date ? ` ${date}` : ""}`.trim();
   return date || batch.requestNumber || batch.batchId || "sowing";
 }
@@ -272,8 +280,20 @@ export async function replyDispatchVarietyCrates(transportId) {
         : driverName || driverMobile,
   });
   const sowingAllowed = openSowingRows.length > 0;
+  const slipChoices = openSowingRows.map((row) => {
+    const idKey = `${String(row.plantId || "").trim()}\0${String(row.subTypeId || "").trim()}`;
+    const linked = sowingsByKey.get(idKey) || [];
+    const token = String(linked[0]?.label || "").match(/\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?/);
+    const dateIso = token ? parseLooseSowingDate(token[0]) : "";
+    return {
+      plant: row.plantName || "",
+      variety: row.subtypeName || "",
+      qty: plantsOnDetail(dispatchDoc, row),
+      dateIso,
+    };
+  }).filter((row) => row.qty > 0);
   if (sowingAllowed) {
-    reply = `${reply}\n\nNext:\n26/11 1200 12/12 1300 ready 1200\nor reply Sowing`;
+    reply = `${reply}\n\n${SLIP_SOWING_CHOICE_FOOTER}`;
   }
 
   return {
@@ -283,6 +303,7 @@ export async function replyDispatchVarietyCrates(transportId) {
     transportStatus: String(dispatchDoc.transportStatus || ""),
     vehicleName: String(dispatchDoc.vehicleName || ""),
     sowingAllowed,
+    slipChoices,
     loadState: "empty",
     loaded: false,
     fullyLoaded: false,
@@ -385,6 +406,7 @@ function loadedPlantsByBatch(loadedLines) {
 /**
  * A date that is the order's covered sowing fills now.
  * A different day asks. Each reply fills only when that sowing has the full qty.
+ * @returns {{ action: 'fill' } | { action: 'ask', typedDateIso: string, want: number, typedAvailable: number, coveredAvailable: number, covered: Array }}
  */
 export function coveredSowingDateDecision({ pickDateIso, want, datedBatches, covered, loadedByBatch }) {
   const need = Math.max(0, Math.floor(Number(want) || 0));
@@ -935,9 +957,19 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
     for (const batch of options.batches || []) {
       const available = Number(batch.availablePlants ?? batch.freePlants) || 0;
       if (available < 1) continue;
+      const displayDate = shortLoadedDate(batch.sowingDate || batch.outDate || batch.plantReadyDate || "");
+      const displayName = /^fresh\b/i.test(String(batch.sowingName || ""))
+        ? String(batch.sowingName || "").replace(/^fresh\b/i, "Fresh").trim() || "Fresh"
+        : String(batch.sowingName || "").trim();
       candidates.push({
         index: candidates.length + 1,
-        label: `${row.plantName}${row.subtypeName ? ` · ${row.subtypeName}` : ""} · ${labelSowing(batch)}`,
+        label: formatSowingChangeLine(candidates.length + 1, {
+          name: displayName,
+          date: displayDate,
+          available,
+        }),
+        displayName,
+        displayDate,
         batchId: batch.batchId,
         plantRowIndex: row.plantRowIndex,
         orderId: pickOrderId(options, available),
@@ -955,11 +987,10 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
   return {
     reply: [
       `TID ${dispatchDoc.transportId}`,
-      "Remaining sowings",
-      ...candidates.map((item) => `${item.index}) ${item.label} — ${fmt(item.available)} left`),
+      "सोइंग बदला",
+      ...candidates.map((item) => item.label),
       "",
-      "Reply 1 = fill full remaining from that sowing",
-      "or 1 10500",
+      SOWING_CHANGE_FORMAT,
     ].join("\n"),
     candidates,
     dispatchId: String(dispatchDoc._id),
@@ -1640,6 +1671,9 @@ function filterBatchesForLine(batches, line) {
   if (line.nameHint === "fresh") {
     const fresh = list.filter((b) => /^fresh\b/i.test(String(b.sowingName || "")));
     if (fresh.length) list = fresh;
+  } else if (line.nameHint === "cup") {
+    const cup = list.filter((b) => isCupSowingName(b.sowingName));
+    if (cup.length) list = cup;
   } else if (line.nameHint === "old") {
     const old = list.filter(
       (b) => b.oldBatch || /old|june|जुन/i.test(String(b.sowingName || ""))
@@ -2716,7 +2750,7 @@ export async function listActiveSowingsStock({ plant = "", variety = "" } = {}) 
     const name = String(doc.sowingName || "").trim();
     const isFresh = /^fresh\b/i.test(name);
     const isOld = Boolean(doc.oldBatch) || /old|june|जुन/i.test(name);
-    const kind = isFresh ? "Fresh" : isOld ? name || "Old" : name || "Active";
+    const kind = isFresh ? "Fresh" : isCupSowingName(name) ? "Cup" : isOld ? name || "Old" : name || "Active";
     const date = String(doc.sowingDate || doc.sowDay || "").trim();
     rows.push({
       entryId: String(doc._id),

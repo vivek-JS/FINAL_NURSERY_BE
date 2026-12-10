@@ -31,6 +31,8 @@ const PIPE_LINE_RE =
 
 const TRAILING_DATE_RE = /\s+(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?\s*$/;
 const FRESH_OLD_RE = /\b(fresh|जुने|जुना|old|june)\b/i;
+/** "cup" / "कप" / "chhota cup" / "छोटा कप" → the छोटा कप sowing. */
+const CUP_RE = /(?:^|\s)(chh?ota\s*cup|छोटा\s*कप|cup|कप)(?=\s|$)/i;
 /** Banana / shed: Batch RB_1601, Batch Number- RB_1601, बैच RB_1601 */
 const BATCH_INLINE_RE =
   /(?:\bbatch(?:\s*(?:number|no\.?|#))?|\bबैच)\s*[-–:=]?\s*([A-Za-z0-9_][A-Za-z0-9_\-/ ]*)/i;
@@ -77,9 +79,18 @@ function inferIsoDate(dd, mm, yy) {
 function stripFreshOld(raw) {
   const t = clean(raw);
   const m = t.match(FRESH_OLD_RE);
-  if (!m) return { text: t, hint: "" };
-  const hint = /fresh/i.test(m[1]) ? "fresh" : "old";
-  return { text: clean(t.replace(FRESH_OLD_RE, " ")), hint };
+  if (m) {
+    const hint = /fresh/i.test(m[1]) ? "fresh" : "old";
+    return { text: clean(t.replace(FRESH_OLD_RE, " ")), hint };
+  }
+  const cup = t.match(CUP_RE);
+  if (!cup) return { text: t, hint: "" };
+  return { text: clean(t.replace(CUP_RE, " ")), hint: "cup" };
+}
+
+/** WhatsApp label for the छोटा कप sowing. */
+export function isCupSowingName(name) {
+  return CUP_RE.test(` ${String(name || "").trim()} `);
 }
 
 /**
@@ -935,7 +946,7 @@ function parseOneCrateFollowSegment(ascii) {
     // Variety + sowing name (ghregular / gh regular / regular / regular rb / mini jumbo / fresh / old) + qty without plant word:
     // "pandurang regular 123", "pandurang ghregular 50", "pandurang gh regular 50"
     if (
-      /(?:gh\s*regular|ghregular|regular|reglar|रेग्युलर|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old|जुने|\bgh\b)/i.test(ascii) &&
+      /(?:gh\s*regular|ghregular|regular|reglar|रेग्युलर|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old|जुने|chh?ota\s*cup|छोटा\s*कप|\bcup\b|कप|\bgh\b)/i.test(ascii) &&
       /\d+\s*(?:रोपे|रोपं|plants?)?$/i.test(ascii)
     ) {
       const hintLine = parseFollowChunk("", ascii, 0, {});
@@ -1152,10 +1163,13 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
   rest = stripped.text;
   // "GH Regular" / "GH" / "Regular RB" / "Regular" / "Mini Jumbo" stays a sowing-name hint; strip it from variety if another word precedes it.
   if (!nameHint) {
-    const hintRe = /\b((?:gh\s*)?(?:regular|reglar|रेग्युलर)(?:\s+rb)?|ghregular|gh|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old)\b/i;
+    const hintRe = /\b((?:gh\s*)?(?:regular|reglar|रेग्युलर)(?:\s+rb)?|ghregular|gh|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old)\b|(?:^|\s)(chh?ota\s*cup|छोटा\s*कप|cup|कप)(?=\s|$)/i;
     const hm = rest.match(hintRe);
     if (hm) {
-      nameHint = clean(hm[1]).replace(/\breglar\b/i, "regular").replace(/\bghregular\b/i, "gh regular");
+      const word = clean(hm[1] || hm[2]);
+      nameHint = /cup|कप/i.test(word)
+        ? "cup"
+        : word.replace(/\breglar\b/i, "regular").replace(/\bghregular\b/i, "gh regular");
       const withoutHint = clean(rest.replace(hintRe, " "));
       if (withoutHint) rest = withoutHint;
     }

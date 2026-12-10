@@ -20,6 +20,7 @@ import {
   parseLoadedMenuChoice,
   parseStockListQuery,
   parseSowingPickReply,
+  isCupSowingName,
   splitPlantVariety,
 } from "../services/hardeningWhatsappLoadParser.service.js";
 
@@ -119,6 +120,27 @@ test("splitPlantVariety Fresh hint", () => {
   assert.equal(r.plant, "टरबूज");
   assert.equal(r.variety, "प्रचंड");
   assert.equal(r.hint, "fresh");
+});
+
+test("cup, old, and fresh are sowing hints", () => {
+  const cup = splitPlantVariety("टरबूज प्रचंड cup");
+  assert.equal(cup.variety, "प्रचंड");
+  assert.equal(cup.hint, "cup");
+  assert.equal(splitPlantVariety("टरबूज प्रचंड छोटा कप").hint, "cup");
+  assert.equal(splitPlantVariety("टरबूज प्रचंड कप").hint, "cup");
+  assert.equal(splitPlantVariety("टरबूज प्रचंड old").hint, "old");
+  assert.equal(splitPlantVariety("टरबूज प्रचंड fresh").hint, "fresh");
+  assert.equal(isCupSowingName("छोटा कप"), true);
+  assert.equal(isCupSowingName("Old/June"), false);
+  assert.equal(isCupSowingName("Fresh"), false);
+
+  const text = `LOAD
+TID: 1479
+पन्हाळागड मधून 1000 रोपे टरबूज प्रचंड cup`;
+  const res = parseHardeningWhatsappMessage(text);
+  assert.equal(res.lines[0].nameHint, "cup");
+  assert.equal(res.lines[0].variety, "प्रचंड");
+  assert.equal(res.lines[0].qty, 1000);
 });
 
 test("banana line extracts Batch number", () => {

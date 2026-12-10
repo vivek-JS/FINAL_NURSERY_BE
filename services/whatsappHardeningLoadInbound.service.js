@@ -44,6 +44,7 @@ import {
   unloadForEdit,
   fmt,
 } from "./whatsappHardeningLoadApply.service.js";
+import { formatVarietyChangeAsk } from "./whatsappSlipChoiceText.js";
 import { maybeCreateBigReturnNotice } from "./whatsappReturnNotice.service.js";
 import { findDispatchActiveByIdOrTransport } from "./secondaryVehicleLoad.service.js";
 import { cancelDispatchAndRegenDc } from "./cancelDispatch.service.js";
@@ -161,6 +162,23 @@ function pinQuotedSlip(msg) {
 
 function clearSession(chatKey) {
   sessions.delete(chatKey);
+}
+
+/** Remember the गाडी भरा slip so a later "1" or "2" from that phone fills or changes sowing. */
+export function rememberSlipChoice(phones, data) {
+  for (const raw of phones || []) {
+    const digits = String(raw || "").replace(/\D/g, "");
+    const last10 = digits.slice(-10);
+    if (!last10) continue;
+    const jids = new Set([
+      `${digits}@s.whatsapp.net`,
+      `${digits}@c.us`,
+      `${last10}@s.whatsapp.net`,
+      `91${last10}@s.whatsapp.net`,
+      `91${last10}@c.us`,
+    ]);
+    for (const jid of jids) setSession(jid, data);
+  }
 }
 
 /** After a load: keep following a partial vehicle; drop the session once the vehicle is full. */
@@ -304,8 +322,13 @@ export async function handleHardeningLoadInboundMessage(msg) {
     return { handled: true, reason: "thread_reset" };
   }
 
-  // A quoted / tagged dispatch message selects that vehicle only.
-  pinQuotedSlip(msg);
+  // "1" / "2" on the गाडी भरा slip must keep that choice, even if the slip is quoted.
+  const keepSlipChoice =
+    (text === "1" || text === "2") && getSession(chatJid)?.type === "hardening_slip_choice";
+  if (!keepSlipChoice) {
+    // A quoted / tagged dispatch message selects that vehicle only.
+    pinQuotedSlip(msg);
+  }
 
   // रोपे रिटर्न group (or DM): short "return 1479 प्रचंड 2000" / driver-style line
   if (text && (isReturnGroup || !isGroup)) {
@@ -417,6 +440,13 @@ export async function handleHardeningLoadInboundMessage(msg) {
             dispatchId: opened.dispatchId,
             lines: opened.lines || [],
           });
+        } else if (opened.sowingAllowed) {
+          setSession(chatJid, {
+            type: "hardening_slip_choice",
+            transportId: opened.transportId,
+            dispatchId: opened.dispatchId,
+            varieties: opened.slipChoices || [],
+          });
         } else {
           setSession(chatJid, {
             type: "hardening_crate_follow",
@@ -457,7 +487,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
     const sessionNow = getSession(chatJid);
     const hasVehicleSession =
       sessionNow &&
-      ["hardening_crate_follow", "hardening_sowing_menu", "hardening_loaded_menu", "hardening_loaded_reduce", "hardening_last_ack", "hardening_ack_edit_pick", "hardening_plant_row_pick", "hardening_dispatch_qty_pick"].includes(
+      ["hardening_crate_follow", "hardening_sowing_menu", "hardening_loaded_menu", "hardening_loaded_reduce", "hardening_last_ack", "hardening_ack_edit_pick", "hardening_plant_row_pick", "hardening_dispatch_qty_pick", "hardening_slip_choice", "hardening_slip_variety_pick"].includes(
         sessionNow.type
       ) &&
       sessionNow.transportId;
@@ -719,7 +749,7 @@ async function handleCrateFollowText(msg, session, text) {
     return { handled: true, reason: "sowing_list" };
   }
 
-  if (session.type === "hardening_sowing_menu") {
+  if (session.type === "hardening_sowing_menu" && !/\d{1,2}[./-]\d{1,2}/.test(text)) {
     const pick = parseSowingPickReply(text);
     if (pick && (pick.mode === "single" || pick.mode === "multi")) {
       const picks = pick.mode === "single" ? [{ index: pick.index, qty: null }] : pick.picks;
@@ -866,6 +896,92 @@ async function handleSessionReply(msg, session, text) {
       await replyChat(msg, body);
     }
     return { handled: true, reason: index === 1 ? "cover_choice_typed" : "cover_choice_order" };
+  }
+
+  if (session.type === "hardening_slip_choice") {
+    if (text !== "1" && text !== "2") {
+      await replyChat(msg, "1 वरील sowing ने गाडी भरा\n2 sowing बदला");
+      return { handled: true, reason: "slip_choice_need_number" };
+    }
+    if (text === "1") {
+      const ready = (session.varieties || []).filter((row) => row.dateIso && row.qty > 0);
+      if (!ready.length) {
+        await replyChat(msg, "वरील sowing नाही.");
+        return { handled: true, reason: "slip_choice_no_sowing" };
+      }
+      try {
+        const applied = await applyCrateFollowLoad({
+          transportId: session.transportId,
+          lines: ready.map((row) => ({
+            plant: row.plant,
+            variety: row.variety,
+            picks: [{ kind: "date", dateIso: row.dateIso, qty: row.qty }],
+            coverChoice: "typed",
+          })),
+        });
+        setSessionAfterVehicleLoad(
+          chatJid,
+          {
+            ...applied,
+            transportId: applied.transportId || session.transportId,
+            dispatchId: applied.dispatchId || session.dispatchId || "",
+          },
+          session.transportId
+        );
+        await replyChat(msg, applied.reply);
+      } catch (err) {
+        await replyChat(msg, `❌ ${err?.message || err}`);
+      }
+      return { handled: true, reason: "slip_choice_fill" };
+    }
+    const varieties = session.varieties || [];
+    if (varieties.length > 1) {
+      setSession(chatJid, {
+        type: "hardening_slip_variety_pick",
+        transportId: session.transportId,
+        dispatchId: session.dispatchId || "",
+        varieties,
+      });
+      await replyChat(msg, formatVarietyChangeAsk(session.transportId, varieties));
+      return { handled: true, reason: "slip_choice_ask_variety" };
+    }
+    const only = varieties[0] || {};
+    const listed = await listDispatchActiveSowings({
+      transportId: session.transportId,
+      plant: only.plant || "",
+      variety: only.variety || "",
+    });
+    setSession(chatJid, {
+      type: "hardening_sowing_menu",
+      transportId: listed.transportId || session.transportId,
+      dispatchId: listed.dispatchId || session.dispatchId || "",
+      candidates: listed.candidates || [],
+    });
+    await replyChat(msg, listed.reply);
+    return { handled: true, reason: "slip_choice_change" };
+  }
+
+  if (session.type === "hardening_slip_variety_pick") {
+    const pick = parseSowingPickReply(text);
+    const index = pick?.mode === "single" ? pick.index : null;
+    const row = index ? (session.varieties || [])[index - 1] : null;
+    if (!row) {
+      await replyChat(msg, formatVarietyChangeAsk(session.transportId, session.varieties || []));
+      return { handled: true, reason: "slip_variety_need_number" };
+    }
+    const listed = await listDispatchActiveSowings({
+      transportId: session.transportId,
+      plant: row.plant || "",
+      variety: row.variety || "",
+    });
+    setSession(chatJid, {
+      type: "hardening_sowing_menu",
+      transportId: listed.transportId || session.transportId,
+      dispatchId: listed.dispatchId || session.dispatchId || "",
+      candidates: listed.candidates || [],
+    });
+    await replyChat(msg, listed.reply);
+    return { handled: true, reason: "slip_variety_picked" };
   }
 
   if (session.type === "hardening_plant_row_pick") {

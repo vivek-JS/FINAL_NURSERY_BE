@@ -7,6 +7,7 @@ import {
   piecesFromCrates,
   splitDispatchPlantLabel,
 } from "../services/hardeningWhatsappLoadParser.service.js";
+import { SLIP_SOWING_CHOICE_FOOTER, slipChoiceVarieties } from "../services/whatsappSlipChoiceText.js";
 import {
   getAdminNumbersFromEnv,
   sendWhatsAppMessage,
@@ -402,7 +403,20 @@ export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = 
           console.error("[adminDispatchWhatsApp] sowings", err?.message || err);
         }
       }
-      const body = buildAdminDispatchMessage(dispatch, { cancelled, sowingsByKey });
+      let body = buildAdminDispatchMessage(dispatch, { cancelled, sowingsByKey });
+      if (!cancelled) {
+        const varieties = slipChoiceVarieties(dispatch?.plantsDetails, sowingsByKey);
+        if (varieties.length) {
+          body = `${body}\n\n${SLIP_SOWING_CHOICE_FOOTER}`;
+          const { rememberSlipChoice } = await import("../services/whatsappHardeningLoadInbound.service.js");
+          rememberSlipChoice(targets, {
+            type: "hardening_slip_choice",
+            transportId: String(dispatch.transportId || ""),
+            dispatchId: String(dispatch._id || ""),
+            varieties,
+          });
+        }
+      }
       await Promise.all(targets.map((target) => sendSlip(target, body, [])));
     })().catch((err) => {
       reportWhatsAppTransportFailure(err, "admin-dispatch");
