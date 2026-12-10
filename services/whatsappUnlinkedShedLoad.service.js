@@ -2,13 +2,47 @@ import mongoose from "mongoose";
 import AppError from "../utility/appError.js";
 import WhatsAppUnlinkedShedLoad from "../models/whatsappUnlinkedShedLoad.model.js";
 import Order from "../models/order.model.js";
+import DispatchBatch from "../models/dispatchBatch.model.js";
+import PlantOutward from "../models/plantOutward.model.js";
 import { uploadVehicleLoadPhotoFiles } from "./vehicleLoadPhotos.service.js";
 import { ensureInstantPickupDispatch } from "./instantPickupDispatch.service.js";
-import { findDispatchActiveByIdOrTransport } from "./secondaryVehicleLoad.service.js";
+import {
+  findDispatchActiveByIdOrTransport,
+  pollyhouseMatchesFilter,
+} from "./secondaryVehicleLoad.service.js";
+import { batchNumbersMatch } from "./lagwadWhatsappSlipParser.service.js";
 import { completeInstantOrderFromUnlinked } from "./whatsappUnlinkedShedLoadComplete.service.js";
 
 function toQty(v) {
   return Math.max(0, Math.floor(Number(v) || 0));
+}
+
+async function validateBatchAndShedStock(batchNumber, shed) {
+  const bn = String(batchNumber || "").trim();
+  if (!bn || batchNumbersMatch(bn, "RB Mix")) return bn;
+  const batches = await DispatchBatch.find({ isActive: { $ne: false } })
+    .select("_id batchNumber")
+    .lean();
+  const matched = batches.filter((b) => batchNumbersMatch(b.batchNumber, bn));
+  if (!matched.length) {
+    throw new AppError(`Batch not found: ${bn}`, 400);
+  }
+  const canonical = matched[0].batchNumber || bn;
+  const sh = String(shed || "").trim();
+  if (sh) {
+    const po = await PlantOutward.findOne({ batchId: matched[0]._id })
+      .select("secondaryInward.pollyhouse secondaryInward.availableQuantity")
+      .lean();
+    const hasStock = (po?.secondaryInward || []).some(
+      (si) =>
+        (Number(si.availableQuantity) || 0) > 0 &&
+        pollyhouseMatchesFilter(si.pollyhouse, sh)
+    );
+    if (!hasStock) {
+      throw new AppError(`No available shed stock for batch ${canonical} at ${sh}`, 400);
+    }
+  }
+  return canonical;
 }
 
 /**
@@ -28,6 +62,7 @@ export async function createUnlinkedShedLoadFromWhatsapp({
   if (qty < 1 && plantsFromPicks < 1 && !line?.batchNumber && !picks.length) {
     throw new AppError("Unlinked load needs a plant quantity", 400);
   }
+  const validatedBatch = await validateBatchAndShedStock(line?.batchNumber, line?.shed);
   let photoUrls = [];
   if (Buffer.isBuffer(photoBuffer) && photoBuffer.length) {
     const uploaded = await uploadVehicleLoadPhotoFiles([
@@ -42,7 +77,7 @@ export async function createUnlinkedShedLoadFromWhatsapp({
   const doc = await WhatsAppUnlinkedShedLoad.create({
     status: "unlinked",
     shed: String(line?.shed || "").trim(),
-    batchNumber: String(line?.batchNumber || "").trim(),
+    batchNumber: validatedBatch || String(line?.batchNumber || "").trim(),
     sowingDate,
     plant: String(line?.plant || "").trim(),
     variety: String(line?.variety || "").trim(),
