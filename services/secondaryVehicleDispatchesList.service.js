@@ -224,7 +224,7 @@ function mapDispatchItem(d, loadedMap, plantCmsById, sowingAllowedByPlant, order
     let cratePieces = 0;
     let packFromCrates = 0;
     const crates = (p.crates || []).map((c) => {
-      const tray = d.isInstantPickup ? trayById?.get(String(c.cavity)) : null;
+      const tray = trayById?.get(String(c.cavity)) || null;
       const mapped = mapCrateForShedList(crateRowFromTray(c, tray));
       if (!mapped) return null;
       cratePieces += mapped.crateCount;
@@ -273,7 +273,7 @@ function mapDispatchItem(d, loadedMap, plantCmsById, sowingAllowedByPlant, order
     const label = orderLabelById.get(oid);
     let lineCratePieces = 0;
     const crates = (row.crates || []).map((c) => {
-      const tray = d.isInstantPickup ? trayById?.get(String(c.cavity)) : null;
+      const tray = trayById?.get(String(c.cavity)) || null;
       const mapped = mapCrateForShedList(crateRowFromTray(c, tray));
       if (!mapped) return null;
       lineCratePieces += mapped.crateCount;
@@ -625,19 +625,16 @@ export async function listSecondaryVehicleDispatches({
       if (p.plantId && mongoose.isValidObjectId(String(p.plantId))) {
         plantIdSet.add(String(p.plantId));
       }
-      if (!d.isInstantPickup) continue;
       for (const c of p.crates || []) {
         if (c?.cavity && mongoose.isValidObjectId(String(c.cavity))) {
           trayIdSet.add(String(c.cavity));
         }
       }
     }
-    if (d.isInstantPickup) {
-      for (const ord of d.orderDispatchDetails || []) {
-        for (const c of ord.crates || []) {
-          if (c?.cavity && mongoose.isValidObjectId(String(c.cavity))) {
-            trayIdSet.add(String(c.cavity));
-          }
+    for (const ord of d.orderDispatchDetails || []) {
+      for (const c of ord.crates || []) {
+        if (c?.cavity && mongoose.isValidObjectId(String(c.cavity))) {
+          trayIdSet.add(String(c.cavity));
         }
       }
     }

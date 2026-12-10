@@ -53,6 +53,9 @@ test("splitTrayCrates: 126 cavity with 1 tray per crate is not one crate per pla
   const banana = splitTrayCrates(248, 8, 3);
   assert.equal(banana.crateCount, 11);
   assert.notEqual(banana.crateCount, 83);
+  const papaya = splitTrayCrates(270, 45, 45);
+  assert.equal(papaya.crateCount, 6);
+  assert.deepEqual(papaya.crateDetails, [{ crateCount: 6, plantCount: 270 }]);
 });
 
 test("buildInstantPickupDispatch: one row per plant with crate target from the tray", () => {

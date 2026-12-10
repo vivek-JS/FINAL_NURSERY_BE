@@ -27,6 +27,7 @@ import {
 } from "./whatsappSlipChoiceText.js";
 import Dispatch from "../models/dispatch.model.js";
 import DispatchBatch from "../models/dispatchBatch.model.js";
+import { cratePiecesForSlip, trayMapForCrateRows } from "./instantPickupDispatch.service.js";
 import PlantOutward from "../models/plantOutward.model.js";
 import {
   computeSecondaryDispatchEligibility,
@@ -248,6 +249,7 @@ export async function replyDispatchVarietyCrates(transportId) {
   }
 
   const sowingsByKey = await linkedSowingsByVarietyForDispatch(dispatchDoc).catch(() => new Map());
+  const trayById = await trayMapForCrateRows(details.map((row) => row.crates));
   const grouped = new Map();
   for (const row of details) {
     const cms = byId.get(String(row.plantId || ""));
@@ -257,7 +259,7 @@ export async function replyDispatchVarietyCrates(transportId) {
     const variety = st?.name || split.variety || "";
     const key = `${plant}\0${variety}`;
     const idKey = `${String(row.plantId || "").trim()}\0${String(row.subTypeId || "").trim()}`;
-    const pieces = piecesFromCrates(row.crates);
+    const pieces = cratePiecesForSlip(row.crates, trayById);
     if (!pieces.length) {
       const plantsOnly = Number(row.totalPlants ?? row.quantity) || 0;
       if (plantsOnly > 0) pieces.push({ cavityName: "", crates: 0, plants: plantsOnly });

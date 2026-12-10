@@ -41,6 +41,18 @@ test("exact full crates 1260 @ 126 free=1 → pack 1270", () => {
   ]);
 });
 
+test("45 cavity saved with numberPerCrate 45 is 45 plants per crate", () => {
+  const p = packFromOrder({
+    orderQty: 270,
+    cavitySize: 45,
+    numberPerCrate: 45,
+    freePlantsPerCrate: 0,
+  });
+  assert.equal(p.crateCount, 6);
+  assert.equal(p.plantCount, 270);
+  assert.deepEqual(p.crateDetails, [{ crateCount: 6, plantCount: 270 }]);
+});
+
 test("free=0 unchanged from order qty", () => {
   const p = packFromOrder({
     orderQty: 1500,

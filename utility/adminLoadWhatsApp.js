@@ -8,6 +8,7 @@ import {
   splitDispatchPlantLabel,
 } from "../services/hardeningWhatsappLoadParser.service.js";
 import { SLIP_SOWING_CHOICE_FOOTER, slipChoiceVarieties } from "../services/whatsappSlipChoiceText.js";
+import { cratePiecesForSlip, trayMapForCrateRows } from "../services/instantPickupDispatch.service.js";
 import {
   getAdminNumbersFromEnv,
   sendWhatsAppMessage,
@@ -348,7 +349,7 @@ export async function linkedSowingsByVarietyForDispatch(dispatch) {
 }
 
 /** Vehicle, number, crates and plants for the admin WhatsApp. */
-export function buildAdminDispatchMessage(dispatch, { cancelled = false, sowingsByKey = null } = {}) {
+export function buildAdminDispatchMessage(dispatch, { cancelled = false, sowingsByKey = null, trayById = null } = {}) {
   const grouped = new Map();
   for (const row of dispatch?.plantsDetails || []) {
     const split = splitDispatchPlantLabel(row?.name);
@@ -356,7 +357,7 @@ export function buildAdminDispatchMessage(dispatch, { cancelled = false, sowings
     const variety = split.variety || String(row?.name || "").trim();
     const key = `${plant}\0${variety}`;
     const idKey = `${String(row?.plantId || "").trim()}\0${String(row?.subTypeId || "").trim()}`;
-    const pieces = piecesFromCrates(row?.crates);
+    const pieces = cratePiecesForSlip(row?.crates, trayById);
     if (!pieces.length) {
       const plants = Number(row?.totalPlants ?? row?.quantity) || 0;
       if (plants > 0) pieces.push({ cavityName: "", crates: 0, plants });
@@ -412,7 +413,10 @@ export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = 
           console.error("[adminDispatchWhatsApp] sowings", err?.message || err);
         }
       }
-      let body = buildAdminDispatchMessage(dispatch, { cancelled, sowingsByKey });
+      const trayById = await trayMapForCrateRows(
+        (dispatch?.plantsDetails || []).map((row) => row?.crates)
+      );
+      let body = buildAdminDispatchMessage(dispatch, { cancelled, sowingsByKey, trayById });
       if (!cancelled) {
         const varieties = slipChoiceVarieties(dispatch?.plantsDetails, sowingsByKey);
         if (varieties.length) {

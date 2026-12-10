@@ -7,6 +7,19 @@
  * Pass 2: breakdown(orderQty + bonus) → final crateDetails
  */
 
+/**
+ * Trays packed in one crate.
+ * A tray saved as "45 Cavity" with numberPerCrate 45 stored the cell count in both fields.
+ * That is one tray per crate, not 45 trays (45×45 = 2,025 plants).
+ */
+export function traysPerCrate(cavitySize, numberPerCrate) {
+  const cavity = Math.max(0, Math.floor(Number(cavitySize) || 0));
+  let per = Math.max(0, Math.floor(Number(numberPerCrate) || 0));
+  if (per < 1) per = 1;
+  if (cavity > 1 && per === cavity) return 1;
+  return per;
+}
+
 export function breakdownCrates(qty, traySize, traysPerCrate) {
   const quantity = Math.max(0, Number(qty) || 0);
   const cavity = Math.max(0, Number(traySize) || 0);
@@ -67,12 +80,12 @@ export function packFromOrder({
   const qty = Math.max(0, Number(orderQty) || 0);
   const free = Math.max(0, Number(freePlantsPerCrate) || 0);
   const traySize = Number(cavitySize) || 0;
-  const traysPerCrate = Number(numberPerCrate) || 0;
+  const perCrate = traysPerCrate(traySize, numberPerCrate);
 
-  const pass1 = breakdownCrates(qty, traySize, traysPerCrate);
+  const pass1 = breakdownCrates(qty, traySize, perCrate);
   const bonus = pass1.fullCrates * free;
   const packQty = qty + bonus;
-  const pass2 = breakdownCrates(packQty, traySize, traysPerCrate);
+  const pass2 = breakdownCrates(packQty, traySize, perCrate);
   const crateDetails = pass2.crateDetails;
   const crateCount = crateDetails.reduce(
     (s, r) => s + Number(r.crateCount || 0),

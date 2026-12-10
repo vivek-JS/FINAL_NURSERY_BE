@@ -3,6 +3,8 @@ import Dispatch from "../models/dispatch.model.js";
 import Tray from "../models/tray.model.js";
 import PlantCms from "../models/plantCms.model.js";
 import Order from "../models/order.model.js";
+import { traysPerCrate } from "../utility/packCratesFromOrder.js";
+import { piecesFromCrates } from "./hardeningWhatsappLoadParser.service.js";
 
 export const INSTANT_PICKUP_DRIVER = "शेतकरी स्वतः";
 export const INSTANT_PICKUP_VEHICLE = "Farmer pickup";
@@ -28,7 +30,7 @@ const oid = (v) => (v ? String(v?._id ?? v) : "");
 export function splitTrayCrates(plants, cavitySize, numberPerCrate) {
   const quantity = Math.max(0, Math.floor(Number(plants) || 0));
   const cavity = Math.max(0, Math.floor(Number(cavitySize) || 0));
-  const per = Math.max(0, Math.floor(Number(numberPerCrate) || 0));
+  const per = traysPerCrate(cavity, numberPerCrate);
   if (quantity < 1 || cavity < 1 || per < 1) {
     return {
       crateCount: 0,
@@ -55,6 +57,53 @@ export function splitTrayCrates(plants, cavitySize, numberPerCrate) {
     cavitySize: cavity,
     numberPerCrate: per,
   };
+}
+
+function plantsOnStoredCrate(crate) {
+  const details = Array.isArray(crate?.crateDetails) ? crate.crateDetails : [];
+  const fromDetails = details.reduce((sum, row) => sum + (Number(row?.plantCount) || 0), 0);
+  if (fromDetails > 0) return fromDetails;
+  return Math.max(0, Number(crate?.plantCount) || 0);
+}
+
+/** Crate lines for WhatsApp and the collection slip, using the tray rate. */
+export function cratePiecesForSlip(crates, trayById) {
+  const out = [];
+  for (const crate of crates || []) {
+    const tray = trayById?.get?.(String(crate?.cavity || ""));
+    const plants = plantsOnStoredCrate(crate);
+    if (tray && plants > 0) {
+      const split = splitTrayCrates(plants, tray.cavity, tray.numberPerCrate);
+      const name = String(crate?.cavityName || tray.name || "").trim();
+      if (split.crateDetails.length) {
+        for (const row of split.crateDetails) {
+          out.push({
+            cavityName: name,
+            crates: Number(row.crateCount) || 0,
+            plants: Number(row.plantCount) || 0,
+          });
+        }
+        continue;
+      }
+    }
+    out.push(...piecesFromCrates([crate]));
+  }
+  return out;
+}
+
+export async function trayMapForCrateRows(crateLists) {
+  const ids = new Set();
+  for (const crates of crateLists || []) {
+    for (const crate of crates || []) {
+      const id = String(crate?.cavity || "");
+      if (mongoose.isValidObjectId(id)) ids.add(id);
+    }
+  }
+  if (!ids.size) return new Map();
+  const trays = await Tray.find({ _id: { $in: [...ids] } })
+    .select("_id name cavity numberPerCrate")
+    .lean();
+  return new Map(trays.map((tray) => [String(tray._id), tray]));
 }
 
 /** One entry per plant/subtype the farmer takes (multi-line instant orders have several). */
