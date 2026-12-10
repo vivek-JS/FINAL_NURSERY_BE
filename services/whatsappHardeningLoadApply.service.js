@@ -722,7 +722,7 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
   const batchNotOnVehicle =
     !anyOk && notes.some((note) => /is not on this vehicle/i.test(String(note || "")));
   return {
-    reply: loadReplyWithPhotoAsk(dispatchDoc.transportId, notes, { askPhoto: anyOk && !fullyLoaded }),
+    reply: loadReplyWithPhotoAsk(dispatchDoc.transportId, notes, { askPhoto: anyOk }),
     fullyLoaded,
     batchNotOnVehicle,
     transportId: String(dispatchDoc.transportId || transportId || ""),
@@ -1100,7 +1100,7 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
   }
   return {
     reply: loadReplyWithPhotoAsk(dispatchDoc.transportId, notes, {
-      askPhoto: notes.some((note) => note.startsWith("✅")) && !fullyLoaded,
+      askPhoto: notes.some((note) => note.startsWith("✅")),
     }),
     fullyLoaded,
     transportId: String(dispatchDoc.transportId || transportId || ""),

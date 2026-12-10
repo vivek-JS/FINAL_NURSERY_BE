@@ -176,6 +176,15 @@ function setSessionAfterVehicleLoad(chatJid, applied, fallbackTransportId = "") 
     return "plant_row_pick";
   }
   if (applied?.fullyLoaded) {
+    const tid = applied?.transportId || fallbackTransportId;
+    if (tid) {
+      setSession(chatJid, {
+        type: "hardening_photo_only",
+        transportId: tid,
+        dispatchId: applied?.dispatchId || "",
+      });
+      return "photo_only";
+    }
     clearSession(chatJid);
     return "cleared_full";
   }
@@ -316,7 +325,8 @@ export async function handleHardeningLoadInboundMessage(msg) {
     (sessionEarly?.type === "hardening_crate_follow" ||
       sessionEarly?.type === "hardening_sowing_menu" ||
       sessionEarly?.type === "hardening_loaded_menu" ||
-      sessionEarly?.type === "hardening_loaded_reduce")
+      sessionEarly?.type === "hardening_loaded_reduce" ||
+      (sessionEarly?.type === "hardening_photo_only" && !text))
   ) {
     if (text) await handleCrateFollowText(msg, sessionEarly, text);
     try {
@@ -325,6 +335,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
         transportId: sessionEarly.transportId,
         buffer: media?.buffer,
       });
+      if (sessionEarly?.type === "hardening_photo_only") clearSession(chatJid);
       await replyChat(msg, saved.reply);
     } catch (err) {
       await replyChat(msg, `❌ Photo not saved. ${err?.message || err}`);
