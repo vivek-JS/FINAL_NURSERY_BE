@@ -54,6 +54,13 @@ import {
 
 const toQty = (v) => Math.max(0, Math.floor(Number(v) || 0));
 const idStr = (v) => (v == null || v === "" ? "" : String(v?._id ?? v));
+/** ObjectId hex. Prefer toHexString — an ObjectId's own `_id` is another ObjectId. */
+const hexId = (v) => {
+  if (v == null || v === "") return "";
+  if (typeof v.toHexString === "function") return v.toHexString();
+  const nested = v._id && typeof v._id.toHexString === "function" ? v._id.toHexString() : String(v);
+  return /^[a-fA-F0-9]{24}$/.test(nested) ? nested : "";
+};
 
 /**
  * Excess uses the sowing-grid cover (order.sowingCoverSources), not the batch stamp.
@@ -1842,9 +1849,10 @@ export async function restoreSowBatchDispatch({
 }) {
   const qty = toQty(plants);
   if (qty < 1) return { restored: 0 };
-  const batchId = idStr(outward.sowingBatchId);
+  const batchId = hexId(outward.sowingBatchId);
+  const orderId = hexId(outward.linkedOrderId);
   const slotTaken = toQty(outward.sowAvailableDec) + toQty(outward.sowReservedDec);
-  const slotId = idStr(outward.sowReadySlotId);
+  const slotId = hexId(outward.sowReadySlotId);
   if (slotTaken > 0 && slotId) {
     const plantSlot = await PlantSlot.findOne({ "subtypeSlots.slots._id": slotId }).session(session || null);
     let slot = null;
@@ -1875,23 +1883,40 @@ export async function restoreSowBatchDispatch({
     }
   }
 
-  if (!batchId) return { restored: qty, batchId: "" };
-  const entry = await SowingEntry.findOne({ sourceBatchId: batchId })
-    .select(
-      "dispatchedPlants dispatchedOrders plantsSowed bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve isIrrelevant"
-    )
-    .session(session || null)
-    .lean();
-  if (!entry) return { restored: qty, batchId, skipped: "entry_not_found" };
+  const entrySelect =
+    "dispatchedPlants dispatchedOrders plantsSowed destroyedPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve isIrrelevant";
+  let entry = batchId
+    ? await SowingEntry.findOne({ sourceBatchId: new mongoose.Types.ObjectId(batchId) })
+        .select(entrySelect)
+        .session(session || null)
+        .lean()
+    : null;
+  if (!entry && orderId) {
+    const matches = await SowingEntry.find({
+      dispatchedOrders: {
+        $elemMatch: { orderId: new mongoose.Types.ObjectId(orderId), plants: { $gte: qty } },
+      },
+    })
+      .select(entrySelect)
+      .session(session || null)
+      .lean();
+    if (matches.length === 1) entry = matches[0];
+  }
+  if (!entry) {
+    throw new AppError(
+      `Sowing not adjusted for returned order ${orderId || "?"} batch ${batchId || "?"}`,
+      409
+    );
+  }
   const nextOut = Math.max(0, Math.floor(Number(entry.dispatchedPlants) || 0) - qty);
   await SowingEntry.updateOne(
-    { sourceBatchId: entry.sourceBatchId },
+    { _id: entry._id },
     {
       $set: {
         dispatchedPlants: nextOut,
         remainingPlants: Math.max(0, sellablePlantsOf(entry) - nextOut),
         dispatchedOrders: applyDispatchOrderPlants(entry.dispatchedOrders, [
-          { orderId: outward.linkedOrderId, plants: -qty },
+          { orderId: orderId || outward.linkedOrderId, plants: -qty },
         ]),
       },
     },

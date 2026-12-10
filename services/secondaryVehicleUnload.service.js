@@ -214,7 +214,16 @@ async function executeOneSecondaryUnloadLine({
 
   /** Papaya / sowingAllowed: restore the sowing batch even when the ready slot id was not stored. */
   if (isSowReady) {
-    const hasSowingBatch = Boolean(outward.sowingBatchId);
+    const sowOutward = {
+      _id: outward._id,
+      sowingBatchId: outward.sowingBatchId,
+      sowBucket: outward.sowBucket,
+      sowAvailableDec: outward.sowAvailableDec,
+      sowReservedDec: outward.sowReservedDec,
+      sowReadySlotId: outward.sowReadySlotId,
+      linkedOrderId: outward.linkedOrderId,
+    };
+    const hasSowingBatch = Boolean(sowOutward.sowingBatchId);
     if (!sowReadySlotId && !hasSowingBatch) {
       throw new AppError("Sow-ready outward missing sowReadySlotId", 400);
     }
@@ -247,49 +256,42 @@ async function executeOneSecondaryUnloadLine({
     }
 
     let slotRestore = 0;
-    try {
-      if (outward.sowBucket || outward.sowingBatchId) {
-        const restoreResult = await restoreSowBatchDispatch({
-          session,
-          outward,
-          plants: unloadQty,
-          dispatchId: linkedDispatchDoc._id,
-          performedBy,
-        });
-        slotRestore = restoreResult?.restored ?? 0;
-        if (!fullUnload && restoreResult?.restored) {
-          await PlantOutward.updateOne(
-            { batchId, "secondaryOutward._id": secondaryOutwardId },
-            {
-              $set: {
-                "secondaryOutward.$.sowAvailableDec": Math.max(
-                  0,
-                  (Number(outward.sowAvailableDec) || 0) - restoreResult.fromAvail
-                ),
-                "secondaryOutward.$.sowReservedDec": Math.max(
-                  0,
-                  (Number(outward.sowReservedDec) || 0) - restoreResult.fromReserved
-                ),
-              },
+    if (sowOutward.sowBucket || sowOutward.sowingBatchId) {
+      const restoreResult = await restoreSowBatchDispatch({
+        session,
+        outward: sowOutward,
+        plants: unloadQty,
+        dispatchId: linkedDispatchDoc._id,
+        performedBy,
+      });
+      slotRestore = restoreResult?.restored ?? 0;
+      if (!fullUnload && restoreResult?.restored) {
+        await PlantOutward.updateOne(
+          { batchId, "secondaryOutward._id": secondaryOutwardId },
+          {
+            $set: {
+              "secondaryOutward.$.sowAvailableDec": Math.max(
+                0,
+                (Number(sowOutward.sowAvailableDec) || 0) - restoreResult.fromAvail
+              ),
+              "secondaryOutward.$.sowReservedDec": Math.max(
+                0,
+                (Number(sowOutward.sowReservedDec) || 0) - restoreResult.fromReserved
+              ),
             },
-            { session }
-          );
-        }
-      } else {
-        const restoreResult = await restoreSowReadySlotAvailable({
-          session,
-          slotId: sowReadySlotId,
-          quantity: unloadQty,
-          performedBy,
-          remark: `Sow-ready vehicle unload (+${unloadQty})`,
-        });
-        slotRestore = restoreResult?.restored ?? 0;
+          },
+          { session }
+        );
       }
-    } catch (slotErr) {
-      console.warn(
-        "[secondaryVehicleUnload] sow-ready slot restore:",
-        slotErr?.message || slotErr
-      );
+    } else {
+      const restoreResult = await restoreSowReadySlotAvailable({
+        session,
+        slotId: sowReadySlotId,
+        quantity: unloadQty,
+        performedBy,
+        remark: `Sow-ready vehicle unload (+${unloadQty})`,
+      });
+      slotRestore = restoreResult?.restored ?? 0;
     }
 
     return {
