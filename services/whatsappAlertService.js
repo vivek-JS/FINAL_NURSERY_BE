@@ -914,7 +914,12 @@ export async function sendDispatchAlert(data = {}) {
       lines.push("📦 Linked agri pending (link in next msg)");
     }
 
-    await alertAdmins(lines.join("\n"));
+    const msg = lines.join("\n");
+    await alertAdmins(msg);
+    const admins = getAdminNumbersFromEnv().map((n) => String(n).replace(/\D/g, "").slice(-10));
+    if (!admins.includes("9595996452")) {
+      await sendWhatsAppMessage("9595996452", msg).catch(() => {});
+    }
   } catch (err) {
     console.error("[WhatsApp Alert] sendDispatchAlert error:", err?.message || err);
   }
