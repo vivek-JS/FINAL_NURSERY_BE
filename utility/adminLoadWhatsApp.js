@@ -372,8 +372,20 @@ export function buildAdminDispatchMessage(dispatch, { cancelled = false, sowings
     .join("\n");
 }
 
+const EXTRA_DISPATCH_FLOW_NUMBERS = ["9595996452"];
+
 function adminNumberTargets() {
-  return getAdminNumbersFromEnv().filter((target) => !isGroupJid(target));
+  const seen = new Set();
+  const list = [];
+  for (const raw of [...getAdminNumbersFromEnv(), ...EXTRA_DISPATCH_FLOW_NUMBERS]) {
+    const target = String(raw || "").trim();
+    if (!target || isGroupJid(target)) continue;
+    const key = target.replace(/\D/g, "").slice(-10) || target;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push(target);
+  }
+  return list;
 }
 
 /** After create or cancel, tell the admin numbers. Never throws. */
@@ -399,15 +411,15 @@ export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = 
   });
 }
 
-/** Test recipient only. The load group stays quiet until this is opened up. */
-const LOAD_SLIP_TEST_NUMBER = "7588686453";
+/** Test recipients only. The load group stays quiet until this is opened up. */
+const LOAD_SLIP_TEST_NUMBERS = ["7588686453", "9595996452"];
 
-/** Load slip to the test admin number. Never the group. Never throws. */
+/** Load slip to the test admin numbers. Never the group. Never throws. */
 export function scheduleAdminLoadWhatsApp(
   dispatch,
   { plants = 0, detail = "", photos = [] } = {}
 ) {
-  const targets = [LOAD_SLIP_TEST_NUMBER];
+  const targets = LOAD_SLIP_TEST_NUMBERS;
   if (!targets.length) return;
   const images = photos.map(imageOf).filter(Boolean);
   setImmediate(() => {
