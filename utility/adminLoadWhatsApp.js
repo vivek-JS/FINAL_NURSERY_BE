@@ -1,5 +1,6 @@
 import Order from "../models/order.model.js";
 import Dispatch from "../models/dispatch.model.js";
+import SowingEntry from "../models/sowingEntry.model.js";
 import {
   formatVarietyBlock,
   formatVarietyCratesReply,
@@ -247,22 +248,114 @@ async function sendSlip(number, body, images) {
   return first;
 }
 
+function shortSowDate(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const dmy = s.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if (dmy) return `${dmy[1]}/${dmy[2]}`;
+  const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (ymd) return `${ymd[3]}/${ymd[2]}`;
+  return s;
+}
+
+/**
+ * Map of `${plantId}\0${subtypeId}` -> [{ label, plants }] from orders' sowingCoverSources
+ * (or sowingDoneRequestId fallback) on this dispatch. Multiple sowings stay separate.
+ */
+export async function linkedSowingsByVarietyForDispatch(dispatch) {
+  const out = new Map();
+  const ids = [
+    ...(dispatch?.orderIds || []),
+    ...(dispatch?.orderDispatchDetails || []).map((row) => row?.orderId),
+  ]
+    .map((id) => String(id || "").trim())
+    .filter(Boolean);
+  if (!ids.length) return out;
+
+  const orders = await Order.find({ _id: { $in: ids } })
+    .select("plantName plantSubtype numberOfPlants additionalPlants sowingCoverSources sowingCoverReversedAt sowingDoneRequestId")
+    .lean();
+
+  const missingReqIds = new Set();
+  for (const o of orders) {
+    const hasCovers =
+      !o?.sowingCoverReversedAt &&
+      Array.isArray(o?.sowingCoverSources) &&
+      o.sowingCoverSources.length > 0;
+    if (!hasCovers && o?.sowingDoneRequestId) {
+      missingReqIds.add(String(o.sowingDoneRequestId));
+    }
+  }
+  const entryByReqId = new Map();
+  if (missingReqIds.size) {
+    const entries = await SowingEntry.find({ sowingRequestId: { $in: [...missingReqIds] } })
+      .select("sowingRequestId sowingDate requestNumber shedName")
+      .lean();
+    for (const e of entries) {
+      entryByReqId.set(String(e.sowingRequestId), e);
+    }
+  }
+
+  const addEntry = (key, label, plants) => {
+    const cleanLabel = String(label || "").trim();
+    const qty = Math.max(0, Math.floor(Number(plants) || 0));
+    if (!cleanLabel) return;
+    const byLabel = out.get(key) || new Map();
+    byLabel.set(cleanLabel, (byLabel.get(cleanLabel) || 0) + qty);
+    out.set(key, byLabel);
+  };
+
+  for (const o of orders) {
+    const plantId = String(o?.plantName || "").trim();
+    const subId = String(o?.plantSubtype || "").trim();
+    const key = `${plantId}\0${subId}`;
+    const covers = o?.sowingCoverReversedAt ? [] : o?.sowingCoverSources || [];
+    if (covers.length) {
+      for (const src of covers) {
+        const dt = shortSowDate(src?.sowingDate);
+        const req = String(src?.requestNumber || "").trim();
+        const label = dt && req ? `${dt} (${req})` : dt || req || "Sowing";
+        addEntry(key, label, src?.plants);
+      }
+    } else if (o?.sowingDoneRequestId) {
+      const e = entryByReqId.get(String(o.sowingDoneRequestId));
+      const dt = shortSowDate(e?.sowingDate);
+      const req = String(e?.requestNumber || "").trim();
+      const label = dt && req ? `${dt} (${req})` : dt || req;
+      const qty = (Number(o?.numberOfPlants) || 0) + (Number(o?.additionalPlants) || 0);
+      if (label) addEntry(key, label, qty);
+    }
+  }
+
+  const result = new Map();
+  for (const [key, byLabel] of out.entries()) {
+    result.set(
+      key,
+      [...byLabel.entries()].map(([label, plants]) => ({ label, plants }))
+    );
+  }
+  return result;
+}
+
 /** Vehicle, number, crates and plants for the admin WhatsApp. */
-export function buildAdminDispatchMessage(dispatch, { cancelled = false } = {}) {
+export function buildAdminDispatchMessage(dispatch, { cancelled = false, sowingsByKey = null } = {}) {
   const grouped = new Map();
   for (const row of dispatch?.plantsDetails || []) {
     const split = splitDispatchPlantLabel(row?.name);
     const plant = split.plant || "";
     const variety = split.variety || String(row?.name || "").trim();
     const key = `${plant}\0${variety}`;
+    const idKey = `${String(row?.plantId || "").trim()}\0${String(row?.subTypeId || "").trim()}`;
     const pieces = piecesFromCrates(row?.crates);
     if (!pieces.length) {
       const plants = Number(row?.totalPlants ?? row?.quantity) || 0;
       if (plants > 0) pieces.push({ cavityName: "", crates: 0, plants });
     }
     if (!pieces.length) continue;
-    const cur = grouped.get(key) || { plant, variety, pieces: [] };
+    const cur = grouped.get(key) || { plant, variety, pieces: [], sowings: [] };
     cur.pieces.push(...pieces);
+    const linked = sowingsByKey instanceof Map ? sowingsByKey.get(idKey) : null;
+    if (linked?.length && !cur.sowings.length) cur.sowings = linked;
     grouped.set(key, cur);
   }
   const slip = formatVarietyCratesReply(dispatch?.transportId || "", [...grouped.values()], {
@@ -287,9 +380,19 @@ function adminNumberTargets() {
 export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = {}) {
   const targets = adminNumberTargets();
   if (!targets.length || !dispatch) return;
-  const body = buildAdminDispatchMessage(dispatch, { cancelled });
   setImmediate(() => {
-    void Promise.all(targets.map((target) => sendSlip(target, body, []))).catch((err) => {
+    void (async () => {
+      let sowingsByKey = null;
+      if (!cancelled) {
+        try {
+          sowingsByKey = await linkedSowingsByVarietyForDispatch(dispatch);
+        } catch (err) {
+          console.error("[adminDispatchWhatsApp] sowings", err?.message || err);
+        }
+      }
+      const body = buildAdminDispatchMessage(dispatch, { cancelled, sowingsByKey });
+      await Promise.all(targets.map((target) => sendSlip(target, body, [])));
+    })().catch((err) => {
       reportWhatsAppTransportFailure(err, "admin-dispatch");
       console.error("[adminDispatchWhatsApp]", err?.message || err);
     });

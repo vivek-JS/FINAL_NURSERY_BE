@@ -549,11 +549,23 @@ export function summarizeVarietyCrates(pieces) {
   };
 }
 
+function formatLinkedSowingsLines(sowings) {
+  const list = Array.isArray(sowings) ? sowings.filter((s) => s && (s.label || s.plants > 0)) : [];
+  if (!list.length) return [];
+  const fmtItem = (s) => {
+    const label = String(s.label || "Sowing").trim();
+    const qty = Number(s.plants) || 0;
+    return qty > 0 ? `${label} — ${fmtCount(qty)}` : label;
+  };
+  if (list.length === 1) return [`Sowing: ${fmtItem(list[0])}`];
+  return ["Sowing:", ...list.map((s) => `• ${fmtItem(s)}`)];
+}
+
 /**
- * Variety-wise reply: full crates, loose plants, total crates.
- * rows: [{ plant, variety, pieces: [{ cavityName, crates, plants }] }]
+ * Variety-wise reply: full crates, loose plants, total crates, optional linked sowings.
+ * rows: [{ plant, variety, pieces: [{ cavityName, crates, plants }], sowings?: [{ label, plants }] }]
  */
-export function formatVarietyBlock(plant, variety, pieces) {
+export function formatVarietyBlock(plant, variety, pieces, sowings = []) {
   const summary = summarizeVarietyCrates(pieces);
   if (summary.totalCrates < 1 && summary.loosePlants < 1) return "";
   const label = [plant, variety].filter(Boolean).join(" · ") || "Variety";
@@ -563,6 +575,7 @@ export function formatVarietyBlock(plant, variety, pieces) {
     `${fmtCount(summary.loosePlants)} loose plants`,
     waBold(`Total ${fmtCount(summary.totalCrates)} ${crateWord(summary.totalCrates)}`),
     summary.totalPlants > 0 ? waBold(`${fmtCount(summary.totalPlants)} plants`) : "",
+    ...formatLinkedSowingsLines(sowings),
   ]
     .filter(Boolean)
     .join("\n");
@@ -583,7 +596,7 @@ export function formatVarietyCratesReply(transportId, rows, { vehicleNumber = ""
   let grandPlants = 0;
   let shown = 0;
   for (const row of list) {
-    const block = formatVarietyBlock(row.plant, row.variety, row.pieces);
+    const block = formatVarietyBlock(row.plant, row.variety, row.pieces, row.sowings);
     if (!block) continue;
     shown += 1;
     lines.push("");

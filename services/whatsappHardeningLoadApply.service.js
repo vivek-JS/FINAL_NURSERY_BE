@@ -40,7 +40,10 @@ import { returnPlantsFromVehicle } from "./secondaryVehicleReturn.service.js";
 import { closeSowingStock } from "../modules/sowingEntries/closeSowingStock.service.js";
 import { alertAdmins } from "./whatsappAlertService.js";
 import { appendVehicleLoadPhotos } from "./vehicleLoadPhotos.service.js";
-import { scheduleAdminLoadWhatsApp } from "../utility/adminLoadWhatsApp.js";
+import {
+  linkedSowingsByVarietyForDispatch,
+  scheduleAdminLoadWhatsApp,
+} from "../utility/adminLoadWhatsApp.js";
 
 const PLANT_ALIASES = [
   { key: "watermelon", words: ["watermelon", "tarbuj", "tarbooj", "tarbuja", "टरबूज", "टरबुज", "तरबूज", "तर्बूज", "कलिंगड"] },
@@ -223,6 +226,7 @@ export async function replyDispatchVarietyCrates(transportId) {
     };
   }
 
+  const sowingsByKey = await linkedSowingsByVarietyForDispatch(dispatchDoc).catch(() => new Map());
   const grouped = new Map();
   for (const row of details) {
     const cms = byId.get(String(row.plantId || ""));
@@ -231,14 +235,17 @@ export async function replyDispatchVarietyCrates(transportId) {
     const plant = cms?.name || split.plant || "";
     const variety = st?.name || split.variety || "";
     const key = `${plant}\0${variety}`;
+    const idKey = `${String(row.plantId || "").trim()}\0${String(row.subTypeId || "").trim()}`;
     const pieces = piecesFromCrates(row.crates);
     if (!pieces.length) {
       const plantsOnly = Number(row.totalPlants ?? row.quantity) || 0;
       if (plantsOnly > 0) pieces.push({ cavityName: "", crates: 0, plants: plantsOnly });
     }
     if (!pieces.length) continue;
-    const cur = grouped.get(key) || { plant, variety, pieces: [] };
+    const cur = grouped.get(key) || { plant, variety, pieces: [], sowings: [] };
     cur.pieces.push(...pieces);
+    const linked = sowingsByKey.get(idKey);
+    if (linked?.length && !cur.sowings.length) cur.sowings = linked;
     grouped.set(key, cur);
   }
 
