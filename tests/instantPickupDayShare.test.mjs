@@ -5,6 +5,7 @@ import {
   buildInstantPickupDispatch,
   instantOrderPlantLines,
   isInstantOrderRequest,
+  cratePiecesForSlip,
   splitTrayCrates,
   INSTANT_PICKUP_DRIVER,
 } from "../services/instantPickupDispatch.service.js";
@@ -56,6 +57,26 @@ test("splitTrayCrates: 126 cavity with 1 tray per crate is not one crate per pla
   const papaya = splitTrayCrates(270, 45, 45);
   assert.equal(papaya.crateCount, 6);
   assert.deepEqual(papaya.crateDetails, [{ crateCount: 6, plantCount: 270 }]);
+});
+
+test("slip adds 1 free plant on each full crate, then splits again", () => {
+  const trayId = "126";
+  const pieces = cratePiecesForSlip(
+    [{ cavity: trayId, cavityName: "126 Cavity", plantCount: 23500, crateDetails: [{ crateCount: 186, plantCount: 23436 }, { crateCount: 1, plantCount: 64 }] }],
+    new Map([[trayId, { cavity: 126, numberPerCrate: 1, name: "126 Cavity" }]]),
+    { freePlantsPerCrate: 1, plantName: "Watermelon", orderQty: 23500 }
+  );
+  assert.equal(pieces.freeBonus, 186);
+  const plants = pieces.reduce((sum, row) => sum + row.plants, 0);
+  assert.equal(plants, 23686);
+  const papaya = cratePiecesForSlip(
+    [{ cavity: "45", cavityName: "45 Cavity", plantCount: 270, crateDetails: [{ crateCount: 1, plantCount: 270 }] }],
+    new Map([["45", { cavity: 45, numberPerCrate: 1, name: "45 Cavity" }]]),
+    { freePlantsPerCrate: 0, plantName: "Papaya", orderQty: 270 }
+  );
+  assert.equal(papaya.freeBonus, 0);
+  assert.equal(papaya.reduce((sum, row) => sum + row.plants, 0), 270);
+  assert.equal(papaya[0].crates, 6);
 });
 
 test("buildInstantPickupDispatch: one row per plant with crate target from the tray", () => {

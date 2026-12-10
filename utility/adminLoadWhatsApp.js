@@ -1,4 +1,5 @@
 import Order from "../models/order.model.js";
+import PlantCms from "../models/plantCms.model.js";
 import Dispatch from "../models/dispatch.model.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import {
@@ -349,7 +350,7 @@ export async function linkedSowingsByVarietyForDispatch(dispatch) {
 }
 
 /** Vehicle, number, crates and plants for the admin WhatsApp. */
-export function buildAdminDispatchMessage(dispatch, { cancelled = false, sowingsByKey = null, trayById = null } = {}) {
+export function buildAdminDispatchMessage(dispatch, { cancelled = false, sowingsByKey = null, trayById = null, freeByPlantId = null } = {}) {
   const grouped = new Map();
   for (const row of dispatch?.plantsDetails || []) {
     const split = splitDispatchPlantLabel(row?.name);
@@ -357,14 +358,19 @@ export function buildAdminDispatchMessage(dispatch, { cancelled = false, sowings
     const variety = split.variety || String(row?.name || "").trim();
     const key = `${plant}\0${variety}`;
     const idKey = `${String(row?.plantId || "").trim()}\0${String(row?.subTypeId || "").trim()}`;
-    const pieces = cratePiecesForSlip(row?.crates, trayById);
+    const pieces = cratePiecesForSlip(row?.crates, trayById, {
+      freePlantsPerCrate: freeByPlantId?.get?.(String(row?.plantId || "")) || 0,
+      plantName: plant,
+      orderQty: Number(row?.quantity ?? row?.totalPlants) || 0,
+    });
     if (!pieces.length) {
       const plants = Number(row?.totalPlants ?? row?.quantity) || 0;
       if (plants > 0) pieces.push({ cavityName: "", crates: 0, plants });
     }
     if (!pieces.length) continue;
-    const cur = grouped.get(key) || { plant, variety, pieces: [], sowings: [] };
+    const cur = grouped.get(key) || { plant, variety, pieces: [], sowings: [], freeBonus: 0 };
     cur.pieces.push(...pieces);
+    cur.freeBonus = (cur.freeBonus || 0) + (Number(pieces.freeBonus) || 0);
     const linked = sowingsByKey instanceof Map ? sowingsByKey.get(idKey) : null;
     if (linked?.length && !cur.sowings.length) cur.sowings = linked;
     grouped.set(key, cur);
@@ -416,7 +422,16 @@ export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = 
       const trayById = await trayMapForCrateRows(
         (dispatch?.plantsDetails || []).map((row) => row?.crates)
       );
-      let body = buildAdminDispatchMessage(dispatch, { cancelled, sowingsByKey, trayById });
+      const plantIds = [
+        ...new Set((dispatch?.plantsDetails || []).map((row) => String(row?.plantId || "")).filter(Boolean)),
+      ];
+      const plantDocs = plantIds.length
+        ? await PlantCms.find({ _id: { $in: plantIds } }).select("freePlantsPerCrate").lean()
+        : [];
+      const freeByPlantId = new Map(
+        plantDocs.map((plant) => [String(plant._id), Math.max(0, Number(plant.freePlantsPerCrate) || 0)])
+      );
+      let body = buildAdminDispatchMessage(dispatch, { cancelled, sowingsByKey, trayById, freeByPlantId });
       if (!cancelled) {
         const varieties = slipChoiceVarieties(dispatch?.plantsDetails, sowingsByKey);
         if (varieties.length) {

@@ -640,16 +640,18 @@ function formatLinkedSowingsLines(sowings) {
  * Variety-wise reply: full crates, loose plants, total crates, optional linked sowings.
  * rows: [{ plant, variety, pieces: [{ cavityName, crates, plants }], sowings?: [{ label, plants }] }]
  */
-export function formatVarietyBlock(plant, variety, pieces, sowings = []) {
+export function formatVarietyBlock(plant, variety, pieces, sowings = [], freeBonus = 0) {
   const summary = summarizeVarietyCrates(pieces);
   if (summary.totalCrates < 1 && summary.loosePlants < 1) return "";
   const label = [plant, variety].filter(Boolean).join(" · ") || "Variety";
+  const gift = Math.max(0, Math.floor(Number(freeBonus) || Number(pieces?.freeBonus) || 0));
   return [
     waBold(label),
     waBold(`${fmtCount(summary.fullCrates)} ${crateWord(summary.fullCrates)}`),
     `${fmtCount(summary.loosePlants)} loose plants`,
     waBold(`Total ${fmtCount(summary.totalCrates)} ${crateWord(summary.totalCrates)}`),
     summary.totalPlants > 0 ? waBold(`${fmtCount(summary.totalPlants)} plants`) : "",
+    gift > 0 ? `मोफत ${fmtCount(gift)}` : "",
     ...formatLinkedSowingsLines(sowings),
   ]
     .filter(Boolean)
@@ -671,7 +673,7 @@ export function formatVarietyCratesReply(transportId, rows, { vehicleNumber = ""
   let grandPlants = 0;
   let shown = 0;
   for (const row of list) {
-    const block = formatVarietyBlock(row.plant, row.variety, row.pieces, row.sowings);
+    const block = formatVarietyBlock(row.plant, row.variety, row.pieces, row.sowings, row.freeBonus || 0);
     if (!block) continue;
     shown += 1;
     lines.push("");

@@ -204,7 +204,7 @@ export async function replyDispatchVarietyCrates(transportId) {
   const plantIds = [...new Set(details.map((r) => String(r.plantId || "")).filter(Boolean))];
   const plants = plantIds.length
     ? await PlantCms.find({ _id: { $in: plantIds } })
-        .select("name sowingAllowed subtypes._id subtypes.name")
+        .select("name sowingAllowed freePlantsPerCrate subtypes._id subtypes.name")
         .lean()
     : [];
   const byId = new Map(plants.map((p) => [String(p._id), p]));
@@ -259,14 +259,19 @@ export async function replyDispatchVarietyCrates(transportId) {
     const variety = st?.name || split.variety || "";
     const key = `${plant}\0${variety}`;
     const idKey = `${String(row.plantId || "").trim()}\0${String(row.subTypeId || "").trim()}`;
-    const pieces = cratePiecesForSlip(row.crates, trayById);
+    const pieces = cratePiecesForSlip(row.crates, trayById, {
+      freePlantsPerCrate: cms?.freePlantsPerCrate,
+      plantName: plant,
+      orderQty: Number(row.quantity ?? row.totalPlants) || 0,
+    });
     if (!pieces.length) {
       const plantsOnly = Number(row.totalPlants ?? row.quantity) || 0;
       if (plantsOnly > 0) pieces.push({ cavityName: "", crates: 0, plants: plantsOnly });
     }
     if (!pieces.length) continue;
-    const cur = grouped.get(key) || { plant, variety, pieces: [], sowings: [] };
+    const cur = grouped.get(key) || { plant, variety, pieces: [], sowings: [], freeBonus: 0 };
     cur.pieces.push(...pieces);
+    cur.freeBonus = (cur.freeBonus || 0) + (Number(pieces.freeBonus) || 0);
     const linked = sowingsByKey.get(idKey);
     if (linked?.length && !cur.sowings.length) cur.sowings = linked;
     grouped.set(key, cur);

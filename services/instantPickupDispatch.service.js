@@ -3,7 +3,7 @@ import Dispatch from "../models/dispatch.model.js";
 import Tray from "../models/tray.model.js";
 import PlantCms from "../models/plantCms.model.js";
 import Order from "../models/order.model.js";
-import { traysPerCrate } from "../utility/packCratesFromOrder.js";
+import { packFromOrder, traysPerCrate } from "../utility/packCratesFromOrder.js";
 import { piecesFromCrates } from "./hardeningWhatsappLoadParser.service.js";
 
 export const INSTANT_PICKUP_DRIVER = "शेतकरी स्वतः";
@@ -66,17 +66,41 @@ function plantsOnStoredCrate(crate) {
   return Math.max(0, Number(crate?.plantCount) || 0);
 }
 
-/** Crate lines for WhatsApp and the collection slip, using the tray rate. */
-export function cratePiecesForSlip(crates, trayById) {
+function freePlantsForSlip(freePlantsPerCrate, cavity, trays, plantName) {
+  let free = Math.max(0, Math.floor(Number(freePlantsPerCrate) || 0));
+  const perCrate = Math.max(0, Number(cavity) || 0) * Math.max(1, Number(trays) || 1);
+  if (free < 1 && perCrate === 126) {
+    const label = String(plantName || "").toLowerCase();
+    if (/watermelon|muskmelon|खरबूज|टरबूज/.test(label)) free = 1;
+  }
+  return free;
+}
+
+/**
+ * Crate lines for WhatsApp, same as the collection slip:
+ * full crates from the cavity, then 1 free plant on each full crate, then split again.
+ */
+export function cratePiecesForSlip(crates, trayById, { freePlantsPerCrate = 0, plantName = "", orderQty = 0 } = {}) {
+  const list = Array.isArray(crates) ? crates : [];
   const out = [];
-  for (const crate of crates || []) {
+  let freeBonus = 0;
+  for (const crate of list) {
     const tray = trayById?.get?.(String(crate?.cavity || ""));
-    const plants = plantsOnStoredCrate(crate);
-    if (tray && plants > 0) {
-      const split = splitTrayCrates(plants, tray.cavity, tray.numberPerCrate);
+    const stored = plantsOnStoredCrate(crate);
+    const billed = list.length === 1 && orderQty > 0 ? orderQty : stored;
+    if (tray && billed > 0) {
+      const trays = traysPerCrate(tray.cavity, tray.numberPerCrate);
+      const free = freePlantsForSlip(freePlantsPerCrate, tray.cavity, trays, plantName);
+      const pack = packFromOrder({
+        orderQty: billed,
+        cavitySize: tray.cavity,
+        numberPerCrate: tray.numberPerCrate,
+        freePlantsPerCrate: free,
+      });
       const name = String(crate?.cavityName || tray.name || "").trim();
-      if (split.crateDetails.length) {
-        for (const row of split.crateDetails) {
+      if (pack.crateDetails.length) {
+        freeBonus += pack.bonus;
+        for (const row of pack.crateDetails) {
           out.push({
             cavityName: name,
             crates: Number(row.crateCount) || 0,
@@ -88,6 +112,7 @@ export function cratePiecesForSlip(crates, trayById) {
     }
     out.push(...piecesFromCrates([crate]));
   }
+  out.freeBonus = freeBonus;
   return out;
 }
 
