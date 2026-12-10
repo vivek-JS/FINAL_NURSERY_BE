@@ -24,6 +24,14 @@ function line(label, value) {
   return text ? `${label}: ${text}` : "";
 }
 
+function isOfficeShed(raw) {
+  return /^office$/i.test(String(raw || "").replace(/\s*\([^)]*\)/g, "").trim());
+}
+
+function isInternalReadyBatch(raw) {
+  return /^SOWREADY-/i.test(String(raw || "").trim());
+}
+
 function shedMr(raw) {
   const s = String(raw || "").toLowerCase();
   if (s.includes("panhal") || s.includes("पन्हाळ")) return "पन्हाळगड";
@@ -84,11 +92,12 @@ export function parseLoadDetail(detail) {
         lines.push(bit.trim());
         continue;
       }
-      const shed = shedMr(match[1]);
-      const batch = match[2].trim();
+      const shed = isOfficeShed(match[1]) ? "" : shedMr(match[1]);
+      const batch = isInternalReadyBatch(match[2]) ? "" : match[2].trim();
       const qty = Number(match[3]) || 0;
       const tail = [crop, variety, batch].filter(Boolean).join(" ");
-      lines.push(`${shed} मधून ${qty} रोपे ${tail}`.replace(/\s+/g, " ").trim());
+      const plants = `${qty} रोपे${tail ? ` ${tail}` : ""}`;
+      lines.push((shed ? `${shed} मधून ${plants}` : plants).replace(/\s+/g, " ").trim());
     }
   }
   return { updated, lines };

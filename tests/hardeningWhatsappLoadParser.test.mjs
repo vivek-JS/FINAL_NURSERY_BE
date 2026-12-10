@@ -391,6 +391,14 @@ test("partial load names what is still left", async () => {
     { plants: 5800, detail: "Banana · G9 · Purandar/RB 1811:3300" }
   );
   assert.match(full, /^गाडी भरली/);
+  const sowing = buildLoadSlipMessage(
+    { transportId: "1521" },
+    { plants: 23500, detail: "Watermelon · Navkiran · Office/SOWREADY-8d57b3-1c5edf:23500" }
+  );
+  assert.match(sowing, /23500 रोपे टरबुज Navkiran/);
+  assert.doesNotMatch(sowing, /Office/);
+  assert.doesNotMatch(sowing, /SOWREADY/);
+  assert.doesNotMatch(sowing, /मधून/);
 });
 
 test("crates plus loose plants is a variety load", () => {
