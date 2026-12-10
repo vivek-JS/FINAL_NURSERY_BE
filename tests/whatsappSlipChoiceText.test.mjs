@@ -4,6 +4,7 @@ import {
   formatSowingChangeLine,
   formatSowingChangeList,
   formatVarietyChangeAsk,
+  slipChoiceVarieties,
   SLIP_SOWING_CHOICE_FOOTER,
 } from "../services/whatsappSlipChoiceText.js";
 
@@ -38,4 +39,21 @@ test("two varieties are asked before the sowing list", () => {
   assert.match(text, /1\) Papaya · Taiwan/);
   assert.match(text, /2\) Watermelon · SImbha/);
   assert.equal(SLIP_SOWING_CHOICE_FOOTER, "1 वरील sowing ने गाडी भरा\n2 sowing बदला");
+});
+
+test("reply 1 keeps a linked sowing and still pre-fills varieties with none", () => {
+  const sowings = new Map([["p1\0w46", [{ label: "28/11 (SR202611280001)", plants: 1270 }]]]);
+  const rows = slipChoiceVarieties(
+    [
+      { plantId: "p1", subTypeId: "w46", name: "Papaya -> W-46", quantity: 1270, crates: [{ plantCount: 1270, crateDetails: [{ crateCount: 21, plantCount: 1260 }] }] },
+      { plantId: "p2", subTypeId: "impact", name: "Watermelon -> Impact", quantity: 18000 },
+      { name: "Banana -> G9", quantity: 7700 },
+    ],
+    sowings
+  );
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].dateIso, "2026-11-28");
+  assert.equal(rows[1].variety, "Impact");
+  assert.equal(rows[1].dateIso, "");
+  assert.equal(rows[1].qty, 18000);
 });

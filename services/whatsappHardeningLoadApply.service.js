@@ -782,7 +782,19 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
           const id = String(s.sowingEntryId || s.batchId || "");
           usedByBatchId.set(id, (usedByBatchId.get(id) || 0) + (Number(s.plants) || 0));
         }
-        planned.push({ pick, want, selections: allocated.selections, label: "", notePrefix: "WA fifo" });
+        const labels = allocated.selections.map((sel) => {
+          const batch = pool.find((item) => String(item.batchId || "") === String(sel.batchId || ""));
+          const date = shortLoadedDate(batch?.sowingDate || batch?.outDate || batch?.plantReadyDate || "");
+          const name = String(batch?.sowingName || "").trim();
+          return [name, date].filter(Boolean).join(" ") || "sowing";
+        });
+        planned.push({
+          pick,
+          want,
+          selections: allocated.selections,
+          label: [...new Set(labels)].join(", "),
+          notePrefix: "WA fifo",
+        });
         continue;
       }
       if (loadLine.coverChoice === "order") {

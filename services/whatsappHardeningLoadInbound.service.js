@@ -904,7 +904,7 @@ async function handleSessionReply(msg, session, text) {
       return { handled: true, reason: "slip_choice_need_number" };
     }
     if (text === "1") {
-      const ready = (session.varieties || []).filter((row) => row.dateIso && row.qty > 0);
+      const ready = (session.varieties || []).filter((row) => row.qty > 0);
       if (!ready.length) {
         await replyChat(msg, "वरील sowing नाही.");
         return { handled: true, reason: "slip_choice_no_sowing" };
@@ -912,12 +912,21 @@ async function handleSessionReply(msg, session, text) {
       try {
         const applied = await applyCrateFollowLoad({
           transportId: session.transportId,
-          lines: ready.map((row) => ({
-            plant: row.plant,
-            variety: row.variety,
-            picks: [{ kind: "date", dateIso: row.dateIso, qty: row.qty }],
-            coverChoice: "typed",
-          })),
+          lines: ready.map((row) => {
+            if (row.dateIso) {
+              return {
+                plant: row.plant,
+                variety: row.variety,
+                picks: [{ kind: "date", dateIso: row.dateIso, qty: row.qty }],
+                coverChoice: "typed",
+              };
+            }
+            return {
+              plant: row.plant,
+              variety: row.variety,
+              picks: [{ kind: "fifo", qty: row.qty }],
+            };
+          }),
         });
         setSessionAfterVehicleLoad(
           chatJid,

@@ -1,4 +1,9 @@
-import { parseLooseSowingDate, piecesFromCrates, splitDispatchPlantLabel } from "./hardeningWhatsappLoadParser.service.js";
+import {
+  isBananaPlantName,
+  parseLooseSowingDate,
+  piecesFromCrates,
+  splitDispatchPlantLabel,
+} from "./hardeningWhatsappLoadParser.service.js";
 
 export const SLIP_SOWING_CHOICE_FOOTER = "1 वरील sowing ने गाडी भरा\n2 sowing बदला";
 
@@ -52,26 +57,23 @@ export function formatVarietyChangeAsk(transportId, varieties) {
   ].join("\n");
 }
 
-/** Varieties on a dispatch that already show a linked sowing on the slip. */
+/** Every sowing variety on the slip. A linked sowing keeps its date; the rest are prefilled. */
 export function slipChoiceVarieties(plantsDetails, sowingsByKey) {
   const varieties = [];
   (plantsDetails || []).forEach((row) => {
+    const split = splitDispatchPlantLabel(row?.name);
+    const plant = split.plant || "";
+    const variety = split.variety || "";
+    if (isBananaPlantName(plant) || isBananaPlantName(row?.name)) return;
     const idKey = `${String(row?.plantId || "").trim()}\0${String(row?.subTypeId || "").trim()}`;
     const linked = sowingsByKey instanceof Map ? sowingsByKey.get(idKey) || [] : [];
-    if (!linked.length) return;
-    const split = splitDispatchPlantLabel(row?.name);
     const token = String(linked[0]?.label || "").match(/\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?/);
     const dateIso = token ? parseLooseSowingDate(token[0]) : "";
     const pieces = piecesFromCrates(row?.crates);
     const fromCrates = pieces.reduce((sum, piece) => sum + (Number(piece.plants) || 0), 0);
     const qty = fromCrates > 0 ? fromCrates : Number(row?.totalPlants ?? row?.quantity) || 0;
     if (qty < 1) return;
-    varieties.push({
-      plant: split.plant || "",
-      variety: split.variety || "",
-      qty,
-      dateIso,
-    });
+    varieties.push({ plant, variety, qty, dateIso });
   });
   return varieties;
 }
