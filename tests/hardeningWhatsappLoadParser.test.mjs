@@ -96,6 +96,21 @@ test("sowing pick reply single and multi", () => {
     { index: 1, qty: 4000 },
     { index: 2, qty: 3200 },
   ]);
+  const list = parseSowingPickReply("1 5 4 13", { maxIndex: 20 });
+  assert.deepEqual(list.picks, [
+    { index: 1, qty: null },
+    { index: 5, qty: null },
+    { index: 4, qty: null },
+    { index: 13, qty: null },
+  ]);
+  const split = parseSowingPickReply("2 300 4 5999", { maxIndex: 20 });
+  assert.deepEqual(split.picks, [
+    { index: 2, qty: 300 },
+    { index: 4, qty: 5999 },
+  ]);
+  assert.equal(parseSowingPickReply("5 14 5", { maxIndex: 20 }).mode, "error");
+  assert.match(parseSowingPickReply("5 14 5", { maxIndex: 20 }).message, /दोनदा/);
+  assert.equal(parseSowingPickReply("99", { maxIndex: 13 }).mode, "error");
 });
 
 test("load edit reply कमी / वाजा / cancel", () => {

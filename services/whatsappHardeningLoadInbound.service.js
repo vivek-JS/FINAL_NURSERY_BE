@@ -755,8 +755,14 @@ async function handleCrateFollowText(msg, session, text) {
   }
 
   if (session.type === "hardening_sowing_menu" && !/\d{1,2}[./-]\d{1,2}/.test(text)) {
-    const split = splitSowingMenuReply(text);
+    const split = splitSowingMenuReply(text, {
+      maxIndex: (session.candidates || []).length,
+    });
     const pick = split.pick;
+    if (pick?.mode === "error") {
+      await replyChat(msg, pick.message);
+      return { handled: true, reason: "sowing_pick_error" };
+    }
     if ((pick && (pick.mode === "single" || pick.mode === "multi")) || split.loadLines.length) {
       const parts = [];
       let fullyLoaded = false;

@@ -87,6 +87,7 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
       "Watermelon · Impact",
       "3) *27/11* — बाकी *73,530*",
       "",
+      "1 5 4 13",
       "1 3000 2 5000",
       "पुरंदर 1233 11999",
     ].join("\n")

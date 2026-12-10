@@ -1308,15 +1308,24 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
       if (asked < 1) return { reply: `❌ Sowing ${pick.index} needs a quantity` };
       qty = asked;
     }
-    chosen.push({ ...candidate, qty });
+    chosen.push({ ...candidate, qty, explicit: asked != null });
   }
-  if (!chosen.length) return { reply: "Reply 1\nor 1 10500" };
+  if (!chosen.length) return { reply: "Reply 1 5 4 13\nor 2 300 4 5999" };
 
   const byRow = new Map();
   for (const item of chosen) {
     const list = byRow.get(item.plantRowIndex) || [];
     list.push(item);
     byRow.set(item.plantRowIndex, list);
+  }
+  for (const items of byRow.values()) {
+    if (items.length > 1 && items.some((item) => !item.explicit)) {
+      const nums = items.map((item) => item.index).join(" ");
+      const sample = items.map((item, i) => `${item.index} ${i === 0 ? 300 : 5999}`).join(" ");
+      return {
+        reply: `TID ${dispatchDoc.transportId}\n❌ ${nums} एका variety चे आहेत\nप्रमाण द्या — ${sample}`,
+      };
+    }
   }
   const notes = [];
   for (const [plantRowIndex, items] of byRow) {

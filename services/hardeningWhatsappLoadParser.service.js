@@ -359,7 +359,7 @@ const BANANA_TAIL_RE =
  * "1 3000 2 5000" fills numbered sowings.
  * A shed line under it, "पुरंदर 1233 11999", fills the banana on the same vehicle.
  */
-export function splitSowingMenuReply(text) {
+export function splitSowingMenuReply(text, options = {}) {
   const rows = String(text || "")
     .split(/\r?\n/)
     .map((row) => row.trim())
@@ -383,15 +383,52 @@ export function splitSowingMenuReply(text) {
     }
     pickParts.push(row);
   }
-  const pick = pickParts.length ? parseSowingPickReply(pickParts.join(" ")) : null;
+  const pick = pickParts.length ? parseSowingPickReply(pickParts.join(" "), options) : null;
   return { pick, loadLines };
 }
 
-/** Parse sow-pick reply: "2" or "1 4000 2 3200" */
-export function parseSowingPickReply(text) {
+function sowingPickError(message) {
+  return { mode: "error", message };
+}
+
+/**
+ * Parse sow-pick reply.
+ * "2" or "1 5 4 13" fills those sowing numbers.
+ * "2 300 4 5999" splits quantities. A number bigger than the list is a quantity.
+ * Pass maxIndex (how many sowings were listed) so 1 5 4 13 is not read as quantities.
+ */
+export function parseSowingPickReply(text, options = {}) {
   const ascii = clean(devanagariToAsciiDigits(text));
   if (!ascii) return null;
   if (/^(?:सर्व|all|fifo)\b/i.test(ascii)) return { mode: "all" };
+  const maxIndex = Math.floor(Number(options.maxIndex) || 0);
+
+  if (!/[:=]/.test(ascii) && maxIndex > 0) {
+    if (ascii.replace(/\d+/g, "").trim()) return null;
+    const nums = [...ascii.matchAll(/\d+/g)].map((match) => parseInt(match[0], 10));
+    if (!nums.length) return null;
+    const picks = [];
+    const seen = new Set();
+    for (let i = 0; i < nums.length; i += 1) {
+      const index = nums[i];
+      if (index < 1 || index > maxIndex) {
+        return sowingPickError(`❌ ${index} यादीत नाही`);
+      }
+      if (seen.has(index)) return sowingPickError(`❌ ${index} दोनदा`);
+      const next = nums[i + 1];
+      if (next != null && (next < 1 || next > maxIndex)) {
+        if (next < 1) return sowingPickError(`❌ ${index} साठी प्रमाण द्या`);
+        seen.add(index);
+        picks.push({ index, qty: next });
+        i += 1;
+        continue;
+      }
+      seen.add(index);
+      picks.push({ index, qty: null });
+    }
+    if (picks.length === 1 && picks[0].qty == null) return { mode: "single", index: picks[0].index };
+    return { mode: "multi", picks };
+  }
 
   const pairs = [];
   let m;

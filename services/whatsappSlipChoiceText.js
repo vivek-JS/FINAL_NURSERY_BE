@@ -8,6 +8,7 @@ import {
 export const SLIP_SOWING_CHOICE_FOOTER = "1 वरील sowing ने गाडी भरा\n2 sowing बदला\n3 copy paste";
 
 export const SOWING_CHANGE_FORMAT = "26/11 1000  06/12 4000";
+export const SOWING_PICK_NUMBERS = "1 5 4 13";
 export const SOWING_PICK_FORMAT = "1 3000 2 5000";
 export const BANANA_FILL_FORMAT = "पुरंदर 1233 11999";
 export const SLIP_DIVIDER = "------";
@@ -77,6 +78,7 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0 
     }
   }
   lines.push("");
+  lines.push(SOWING_PICK_NUMBERS);
   lines.push(SOWING_PICK_FORMAT);
   if (Math.floor(Number(bananaQty) || 0) > 0) lines.push(BANANA_FILL_FORMAT);
   return lines.join("\n");
