@@ -2082,6 +2082,17 @@ async function resolveReturnLine(dispatchDoc, line) {
     else if (enough.length > 1) matches = enough;
   }
 
+  // Same batch split over several lines (e.g. RB 1811: 2000 + 1000): it is one stock, no need to ask.
+  if (matches.length > 1) {
+    const keys = new Set(
+      matches.map((l) => String(l.batchId || l.sowingBatchId || l.batchNumber || "")).filter(Boolean)
+    );
+    if (keys.size === 1) {
+      const sorted = [...matches].sort((a, b) => (Number(b.plants) || 0) - (Number(a.plants) || 0));
+      matches = [sorted.find((l) => (Number(l.plants) || 0) >= needQty) || sorted[0]];
+    }
+  }
+
   if (matches.length > 1 && !line.dateIso && !line.batchNumber) {
     // Exact remaining qty on one line → auto-pick
     const exact = matches.filter((l) => (Number(l.plants) || 0) === needQty);
