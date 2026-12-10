@@ -593,8 +593,8 @@ async function applyCrateAndLooseLoad({ dispatchDoc, openRows, line }) {
   } catch (err) {
     return `❌ ${lineLabel(row, line)} — ${err?.message || err}`;
   }
-  const batches = (options.batches || []).filter((batch) => (Number(batch.availablePlants ?? batch.freePlants) || 0) > 0);
-  const allocated = takeFromBatches(batches, qty);
+    const batches = options.batches || [];
+    const allocated = takeFromBatches(batches, qty);
   if (!allocated.ok) return `❌ ${lineLabel(row, line)} — ${allocated.note}`;
   try {
     const saved = await applySowingSelections(dispatchDoc, row, options, allocated.selections, `WA crates ${line.raw || ""}`);
@@ -779,14 +779,12 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
     const pickErrors = [];
     const usedByBatchId = new Map();
     const withRemaining = (list) =>
-      (list || [])
-        .map((b) => {
-          const id = String(b._id || b.sowingEntryId || b.batchId || "");
-          const base = Number(b.availablePlants ?? b.freePlants) || 0;
-          const rem = Math.max(0, base - (usedByBatchId.get(id) || 0));
-          return { ...b, availablePlants: rem, freePlants: rem };
-        })
-        .filter((b) => b.availablePlants > 0);
+      (list || []).map((b) => {
+        const id = String(b._id || b.sowingEntryId || b.batchId || "");
+        const base = Number(b.availablePlants ?? b.freePlants) || 0;
+        const rem = base - (usedByBatchId.get(id) || 0);
+        return { ...b, availablePlants: rem, freePlants: rem };
+      });
 
     for (const pick of line.picks) {
       const want = Math.max(0, Math.floor(Number(pick.qty) || 0)) || rowNeed;
@@ -970,21 +968,34 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
   };
 }
 
-function takeFromBatches(batches, qty) {
+/** Fill from stock, then put whatever is still short on one sowing so it can go minus. */
+export function takeFromBatches(batches, qty) {
   const need = Math.max(0, Math.floor(Number(qty) || 0));
   if (need < 1) return { ok: false, note: "quantity missing" };
+  const list = (batches || []).filter((batch) => batch?.batchId);
+  if (!list.length) return { ok: false, note: "sowing not found" };
   let left = need;
   const selections = [];
-  for (const batch of batches || []) {
+  for (const batch of list) {
     if (left < 1) break;
-    const avail = Number(batch.availablePlants ?? batch.freePlants) || 0;
+    const avail = Math.max(0, Number(batch.availablePlants ?? batch.freePlants) || 0);
     const take = Math.min(left, avail);
-    if (take < 1 || !batch.batchId) continue;
+    if (take < 1) continue;
     selections.push({ batchId: batch.batchId, plants: take });
     left -= take;
   }
-  if (!selections.length) return { ok: false, note: "no sowing with stock" };
-  if (left > 0) return { ok: false, note: `only ${fmt(need - left)} available` };
+  if (left > 0) {
+    if (selections.length) {
+      selections[selections.length - 1].plants += left;
+    } else {
+      const host = [...list].sort(
+        (a, b) =>
+          (Number(b.availablePlants ?? b.freePlants) || 0) -
+          (Number(a.availablePlants ?? a.freePlants) || 0)
+      )[0];
+      selections.push({ batchId: host.batchId, plants: left });
+    }
+  }
   return { ok: true, selections };
 }
 
@@ -1017,7 +1028,7 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
     }
     for (const batch of options.batches || []) {
       const available = Number(batch.availablePlants ?? batch.freePlants) || 0;
-      if (available < 1) continue;
+      if (available === 0) continue;
       const displayDate = shortLoadedDate(batch.sowingDate || batch.outDate || batch.plantReadyDate || "");
       const displayName = /^fresh\b/i.test(String(batch.sowingName || ""))
         ? String(batch.sowingName || "").replace(/^fresh\b/i, "Fresh").trim() || "Fresh"
@@ -1286,35 +1297,15 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
           plantsOnDetail(dispatchDoc, row) - (Number(loadedSums.byRow?.get(row.plantRowIndex) || 0))
         )
       : 0;
-    const available = Math.max(0, Number(candidate.available) || 0);
     const asked = pick.qty == null || pick.qty === "" ? null : Math.floor(Number(pick.qty) || 0);
     let qty = 0;
     if (asked == null) {
-      // Bare "1" / "2" — fill the whole remaining need from this sowing, or refuse.
       if (need < 1) {
         return { reply: `TID ${dispatchDoc.transportId}\n❌ Nothing left to load for that variety` };
-      }
-      if (available < need) {
-        return {
-          reply: [
-            `TID ${dispatchDoc.transportId}`,
-            `❌ Sowing ${pick.index} has only ${fmt(available)}`,
-            `Need ${fmt(need)} to complete — not loaded`,
-          ].join("\n"),
-        };
       }
       qty = need;
     } else {
       if (asked < 1) return { reply: `❌ Sowing ${pick.index} needs a quantity` };
-      if (available < asked) {
-        return {
-          reply: [
-            `TID ${dispatchDoc.transportId}`,
-            `❌ Sowing ${pick.index} has only ${fmt(available)}`,
-            `You asked for ${fmt(asked)} — not loaded`,
-          ].join("\n"),
-        };
-      }
       qty = asked;
     }
     chosen.push({ ...candidate, qty });
@@ -1764,7 +1755,7 @@ function filterBatchesForLine(batches, line) {
     );
     if (named.length) list = named;
   }
-  return list.filter((b) => (Number(b.availablePlants) || 0) > 0 || (Number(b.freePlants) || 0) > 0);
+  return list;
 }
 
 function pickOrderId(options, plantsNeeded) {
@@ -1876,25 +1867,6 @@ export async function resolveLoadLine(dispatchDoc, plantRows, line) {
   // Exact: one batch covers qty
   if (batches.length === 1) {
     const b = batches[0];
-    const avail = Number(b.availablePlants ?? b.freePlants) || 0;
-    if (avail < line.qty) {
-      return {
-        status: "ask_or_pending",
-        note: `Only ${avail} available on ${b.label}`,
-        plantRowIndex: row.plantRowIndex,
-        candidates: batches.map((x, i) => ({
-          index: i + 1,
-          label: x.label,
-          batchId: x.batchId,
-          sowingDate: x.sowingDate || "",
-          sowingName: x.sowingName || "",
-          availablePlants: Number(x.availablePlants ?? x.freePlants) || 0,
-          plantRowIndex: row.plantRowIndex,
-          orderId: pickOrderId(options, line.qty),
-        })),
-        ask: true,
-      };
-    }
     const orderId = pickOrderId(options, line.qty);
     if (!orderId) {
       return { status: "pending", note: "No order remaining on this plant row", plantRowIndex: row.plantRowIndex };
@@ -2845,10 +2817,8 @@ export async function listActiveSowingsStock({ plant = "", variety = "" } = {}) 
     const dispatched = Math.max(0, Math.floor(Number(doc.dispatchedPlants) || 0));
     const transferred = Math.max(0, Math.floor(Number(doc.plantsTransferredOut) || 0));
     let available = Number(doc.remainingPlants);
-    if (!Number.isFinite(available)) {
-      available = Math.max(0, sowed - dispatched - transferred);
-    }
-    available = Math.max(0, Math.floor(available));
+    if (!Number.isFinite(available)) available = sowed - dispatched - transferred;
+    available = Math.trunc(available);
     const name = String(doc.sowingName || "").trim();
     const isFresh = /^fresh\b/i.test(name);
     const isOld = Boolean(doc.oldBatch) || /old|june|जुन/i.test(name);

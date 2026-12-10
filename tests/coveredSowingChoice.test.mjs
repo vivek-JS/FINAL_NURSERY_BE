@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   coveredSowingDateDecision,
   formatCoverSowingChoiceReply,
+  takeFromBatches,
 } from "../services/whatsappHardeningLoadApply.service.js";
 
 const covered = [
@@ -85,4 +86,26 @@ test("option 2 stays closed when the order sowing cannot supply the qty", () => 
   });
   assert.match(text, /4,000 रोपे आहेत, 18,000 पुरे नाहीत/);
   assert.doesNotMatch(text, /गाडी खाली करून/);
+});
+
+test("a short sowing still takes the full increase and goes minus", () => {
+  const short = takeFromBatches([{ batchId: "b1", availablePlants: 100 }], 1000);
+  assert.equal(short.ok, true);
+  assert.deepEqual(short.selections, [{ batchId: "b1", plants: 1000 }]);
+
+  const empty = takeFromBatches([{ batchId: "b-minus", availablePlants: -400 }], 250);
+  assert.equal(empty.ok, true);
+  assert.deepEqual(empty.selections, [{ batchId: "b-minus", plants: 250 }]);
+
+  const mixed = takeFromBatches(
+    [
+      { batchId: "full", availablePlants: 300 },
+      { batchId: "tail", availablePlants: 50 },
+    ],
+    500
+  );
+  assert.deepEqual(mixed.selections, [
+    { batchId: "full", plants: 300 },
+    { batchId: "tail", plants: 200 },
+  ]);
 });

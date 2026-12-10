@@ -849,7 +849,7 @@ function viewFromSowingEntry(doc) {
   const sellable = sellablePlantsOf(batch);
   const dispatched = Math.max(0, Math.floor(Number(doc?.dispatchedPlants) || 0));
   const transferred = Math.max(0, Math.floor(Number(doc?.plantsTransferredOut) || 0));
-  const available = Math.max(0, sellable - dispatched - transferred);
+  const available = sellable - dispatched - transferred;
   const ready = doc?.plantReadyDate || "";
   const mix = isMixSowing(doc);
   return {
@@ -1130,7 +1130,7 @@ async function loadEntryDispatchPlan(plantId, subtypeId, orderIds, session) {
     batches.set(id, {
       slotId: "",
       free: 0,
-      remaining: Math.max(0, sellable - dispatched),
+      remaining: sellable - dispatched,
       orders: [],
     });
   }
@@ -1914,7 +1914,7 @@ export async function restoreSowBatchDispatch({
     {
       $set: {
         dispatchedPlants: nextOut,
-        remainingPlants: Math.max(0, sellablePlantsOf(entry) - nextOut),
+        remainingPlants: sellablePlantsOf(entry) - nextOut,
         dispatchedOrders: applyDispatchOrderPlants(entry.dispatchedOrders, [
           { orderId: orderId || outward.linkedOrderId, plants: -qty },
         ]),

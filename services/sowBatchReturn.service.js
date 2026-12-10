@@ -128,7 +128,7 @@ async function returnPlantsToSowingEntry({ session, batchId, qty, orderId, destS
   const nextOut = Math.max(0, Math.floor(Number(entry.dispatchedPlants) || 0) - qty);
   const set = {
     dispatchedPlants: nextOut,
-    remainingPlants: Math.max(0, sellablePlantsOf(entry) - nextOut),
+    remainingPlants: sellablePlantsOf(entry) - nextOut,
     dispatchedOrders: applyDispatchOrderPlants(entry.dispatchedOrders, [
       { orderId, plants: -qty },
     ]),
