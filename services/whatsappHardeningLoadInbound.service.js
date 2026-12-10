@@ -399,7 +399,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
   }
 
   // 2b) No D → auto-match shed+batch+qty to open vehicle by remaining dispatch qty;
-  //     if none match, save unlinked entry (E prefix already forced unlinked earlier).
+  //     only E/ई prefix saves an unlinked entry — otherwise reply in Marathi that no dispatch matched.
   if (text || msg.type === "image") {
     const sessionNow = getSession(chatJid);
     const hasVehicleSession =
@@ -411,8 +411,15 @@ export async function handleHardeningLoadInboundMessage(msg) {
     if (!hasVehicleSession) {
       const autoMatched = await handleAutoMatchBatchQtyMessage(msg, text, senderPhone);
       if (autoMatched?.handled) return autoMatched;
-      const unlinkedHandled = await handleUnlinkedShedLoadMessage(msg, text, senderPhone);
-      if (unlinkedHandled?.handled) return unlinkedHandled;
+      const body = String(text || msg.caption || "").trim();
+      const parsedNoD = body ? parseCrateFollowMessage(body) : null;
+      if (parsedNoD?.kind === "load" && parsedNoD.lines?.length) {
+        await replyChat(
+          msg,
+          "❌ या संख्येचा डिस्पॅच सापडला नाही.\nD <टोकन> पाठवा किंवा तात्पुरती एन्ट्रीसाठी सुरुवातीला E लावा (उदा. E पुरंदर 312 111)."
+        );
+        return { handled: true, reason: "no_dispatch_matched" };
+      }
     }
   }
 
