@@ -79,6 +79,17 @@ function namesLooseMatch(a, b) {
 
 const VARIETY_ALIASES = [
   ["प्रचंड", "prachand", "prachandh", "prchand"],
+  ["पांडुरंग", "pandurang", "panduranga"],
+  ["हनी", "honey"],
+  ["रेड लेडी", "red lady", "redlady", "786"],
+  ["सिंबा", "simba"],
+  ["किरण", "kiran"],
+  ["शुगर क्वीन", "सुगर क्वीन", "sugar queen", "sugarqueen"],
+  ["मधुबाला", "madhubala"],
+  ["तायवान", "taiwan"],
+  ["ब्लॅक मॅजिक", "black magic", "blackmagic"],
+  ["अनमोल", "anmol"],
+  ["जी9", "g9", "जी 9", "g 9", "grand naine"],
   ["maxx", "max", "मैक्स"],
   ["rb15", "rb 15", "१५", "15"],
 ];
@@ -1132,6 +1143,53 @@ export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) 
     }
   }
   return { ok: true, batch, hits };
+}
+
+/**
+ * Find open dispatches (created on/after 2 Dec 2026) whose remaining/need qty
+ * matches `qty` for a given variety (English or Marathi) and optional plant.
+ * Used for no-D messages like "Pandurang 4/12 50" or "Pandurang 4/12 50 5/12 10".
+ */
+export async function findDispatchesMatchingVarietyQtyExact({ plant = "", variety = "", qty }) {
+  const want = Math.max(0, Math.floor(Number(qty) || 0));
+  if ((!variety && !plant) || want < 1) return { ok: false, note: "Need variety + qty", hits: [] };
+  const since = new Date("2026-12-02T00:00:00+05:30");
+
+  const dispatches = await Dispatch.find({
+    isDeleted: { $ne: true },
+    transportStatus: { $in: ["PENDING", "IN_TRANSIT", "LOADED"] },
+    createdAt: { $gte: since },
+  })
+    .select("transportId transportStatus plantsDetails orderDispatchDetails createdAt")
+    .lean();
+
+  const hits = [];
+  for (const d of dispatches) {
+    const plantRows = await plantRowsForDispatch(d);
+    if (!plantRows.length) continue;
+    const loadedByRow = loadedByRowFromDispatch(d);
+    for (const row of plantRows) {
+      if (plant && !namesLooseMatch(row.plantName, plant)) continue;
+      if (variety && !varietyLooseMatch(row.subtypeName, variety) && !varietyLooseMatch(row.plantName, variety)) {
+        continue;
+      }
+      const need = plantsOnDetail(d, row);
+      const remaining = remainingNeedForRow(d, row, loadedByRow);
+      if (remaining <= Math.floor(need * 0.02)) continue;
+      if (remaining !== want && need !== want) continue;
+      hits.push({
+        transportId: d.transportId,
+        dispatchId: String(d._id),
+        plantRowIndex: row.plantRowIndex,
+        plantName: row.plantName || "",
+        subtypeName: row.subtypeName || "",
+        remaining,
+        need,
+        publicOrderCode: row.publicOrderCode || "",
+      });
+    }
+  }
+  return { ok: true, hits };
 }
 
 export function formatDispatchQtyPickList(batchNumber, shed, qty, hits) {

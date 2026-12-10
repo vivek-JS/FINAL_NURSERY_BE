@@ -860,6 +860,14 @@ function parseOneCrateFollowSegment(ascii) {
         },
       ];
     }
+    // Variety + sowing date(s) without plant word:
+    // "Pandurang 4/12 50", "Pandurang 4/12 50 5/12 10", "पांडुरंग 4/12 50"
+    if (/\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?/.test(ascii)) {
+      const dateLine = parseFollowChunk("", ascii, 0, {});
+      if (dateLine && dateLine.picks?.length && dateLine.variety) {
+        return [dateLine];
+      }
+    }
     return [];
   }
 
@@ -1092,6 +1100,15 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
 export function parseStockListQuery(text) {
   const ascii = clean(devanagariToAsciiDigits(text));
   if (!ascii) return null;
+  const sowingOnly = ascii.match(SOWING_LIST_RE);
+  if (sowingOnly) {
+    const rest = clean(sowingOnly[1] || "").replace(/\b(?:active|all|fresh|old|जुने|रोपे)\b/gi, " ");
+    const cleaned = clean(rest);
+    if (!cleaned) return { plant: "", variety: "" };
+    const { plant, variety } = splitPlantVariety(cleaned);
+    if (!variety && plant) return { plant: "", variety: plant };
+    return { plant, variety };
+  }
   const m = ascii.match(
     /^(?:list\s+)?(?:stock|stocks|स्टॉक|स्टोक)\s+(.+)$/i
   );

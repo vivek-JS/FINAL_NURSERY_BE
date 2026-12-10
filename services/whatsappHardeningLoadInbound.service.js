@@ -26,6 +26,7 @@ import {
   findDispatchByDriverNameHint,
   findDispatchByReturnCropQty,
   findDispatchesMatchingBatchQtyExact,
+  findDispatchesMatchingVarietyQtyExact,
   findSowingsNeedingClose,
   formatActiveSowingsStockReply,
   formatDispatchQtyPickList,
@@ -744,15 +745,15 @@ async function handleSessionReply(msg, session, text) {
             ...pending,
             plant: hit.plantName || pending.plant || "",
             variety: hit.subtypeName || pending.variety || "",
-            qty: pending.qty || hit.remaining || 0,
+            qty: pending.picks?.length ? 0 : pending.qty || hit.remaining || 0,
           },
         ],
       });
-      setSession(chatJid, {
-        type: "hardening_crate_follow",
-        transportId: hit.transportId,
-        dispatchId: hit.dispatchId || "",
-      });
+      setSessionAfterVehicleLoad(chatJid, {
+        ...applied,
+        transportId: applied.transportId || hit.transportId,
+        dispatchId: applied.dispatchId || hit.dispatchId || "",
+      }, hit.transportId);
       await replyChat(msg, applied.reply);
     } catch (err) {
       await replyChat(msg, `❌ ${err?.message || err}`);
@@ -1331,23 +1332,46 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
   const parsed = parseCrateFollowMessage(body);
   if (!parsed || parsed.kind !== "load" || !parsed.lines?.length) return { handled: false };
 
-  const line = parsed.lines.find(
+  const batchLine = parsed.lines.find(
     (l) => l?.batchNumber && (Number(l.qty) || 0) > 0 && !l.plant
   );
+  const sowingLine = !batchLine
+    ? parsed.lines.find((l) => {
+        if (!l?.picks?.length || (!l.variety && !l.plant)) return false;
+        const sum = l.picks.reduce((s, p) => s + (Number(p.qty) || 0), 0);
+        return sum > 0;
+      })
+    : null;
+  const line = batchLine || sowingLine;
   if (!line) return { handled: false };
 
-  // Validate batch + shed stock first so wrong batch/shed shows the exact error + available sheds list.
-  try {
-    await validateBatchAndShedStock(line.batchNumber, line.shed);
-  } catch (err) {
-    await replyChat(msg, `❌ ${err?.message || err}`);
-    return { handled: true, reason: "auto_match_batch_or_shed_invalid" };
-  }
+  let matched;
+  let pickTitle = "";
+  let totalQty = 0;
 
-  const matched = await findDispatchesMatchingBatchQtyExact({
-    batchNumber: line.batchNumber,
-    qty: line.qty,
-  });
+  if (batchLine) {
+    // Validate batch + shed stock first so wrong batch/shed shows the exact error + available sheds list.
+    try {
+      await validateBatchAndShedStock(line.batchNumber, line.shed);
+    } catch (err) {
+      await replyChat(msg, `❌ ${err?.message || err}`);
+      return { handled: true, reason: "auto_match_batch_or_shed_invalid" };
+    }
+    totalQty = line.qty;
+    pickTitle = line.batchNumber;
+    matched = await findDispatchesMatchingBatchQtyExact({
+      batchNumber: line.batchNumber,
+      qty: line.qty,
+    });
+  } else {
+    totalQty = line.picks.reduce((s, p) => s + (Number(p.qty) || 0), 0);
+    pickTitle = [line.plant, line.variety].filter(Boolean).join(" ");
+    matched = await findDispatchesMatchingVarietyQtyExact({
+      plant: line.plant || "",
+      variety: line.variety || "",
+      qty: totalQty,
+    });
+  }
   if (!matched.ok || !matched.hits?.length) return { handled: false };
 
   if (matched.hits.length > 1) {
@@ -1360,7 +1384,7 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
     });
     await replyChat(
       msg,
-      formatDispatchQtyPickList(line.batchNumber, line.shed || "", line.qty, matched.hits)
+      formatDispatchQtyPickList(pickTitle, line.shed || "", totalQty, matched.hits)
     );
     return { handled: true, reason: "dispatch_qty_pick" };
   }
@@ -1372,9 +1396,9 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
       lines: [
         {
           ...line,
-          plant: hit.plantName || "",
-          variety: hit.subtypeName || "",
-          qty: line.qty || hit.remaining || 0,
+          plant: hit.plantName || line.plant || "",
+          variety: hit.subtypeName || line.variety || "",
+          qty: line.picks?.length ? 0 : line.qty || hit.remaining || 0,
         },
       ],
     });
