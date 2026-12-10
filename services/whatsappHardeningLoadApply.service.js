@@ -658,7 +658,8 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
           rawLine: loadLine.raw || "",
         });
         if (resolved.status === "applied") {
-          const fromShed = loadLine.shed ? `${loadLine.shed} · ` : "";
+          const bookedShed = String(resolved.applied?.[0]?.shed || "").trim();
+          const fromShed = bookedShed ? `${bookedShed} · ` : "";
           notes.push(`✅ ${lineLabel(row, loadLine)}\n${fromShed}Batch ${loadLine.batchNumber} — ${fmt(qty)}`);
         } else {
           notes.push(`❌ ${lineLabel(row, loadLine)} — ${resolved.note || "Batch load needs ERP"}`);
@@ -1914,6 +1915,25 @@ function isRbMixBatch(batchNumber) {
 }
 
 /**
+ * RB Mix may go negative only on Kondhana.
+ * A named shed such as पुरंदर is never rewritten to Kondhana.
+ * No shed named → Kondhana, same as before.
+ */
+export function rbMixUsesKondhanaBucket(batchNumber, shed) {
+  if (!isRbMixBatch(batchNumber)) return false;
+  const named = String(shed || "").trim().toLowerCase();
+  if (!named) return true;
+  return named.includes("kondh") || named.includes("कोंढ");
+}
+
+function shedReplyName(raw) {
+  const text = String(raw || "").trim();
+  const marathi = text.match(/\(([^)]*[\u0900-\u097F][^)]*)\)/);
+  if (marathi) return marathi[1].trim();
+  return text.replace(/\s*\([^)]*\)/g, "").trim();
+}
+
+/**
  * RB Mix has no Kondhana stock. Keep one Kondhana line that may go negative.
  * Other batches are unchanged.
  */
@@ -2058,7 +2078,7 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
   }
 
   const batchId = matched[0]._id;
-  const negativeBatch = isRbMixBatch(matched[0].batchNumber);
+  const negativeBatch = rbMixUsesKondhanaBucket(matched[0].batchNumber, line.shed);
   if (negativeBatch) {
     const inwardId = await ensureRbMixKondhanaInward(batchId);
     if (!inwardId) {
@@ -2093,6 +2113,7 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
           batchId: String(batchId),
           plants: line.qty,
           label: `Batch ${matched[0].batchNumber} · कोंढाणा`,
+          shed: "कोंढाणा",
         },
       ],
       result,
@@ -2140,6 +2161,14 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
 
   const batchLabel = matched[0].batchNumber || line.batchNumber;
   if (!inwards.length) {
+    const named = String(line.shed || "").trim();
+    const shedLines = named
+      ? (po.secondaryInward || []).filter((si) => pollyhouseMatchesFilter(si.pollyhouse, named))
+      : [];
+    const shedQty = shedLines.reduce(
+      (sum, si) => sum + Math.max(0, Math.trunc(Number(si.availableQuantity) || 0)),
+      0
+    );
     const byShed = new Map();
     for (const si of po.secondaryInward || []) {
       const q = Math.max(0, Math.floor(Number(si?.availableQuantity) || 0));
@@ -2153,9 +2182,14 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
           .map(([ph, q]) => `• ${ph} — ${fmt(q)}`)
           .join("\n")}`
       : "";
+    const note = named && shedLines.length
+      ? `${named} वर Batch ${batchLabel} च्या ${fmt(shedQty)} रोपे आहेत — ${fmt(line.qty)} भरले नाहीत`
+      : named
+        ? `${named} वर Batch ${batchLabel} नाही — load नाही झाला`
+        : `No available shed stock for batch ${batchLabel}`;
     return {
       status: "pending",
-      note: `No available shed stock for batch ${batchLabel} at ${line.shed}${hint}`,
+      note: `${note}${hint}`,
       plantRowIndex: row.plantRowIndex,
     };
   }
@@ -2180,6 +2214,13 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
     };
   }
 
+  const bookedShed = [
+    ...new Set(
+      inwardSelections
+        .map((sel) => shedReplyName(inwards.find((si) => si.secondaryInwardId === sel.secondaryInwardId)?.pollyhouse))
+        .filter(Boolean)
+    ),
+  ].join(", ");
   const result = await executeSecondaryVehicleLoad({
     dispatchId: dispatchDoc._id,
     plantRowIndex: row.plantRowIndex,
@@ -2198,7 +2239,8 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
       {
         batchId: String(batchId),
         plants: line.qty,
-        label: `Batch ${matched[0].batchNumber} · ${line.shed}`,
+        label: `Batch ${matched[0].batchNumber}${bookedShed ? ` · ${bookedShed}` : ""}`,
+        shed: bookedShed,
       },
     ],
     result,

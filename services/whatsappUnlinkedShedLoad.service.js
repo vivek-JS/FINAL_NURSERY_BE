@@ -12,6 +12,7 @@ import {
 } from "./secondaryVehicleLoad.service.js";
 import { batchNumbersMatch } from "./lagwadWhatsappSlipParser.service.js";
 import { completeInstantOrderFromUnlinked } from "./whatsappUnlinkedShedLoadComplete.service.js";
+import { rbMixUsesKondhanaBucket } from "./whatsappHardeningLoadApply.service.js";
 
 function toQty(v) {
   return Math.max(0, Math.floor(Number(v) || 0));
@@ -34,7 +35,7 @@ function formatAvailableShedsHint(secondaryInward = []) {
 
 export async function validateBatchAndShedStock(batchNumber, shed) {
   const bn = String(batchNumber || "").trim();
-  if (!bn || batchNumbersMatch(bn, "RB Mix")) return bn;
+  if (!bn || rbMixUsesKondhanaBucket(bn, shed)) return bn;
   const batches = await DispatchBatch.find({ isActive: { $ne: false } })
     .select("_id batchNumber")
     .lean();
