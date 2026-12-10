@@ -278,7 +278,7 @@ test("after crates: banana batch, sowing dates, ready, and Sowing", () => {
   assert.equal(parseCrateFollowMessage("D 1215"), null);
 });
 
-test("partial vehicle shows loaded and remaining blocks", () => {
+test("partial vehicle reply lists only the varieties still left", () => {
   const text = formatPartialVehicleStatusReply({
     transportId: "1479",
     vehicleNumber: "MH19CY4382",
@@ -297,15 +297,10 @@ test("partial vehicle shows loaded and remaining blocks", () => {
     ],
   });
   assert.match(text, /^TID 1479/);
-  assert.match(text, /गाडी पूर्ण लोड नाही/);
-  assert.match(text, /लोड झालेले/);
-  assert.match(text, /Papaya \/ Pandurang/);
-  assert.match(text, /ready — 1,250/);
-  assert.match(text, /एकूण loaded 1,250 रोपे/);
-  assert.match(text, /लोड बाकी/);
+  assert.match(text, /MH19CY4382/);
   assert.match(text, /\*Watermelon · Prachand\*/);
   assert.match(text, /\*10,500 plants\*/);
-  assert.match(text, /बाकी भरा/);
+  assert.doesNotMatch(text, /Pandurang|लोड झालेले|लोड बाकी|ready/);
 });
 
 test("loaded vehicle slip and menu choices", () => {

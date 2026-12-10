@@ -766,15 +766,13 @@ export function formatLoadedVehicleReply({ transportId, groups, total, mode = "m
 }
 
 /**
- * Partial vehicle: loaded block + remaining crate block in one message.
+ * One variety already filled: the reply lists only what is still left.
  * remainingRows: [{ plant, variety, pieces }]
  */
 export function formatPartialVehicleStatusReply({
   transportId,
   vehicleNumber = "",
   driverName = "",
-  loadedGroups = [],
-  loadedTotal = 0,
   remainingRows = [],
 }) {
   const lines = [`TID ${transportId}`];
@@ -782,24 +780,6 @@ export function formatPartialVehicleStatusReply({
   const driver = String(driverName || "").trim();
   if (vehicle) lines.push(vehicle);
   if (driver) lines.push(driver);
-  lines.push("गाडी पूर्ण लोड नाही");
-  lines.push("");
-  lines.push("लोड झालेले");
-  let shownLoaded = 0;
-  for (const group of loadedGroups || []) {
-    if (!group?.sources?.length) continue;
-    shownLoaded += 1;
-    lines.push("");
-    lines.push(group.plant || "Variety");
-    for (const source of group.sources) {
-      lines.push(`${source.label} — ${fmtCount(source.plants)}`);
-    }
-  }
-  if (!shownLoaded) lines.push("—");
-  lines.push("");
-  lines.push(`एकूण loaded ${fmtCount(loadedTotal)} रोपे`);
-  lines.push("");
-  lines.push("लोड बाकी");
   let shownLeft = 0;
   for (const row of remainingRows || []) {
     const block = formatVarietyBlock(row.plant, row.variety, row.pieces);
@@ -808,9 +788,7 @@ export function formatPartialVehicleStatusReply({
     lines.push("");
     lines.push(block);
   }
-  if (!shownLeft) lines.push("—");
-  lines.push("");
-  lines.push("बाकी भरा, किंवा reply Sowing");
+  if (!shownLeft) lines.push("बाकी नाही");
   return lines.join("\n");
 }
 
