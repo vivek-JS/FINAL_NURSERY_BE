@@ -311,9 +311,29 @@ function isReadyBatch(batch) {
 }
 
 function batchesOnSowingDate(batches, dateIso) {
-  const exact = (batches || []).filter((batch) => datesMatchLoose(batch.sowingDate, dateIso));
-  if (exact.length) return exact.filter((batch) => (Number(batch.availablePlants ?? batch.freePlants) || 0) > 0);
-  return filterBatchesForLine(batches, { dateIso });
+  return (batches || []).filter(
+    (batch) =>
+      datesMatchLoose(batch.sowingDate, dateIso) &&
+      (Number(batch.availablePlants ?? batch.freePlants) || 0) > 0
+  );
+}
+
+function isGhSowingBatch(batch) {
+  const text = [
+    batch?.sowingName,
+    batch?.shedName,
+    batch?.pollyhouse,
+    batch?.requestNumber,
+    batch?.batchNumber,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return /\bgh\b|gh\s*regular|ghregular/i.test(text);
+}
+
+function lineWantsGh(line) {
+  const text = [line?.nameHint, line?.raw].filter(Boolean).join(" ");
+  return /\bgh\b|gh\s*regular|ghregular|जीएच/i.test(text);
 }
 
 function lineLabel(row, line) {
@@ -545,74 +565,118 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
       notes.push(`❌ ${lineLabel(row, line)} — ${err?.message || err}`);
       continue;
     }
-    const batches = filterBatchesForLine(options.batches || [], {
+    const wantsGh = lineWantsGh(line);
+    const allForLine = filterBatchesForLine(options.batches || [], {
       ...line,
-      dateIso: line.picks.find((pick) => pick.dateIso)?.dateIso || "",
+      dateIso: "",
     });
-    const done = [];
+    const ghFiltered = wantsGh
+      ? allForLine.filter((b) => isGhSowingBatch(b))
+      : allForLine.filter((b) => !isGhSowingBatch(b));
+    const batches = ghFiltered;
+
+    // Pre-validate ALL picks before applying ANY of them.
+    // If even 1 pick is missing or short, do NOT proceed with any pick.
+    const planned = [];
+    const pickErrors = [];
+    const usedByBatchId = new Map();
+    const withRemaining = (list) =>
+      (list || [])
+        .map((b) => {
+          const id = String(b._id || b.sowingEntryId || b.batchId || "");
+          const base = Number(b.availablePlants ?? b.freePlants) || 0;
+          const rem = Math.max(0, base - (usedByBatchId.get(id) || 0));
+          return { ...b, availablePlants: rem, freePlants: rem };
+        })
+        .filter((b) => b.availablePlants > 0);
+
     for (const pick of line.picks) {
-      try {
-        const want = Math.max(0, Math.floor(Number(pick.qty) || 0)) || rowNeed;
-        if (want < 1) {
-          done.push("how many plants?");
-          continue;
-        }
-        if (pick.kind === "ready") {
-          const ready = batches.filter((batch) => isReadyBatch(batch) && (Number(batch.availablePlants ?? batch.freePlants) || 0) > 0);
-          const allocated = takeFromBatches(ready, want);
-          if (!allocated.ok) {
-            done.push(`ready — ${allocated.note}`);
-            continue;
-          }
-          const saved = await applySowingSelections(
-            dispatchDoc,
-            row,
-            options,
-            allocated.selections,
-            `WA ready ${line.raw || ""}`
-          );
-          done.push(saved.ok ? `ready — ${fmt(want)}` : `ready — ${saved.note}`);
-          if (saved.ok) loadedByRow.set(row.plantRowIndex, (loadedByRow.get(row.plantRowIndex) || 0) + want);
-          continue;
-        }
-        if (pick.kind === "fifo") {
-          const allocated = takeFromBatches(batches, want);
-          if (!allocated.ok) {
-            done.push(allocated.note);
-            continue;
-          }
-          const saved = await applySowingSelections(
-            dispatchDoc,
-            row,
-            options,
-            allocated.selections,
-            `WA fifo ${line.raw || ""}`
-          );
-          done.push(saved.ok ? fmt(want) : saved.note);
-          if (saved.ok) loadedByRow.set(row.plantRowIndex, (loadedByRow.get(row.plantRowIndex) || 0) + want);
-          continue;
-        }
-        const dated = batchesOnSowingDate(batches, pick.dateIso);
-        const allocated = takeFromBatches(dated, want);
+      const want = Math.max(0, Math.floor(Number(pick.qty) || 0)) || rowNeed;
+      if (want < 1) {
+        pickErrors.push("how many plants?");
+        continue;
+      }
+      if (pick.kind === "ready") {
+        const ready = withRemaining(batches).filter((batch) => isReadyBatch(batch));
+        const allocated = takeFromBatches(ready, want);
         if (!allocated.ok) {
-          done.push(`${pick.dateIso.slice(8)}/${pick.dateIso.slice(5, 7)} — ${allocated.note}`);
+          pickErrors.push(`ready — ${allocated.note}`);
           continue;
         }
+        for (const s of allocated.selections) {
+          const id = String(s.sowingEntryId || s.batchId || "");
+          usedByBatchId.set(id, (usedByBatchId.get(id) || 0) + (Number(s.plants) || 0));
+        }
+        planned.push({ pick, want, selections: allocated.selections, label: "ready", notePrefix: "WA ready" });
+        continue;
+      }
+      if (pick.kind === "fifo") {
+        const pool = withRemaining(batches);
+        const allocated = takeFromBatches(pool, want);
+        if (!allocated.ok) {
+          pickErrors.push(wantsGh ? `GH — ${allocated.note}` : allocated.note);
+          continue;
+        }
+        for (const s of allocated.selections) {
+          const id = String(s.sowingEntryId || s.batchId || "");
+          usedByBatchId.set(id, (usedByBatchId.get(id) || 0) + (Number(s.plants) || 0));
+        }
+        planned.push({ pick, want, selections: allocated.selections, label: "", notePrefix: "WA fifo" });
+        continue;
+      }
+      const dateLabel = `${pick.dateIso.slice(8)}/${pick.dateIso.slice(5, 7)}`;
+      const dated = withRemaining(batchesOnSowingDate(batches, pick.dateIso));
+      if (!dated.length) {
+        pickErrors.push(`${dateLabel} — ${wantsGh ? "GH " : ""}sowing not found`);
+        continue;
+      }
+      const allocated = takeFromBatches(dated, want);
+      if (!allocated.ok) {
+        pickErrors.push(`${dateLabel} — ${allocated.note}`);
+        continue;
+      }
+      for (const s of allocated.selections) {
+        const id = String(s.sowingEntryId || s.batchId || "");
+        usedByBatchId.set(id, (usedByBatchId.get(id) || 0) + (Number(s.plants) || 0));
+      }
+      planned.push({
+        pick,
+        want,
+        selections: allocated.selections,
+        label: dateLabel,
+        notePrefix: `WA sowing ${pick.dateIso}`,
+      });
+    }
+
+    if (pickErrors.length) {
+      notes.push(`❌ ${lineLabel(row, line)}\n${pickErrors.join("\n")}`);
+      continue;
+    }
+
+    const done = [];
+    for (const plan of planned) {
+      try {
         const saved = await applySowingSelections(
           dispatchDoc,
           row,
           options,
-          allocated.selections,
-          `WA sowing ${pick.dateIso} ${line.raw || ""}`
+          plan.selections,
+          `${plan.notePrefix} ${line.raw || ""}`
         );
-        const label = `${pick.dateIso.slice(8)}/${pick.dateIso.slice(5, 7)}`;
-        done.push(saved.ok ? `${label} — ${fmt(want)}` : `${label} — ${saved.note}`);
-        if (saved.ok) loadedByRow.set(row.plantRowIndex, (loadedByRow.get(row.plantRowIndex) || 0) + want);
+        const bit = plan.label
+          ? saved.ok
+            ? `${plan.label} — ${fmt(plan.want)}`
+            : `${plan.label} — ${saved.note}`
+          : saved.ok
+            ? fmt(plan.want)
+            : saved.note;
+        done.push(bit);
+        if (saved.ok) loadedByRow.set(row.plantRowIndex, (loadedByRow.get(row.plantRowIndex) || 0) + plan.want);
       } catch (err) {
         done.push(err?.message || String(err));
       }
     }
-    const ok = done.some((bit) => /—\s*[\d,]/.test(bit) && !/no |only |not /i.test(bit));
+    const ok = done.some((bit) => /—\s*[\d,]/.test(bit) && !/no |only |not /i.test(bit)) || done.every((bit) => /^[\d,]+$/.test(bit));
     notes.push(`${ok ? "✅" : "❌"} ${lineLabel(row, line)}\n${done.join("\n")}`);
   }
 

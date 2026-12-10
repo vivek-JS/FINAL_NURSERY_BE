@@ -868,10 +868,10 @@ function parseOneCrateFollowSegment(ascii) {
         return [dateLine];
       }
     }
-    // Variety + sowing name (regular / regular rb / mini jumbo / fresh / old) + qty without plant word:
-    // "pandurang regular 123", "pandurang regular rb 123", "पांडुरंग रेग्युलर 123"
+    // Variety + sowing name (ghregular / gh regular / regular / regular rb / mini jumbo / fresh / old) + qty without plant word:
+    // "pandurang regular 123", "pandurang ghregular 50", "pandurang gh regular 50"
     if (
-      /(?:regular|reglar|रेग्युलर|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old|जुने)/i.test(ascii) &&
+      /(?:gh\s*regular|ghregular|regular|reglar|रेग्युलर|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old|जुने|\bgh\b)/i.test(ascii) &&
       /\d+\s*(?:रोपे|रोपं|plants?)?$/i.test(ascii)
     ) {
       const hintLine = parseFollowChunk("", ascii, 0, {});
@@ -1086,12 +1086,12 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
   const stripped = stripFreshOld(rest);
   if (stripped.hint) nameHint = stripped.hint;
   rest = stripped.text;
-  // "Regular RB" / "Regular" / "Mini Jumbo" stays a sowing-name hint; strip it from variety if another word precedes it.
+  // "GH Regular" / "GH" / "Regular RB" / "Regular" / "Mini Jumbo" stays a sowing-name hint; strip it from variety if another word precedes it.
   if (!nameHint) {
-    const hintRe = /\b((?:regular|reglar|रेग्युलर)(?:\s+rb)?|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old)\b/i;
+    const hintRe = /\b((?:gh\s*)?(?:regular|reglar|रेग्युलर)(?:\s+rb)?|ghregular|gh|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old)\b/i;
     const hm = rest.match(hintRe);
     if (hm) {
-      nameHint = clean(hm[1]).replace(/\breglar\b/i, "regular");
+      nameHint = clean(hm[1]).replace(/\breglar\b/i, "regular").replace(/\bghregular\b/i, "gh regular");
       const withoutHint = clean(rest.replace(hintRe, " "));
       if (withoutHint) rest = withoutHint;
     }
