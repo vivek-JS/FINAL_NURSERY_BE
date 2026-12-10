@@ -663,13 +663,17 @@ async function handleLoadedMenuText(msg, session, text) {
     return { handled: true, reason: "loaded_increase" };
   }
   if (choice === 3) {
-    const emptied = await emptyLoadedVehicle(session.transportId);
-    setSession(chatJid, {
-      type: "hardening_crate_follow",
-      transportId: session.transportId,
-      dispatchId: session.dispatchId,
-    });
-    await replyChat(msg, emptied.reply);
+    try {
+      const emptied = await emptyLoadedVehicle(session.transportId);
+      setSession(chatJid, {
+        type: "hardening_crate_follow",
+        transportId: session.transportId,
+        dispatchId: session.dispatchId,
+      });
+      await replyChat(msg, emptied.reply);
+    } catch (err) {
+      await replyChat(msg, `❌ ${err?.message || err}`);
+    }
     return { handled: true, reason: "loaded_empty" };
   }
   return { handled: false };

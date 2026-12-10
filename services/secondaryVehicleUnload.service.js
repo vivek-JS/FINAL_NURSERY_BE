@@ -212,9 +212,10 @@ async function executeOneSecondaryUnloadLine({
   const traysReturned = fullTrays + (partialPlants > 0 ? 1 : 0);
   const fullUnload = unloadQty >= currentPlants;
 
-  /** Papaya / sowingAllowed: restore availablePlants on calendar slot. */
+  /** Papaya / sowingAllowed: restore the sowing batch even when the ready slot id was not stored. */
   if (isSowReady) {
-    if (!sowReadySlotId) {
+    const hasSowingBatch = Boolean(outward.sowingBatchId);
+    if (!sowReadySlotId && !hasSowingBatch) {
       throw new AppError("Sow-ready outward missing sowReadySlotId", 400);
     }
 
@@ -247,7 +248,7 @@ async function executeOneSecondaryUnloadLine({
 
     let slotRestore = 0;
     try {
-      if (outward.sowBucket) {
+      if (outward.sowBucket || outward.sowingBatchId) {
         const restoreResult = await restoreSowBatchDispatch({
           session,
           outward,
