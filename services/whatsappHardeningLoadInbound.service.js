@@ -297,6 +297,13 @@ export async function handleHardeningLoadInboundMessage(msg) {
     }
   }
 
+  // ".." closes the open vehicle thread so the next message starts clean.
+  if (text === "..") {
+    clearSession(chatJid);
+    await replyChat(msg, "थ्रेड बंद.");
+    return { handled: true, reason: "thread_reset" };
+  }
+
   // A quoted / tagged dispatch message selects that vehicle only.
   pinQuotedSlip(msg);
 
