@@ -23,6 +23,8 @@ const ORDER_FIELDS = [
   "deliveryDate",
   "orderBookingDate",
   "createdAt",
+  "statusChanges.newStatus",
+  "statusChanges.createdAt",
   "farmer",
 ].join(" ");
 

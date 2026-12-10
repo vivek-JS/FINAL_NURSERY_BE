@@ -136,7 +136,7 @@ function labelSowing(batch) {
   const name = String(batch.sowingName || "").trim();
   const date = String(batch.sowingDate || batch.outDate || batch.plantReadyDate || "").trim();
   const isOld = batch.oldBatch || /^old|june|जुन/i.test(name);
-  const isFresh = /^fresh$/i.test(name);
+  const isFresh = /^fresh\b/i.test(name);
   if (isFresh) return `Fresh${date ? ` ${date}` : ""}`;
   if (isOld || name) return `${name || "Old"}${date ? ` ${date}` : ""}`.trim();
   return date || batch.requestNumber || batch.batchId || "sowing";
@@ -1477,7 +1477,7 @@ function filterBatchesForLine(batches, line) {
     if (dated.length) list = dated;
   }
   if (line.nameHint === "fresh") {
-    const fresh = list.filter((b) => /^fresh$/i.test(String(b.sowingName || "")));
+    const fresh = list.filter((b) => /^fresh\b/i.test(String(b.sowingName || "")));
     if (fresh.length) list = fresh;
   } else if (line.nameHint === "old") {
     const old = list.filter(
@@ -2553,7 +2553,7 @@ export async function listActiveSowingsStock({ plant = "", variety = "" } = {}) 
     }
     available = Math.max(0, Math.floor(available));
     const name = String(doc.sowingName || "").trim();
-    const isFresh = /^fresh$/i.test(name);
+    const isFresh = /^fresh\b/i.test(name);
     const isOld = Boolean(doc.oldBatch) || /old|june|जुन/i.test(name);
     const kind = isFresh ? "Fresh" : isOld ? name || "Old" : name || "Active";
     const date = String(doc.sowingDate || doc.sowDay || "").trim();

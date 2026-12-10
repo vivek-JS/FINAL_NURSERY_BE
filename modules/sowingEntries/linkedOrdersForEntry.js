@@ -26,6 +26,19 @@ function onThisEntry(src, entry) {
   return sameRequest(src, entry);
 }
 
+/** When the order was marked dispatched. Later repeats keep the latest time. */
+export function dispatchedAtOf(order) {
+  const changes = Array.isArray(order?.statusChanges) ? order.statusChanges : [];
+  let at = null;
+  for (const change of changes) {
+    if (String(change?.newStatus || "").toUpperCase() !== "DISPATCHED") continue;
+    const when = change.createdAt || change.updatedAt || null;
+    if (!when) continue;
+    if (!at || new Date(when).getTime() > new Date(at).getTime()) at = when;
+  }
+  return at;
+}
+
 function coverOffsetDays(deliveryDate, readyDateMeta) {
   if (!deliveryDate || !readyDateMeta) return null;
   const del = new Date(deliveryDate);
@@ -216,6 +229,7 @@ export function linkedOrdersForEntry(entry, orders) {
       ),
       bookingDate: order?.orderBookingDate || order?.createdAt || null,
       deliveryDate: order?.deliveryDate || null,
+      dispatchedAt: dispatchedAtOf(order),
       coverOffsetDays: coverOffsetDays(order?.deliveryDate, ready),
       ...breakdown,
       fromThisSowing: breakdown.sownHere,

@@ -160,6 +160,23 @@ test("a cancelled cover is shown on the entry but is not booking", () => {
   assert.equal(attributedOrderPlants(withCancel, orders), 20000);
 });
 
+test("dispatched date is the latest change into DISPATCHED", () => {
+  const [card] = linkedOrdersForEntry(entry, [
+    {
+      _id: "order-4313",
+      orderId: 4313,
+      numberOfPlants: 1000,
+      orderStatus: "DISPATCHED",
+      sowingCoverSources: [{ batchId: "batch-17", plants: 1000 }],
+      statusChanges: [
+        { newStatus: "READY_FOR_DISPATCH", createdAt: "2026-12-01T06:00:00.000Z" },
+        { newStatus: "DISPATCHED", createdAt: "2026-12-10T06:09:31.661Z" },
+      ],
+    },
+  ]);
+  assert.equal(card.dispatchedAt, "2026-12-10T06:09:31.661Z");
+});
+
 test("orders not on the entry document are left out", () => {
   const cards = linkedOrdersForEntry(entry, [
     { _id: "other", orderId: 1, numberOfPlants: 10, sowingCoverSources: [] },
