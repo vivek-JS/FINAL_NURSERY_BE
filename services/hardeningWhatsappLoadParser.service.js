@@ -1107,6 +1107,7 @@ export function parseStockListQuery(text) {
     if (!cleaned) return { plant: "", variety: "" };
     const { plant, variety } = splitPlantVariety(cleaned);
     if (!variety && plant) return { plant: "", variety: plant };
+    if (plant && !plantWordPattern().test(plant)) return { plant: "", variety: cleaned };
     return { plant, variety };
   }
   const m = ascii.match(

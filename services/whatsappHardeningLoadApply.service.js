@@ -90,6 +90,8 @@ const VARIETY_ALIASES = [
   ["ब्लॅक मॅजिक", "black magic", "blackmagic"],
   ["अनमोल", "anmol"],
   ["जी9", "g9", "जी 9", "g 9", "grand naine"],
+  ["रेग्युलर rb", "regular rb", "रेग्युलर आरबी"],
+  ["मिनी जम्बो", "mini jumbo", "minijumbo"],
   ["maxx", "max", "मैक्स"],
   ["rb15", "rb 15", "१५", "15"],
 ];
