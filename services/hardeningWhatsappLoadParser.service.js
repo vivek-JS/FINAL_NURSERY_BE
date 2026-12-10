@@ -352,6 +352,41 @@ export function parseHardeningWhatsappMessage(text) {
   return { kind, transportId, lines, raw };
 }
 
+const BANANA_TAIL_RE =
+  /^(.*?)(?:^|\s)((?:पुरंदर|पन्हाळगड|पन्हालगड|विशाळगड|विशालगड|कोंढाणा|कोंढाना|सलहेर|purandar|panhalgad|panhal|vishalgad|kondhana|salher)\s+\d{2,6}\s+\d{1,6})\s*$/i;
+
+/**
+ * "1 3000 2 5000" fills numbered sowings.
+ * A shed line under it, "पुरंदर 1233 11999", fills the banana on the same vehicle.
+ */
+export function splitSowingMenuReply(text) {
+  const rows = String(text || "")
+    .split(/\r?\n/)
+    .map((row) => row.trim())
+    .filter(Boolean);
+  const pickParts = [];
+  const loadLines = [];
+  for (const row of rows) {
+    const match = row.match(BANANA_TAIL_RE);
+    const bananaText = match ? clean(match[2]) : "";
+    const pickText = match ? clean(match[1]) : row;
+    if (bananaText) {
+      const parsed = parseCrateFollowMessage(bananaText);
+      const lines = (parsed?.kind === "load" ? parsed.lines : []).filter(
+        (line) => line.shed && line.batchNumber && Number(line.qty) > 0
+      );
+      if (lines.length) {
+        loadLines.push(...lines);
+        if (pickText) pickParts.push(pickText);
+        continue;
+      }
+    }
+    pickParts.push(row);
+  }
+  const pick = pickParts.length ? parseSowingPickReply(pickParts.join(" ")) : null;
+  return { pick, loadLines };
+}
+
 /** Parse sow-pick reply: "2" or "1 4000 2 3200" */
 export function parseSowingPickReply(text) {
   const ascii = clean(devanagariToAsciiDigits(text));

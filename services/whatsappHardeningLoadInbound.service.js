@@ -15,6 +15,7 @@ import {
   parseShortReturnCommand,
   parseStockListQuery,
   parseSowingPickReply,
+  splitSowingMenuReply,
   stripUnlinkedEntryPrefix,
   transportIdFromCrateSlip,
 } from "./hardeningWhatsappLoadParser.service.js";
@@ -750,18 +751,34 @@ async function handleCrateFollowText(msg, session, text) {
   }
 
   if (session.type === "hardening_sowing_menu" && !/\d{1,2}[./-]\d{1,2}/.test(text)) {
-    const pick = parseSowingPickReply(text);
-    if (pick && (pick.mode === "single" || pick.mode === "multi")) {
-      const picks = pick.mode === "single" ? [{ index: pick.index, qty: null }] : pick.picks;
-      const applied = await applyNumberedSowingPicks({
-        transportId: session.transportId,
-        candidates: session.candidates,
-        picks,
-      });
-      const loadedOk = /(?:^|\n)✅/.test(String(applied.reply || ""));
+    const split = splitSowingMenuReply(text);
+    const pick = split.pick;
+    if ((pick && (pick.mode === "single" || pick.mode === "multi")) || split.loadLines.length) {
+      const parts = [];
+      let fullyLoaded = false;
+      let loadedOk = false;
+      if (pick && (pick.mode === "single" || pick.mode === "multi")) {
+        const picks = pick.mode === "single" ? [{ index: pick.index, qty: null }] : pick.picks;
+        const applied = await applyNumberedSowingPicks({
+          transportId: session.transportId,
+          candidates: session.candidates,
+          picks,
+        });
+        if (applied?.reply) parts.push(applied.reply);
+        fullyLoaded = Boolean(applied?.fullyLoaded);
+        loadedOk = /(?:^|\n)✅/.test(String(applied?.reply || ""));
+      }
+      if (split.loadLines.length) {
+        const applied = await applyCrateFollowLoad({
+          transportId: session.transportId,
+          lines: split.loadLines,
+        });
+        if (applied?.reply) parts.push(applied.reply);
+        fullyLoaded = Boolean(applied?.fullyLoaded);
+        loadedOk = loadedOk || /(?:^|\n)✅/.test(String(applied?.reply || ""));
+      }
       if (loadedOk) {
-        // Prefer fullyLoaded from apply when present; otherwise keep following.
-        if (applied.fullyLoaded) clearSession(chatJid);
+        if (fullyLoaded) clearSession(chatJid);
         else {
           setSession(chatJid, {
             type: "hardening_crate_follow",
@@ -770,8 +787,8 @@ async function handleCrateFollowText(msg, session, text) {
           });
         }
       }
-      await replyChat(msg, applied.reply);
-      return { handled: true, reason: "sowing_picks" };
+      await replyChat(msg, parts.filter(Boolean).join("\n\n"));
+      return { handled: true, reason: split.loadLines.length ? "sowing_picks_and_banana" : "sowing_picks" };
     }
   }
 

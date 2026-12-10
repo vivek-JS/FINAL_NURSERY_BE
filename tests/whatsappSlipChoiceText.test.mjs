@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseDirectDispatchLoad } from "../services/hardeningWhatsappLoadParser.service.js";
+import { parseDirectDispatchLoad, splitSowingMenuReply } from "../services/hardeningWhatsappLoadParser.service.js";
 import {
   formatCavitySowingList,
   formatSowingChangeLine,
@@ -85,11 +85,32 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
       "Watermelon · Impact",
       "3) *27/11* — बाकी *73,530*",
       "",
-      "26/11 1000  06/12 4000",
+      "1 3000 2 5000",
       "पुरंदर 1233 11999",
     ].join("\n")
   );
-  assert.doesNotMatch(formatCavitySowingList("1524", [], { bananaQty: 0 }), /पुरंदर 1233/);
+  const plain = formatCavitySowingList("1524", [{ cavity: "45 Cavity", crop: "Papaya · W-46", label: "1) *28/11* — बाकी *1,270*" }]);
+  assert.match(plain, /1 3000 2 5000/);
+  assert.doesNotMatch(plain, /पुरंदर 1233/);
+});
+
+test("number reply and the banana line fill together", () => {
+  const split = splitSowingMenuReply("1 3000 2 5000\nपुरंदर 1233 11999");
+  assert.deepEqual(split.pick.picks, [
+    { index: 1, qty: 3000 },
+    { index: 2, qty: 5000 },
+  ]);
+  assert.equal(split.loadLines.length, 1);
+  assert.equal(split.loadLines[0].shed, "पुरंदर");
+  assert.equal(split.loadLines[0].batchNumber, "RB 1233");
+  assert.equal(split.loadLines[0].qty, 11999);
+
+  const sameLine = splitSowingMenuReply("1 3000 2 5000 पुरंदर 1233 11999");
+  assert.deepEqual(sameLine.pick.picks, [
+    { index: 1, qty: 3000 },
+    { index: 2, qty: 5000 },
+  ]);
+  assert.equal(sameLine.loadLines[0].batchNumber, "RB 1233");
 });
 
 test("reply 1 keeps a linked sowing and still pre-fills varieties with none", () => {
