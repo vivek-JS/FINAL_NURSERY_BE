@@ -1702,14 +1702,17 @@ async function plantRowForBatch(plantRows, batchNumber, opts = {}) {
 }
 
 function matchPlantRow(rows, line) {
-  const hits = (rows || []).filter(
-    (r) =>
-      namesLooseMatch(r.plantName, line.plant) &&
-      (!line.variety || varietyLooseMatch(r.subtypeName, line.variety) || varietyLooseMatch(r.name, line.variety))
-  );
+  const plant = String(line?.plant || "").trim();
+  const variety = String(line?.variety || "").trim();
+  const hits = (rows || []).filter((row) => {
+    const plantOk = !plant || namesLooseMatch(row.plantName, plant) || namesLooseMatch(row.name, plant);
+    const varietyOk =
+      !variety || varietyLooseMatch(row.subtypeName, variety) || varietyLooseMatch(row.name, variety);
+    return plantOk && varietyOk;
+  });
   if (hits.length === 1) return { row: hits[0], candidates: hits };
-  if (!hits.length) {
-    const byPlant = (rows || []).filter((r) => namesLooseMatch(r.plantName, line.plant));
+  if (!hits.length && plant) {
+    const byPlant = (rows || []).filter((row) => namesLooseMatch(row.plantName, plant));
     return { row: byPlant.length === 1 ? byPlant[0] : null, candidates: byPlant };
   }
   return { row: null, candidates: hits };

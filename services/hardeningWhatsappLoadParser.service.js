@@ -520,6 +520,7 @@ export function parseDirectDispatchLoad(text) {
   if (!head) return null;
   const lines = [];
   for (const row of rows.slice(1)) {
+    if (/^[-–—_=]{3,}$/.test(row)) continue;
     const parsed = parseCrateFollowMessage(row);
     if (parsed?.kind === "sowing_list" && !lines.length) {
       return {
@@ -968,6 +969,13 @@ function parseOneCrateFollowSegment(ascii) {
       if (hintLine && hintLine.picks?.length && hintLine.variety) {
         return [hintLine];
       }
+    }
+    // Variety + qty, no plant word: "Pandurang 270", "Vikram-77 180"
+    if (/\d+\s*$/.test(ascii)) {
+      const qtyLine = parseFollowChunk("", ascii, 0, {});
+      const variety = String(qtyLine?.variety || "").trim();
+      const named = variety && !/^\d/.test(variety) && !/\s\d/.test(variety);
+      if (qtyLine?.picks?.length && named) return [qtyLine];
     }
     return [];
   }

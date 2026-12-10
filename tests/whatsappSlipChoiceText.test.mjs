@@ -78,8 +78,10 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
       "*45 Cavity*",
       "Papaya · W-46",
       "1) W-46 *28/11* — बाकी *6,960*",
+      "------",
       "Papaya · Vikram 77",
       "2) *30/11* — बाकी *4,896*",
+      "------",
       "",
       "*126 Cavity*",
       "Watermelon · Impact",
@@ -142,23 +144,27 @@ test("copy-paste fill keeps a linked sowing and leaves the rest for the system t
     text,
     [
       "D 1524",
-      "Papaya W-46 28/11 1270",
-      "Watermelon Impact 18000",
-      "Papaya Vikram 77 180",
-      "Papaya Pandurang 270",
+      "W-46 28/11 1270",
+      "------",
+      "Impact 18000",
+      "------",
+      "Vikram-77 180",
+      "------",
+      "Pandurang 270",
     ].join("\n")
   );
   const parsed = parseDirectDispatchLoad(text);
   assert.equal(parsed.kind, "load");
   assert.equal(parsed.transportId, "1524");
   assert.equal(parsed.lines.length, 4);
+  assert.equal(parsed.lines[0].variety, "W-46");
   assert.equal(parsed.lines[0].picks[0].kind, "date");
   assert.equal(parsed.lines[0].picks[0].dateIso, "2026-11-28");
   assert.equal(parsed.lines[0].picks[0].qty, 1270);
   assert.equal(parsed.lines[1].variety, "Impact");
   assert.equal(parsed.lines[1].picks[0].kind, "fifo");
+  assert.equal(parsed.lines[2].variety, "Vikram-77");
   assert.equal(parsed.lines[1].picks[0].qty, 18000);
-  assert.equal(parsed.lines[2].variety, "Vikram 77");
   assert.equal(parsed.lines[2].picks[0].kind, "fifo");
   assert.equal(parsed.lines[2].picks[0].qty, 180);
   assert.equal(parsed.lines[3].variety, "Pandurang");

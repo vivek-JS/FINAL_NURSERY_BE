@@ -10,6 +10,7 @@ export const SLIP_SOWING_CHOICE_FOOTER = "1 वरील sowing ने गाड
 export const SOWING_CHANGE_FORMAT = "26/11 1000  06/12 4000";
 export const SOWING_PICK_FORMAT = "1 3000 2 5000";
 export const BANANA_FILL_FORMAT = "पुरंदर 1233 11999";
+export const SLIP_DIVIDER = "------";
 
 function fmt(n) {
   return (Number(n) || 0).toLocaleString("en-IN");
@@ -60,10 +61,17 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0 
     varieties.get(crop).push(item.label);
   }
   const lines = [`TID ${transportId}`, "सोइंग बदला"];
+  let firstVariety = true;
   for (const [cavity, varieties] of cavities) {
-    lines.push("");
-    lines.push(`*${cavity}*`);
+    let cavityPrinted = false;
     for (const [crop, labels] of varieties) {
+      if (!firstVariety) lines.push(SLIP_DIVIDER);
+      firstVariety = false;
+      if (!cavityPrinted) {
+        lines.push("");
+        lines.push(`*${cavity}*`);
+        cavityPrinted = true;
+      }
       if (crop && crop !== "Sowing") lines.push(crop);
       for (const label of labels) lines.push(label);
     }
@@ -112,6 +120,12 @@ function shortDay(iso) {
   return `${Number(match[3])}/${Number(match[2])}`;
 }
 
+function pasteVarietyName(variety) {
+  return String(variety || "")
+    .trim()
+    .replace(/(\D)\s+(\d+)\s*$/, "$1-$2");
+}
+
 /**
  * Block the sender copies back to fill this vehicle.
  * A linked sowing keeps its date. Varieties with none are qty only — the load adds the sowing.
@@ -121,14 +135,12 @@ export function formatSlipFillPaste(transportId, varieties) {
   const lines = [];
   for (const row of varieties || []) {
     if (isBananaPlantName(row?.plant) || isBananaPlantName(row?.variety)) continue;
-    const plant = String(row?.plant || "").trim();
-    const variety = String(row?.variety || "").trim();
+    const variety = pasteVarietyName(row?.variety);
     const qty = Math.floor(Number(row?.qty) || 0);
-    if ((!plant && !variety) || qty < 1) continue;
-    const name = [plant, variety].filter(Boolean).join(" ");
+    if (!variety || qty < 1) continue;
     const day = shortDay(row?.dateIso);
-    lines.push(day ? `${name} ${day} ${qty}` : `${name} ${qty}`);
+    lines.push(day ? `${variety} ${day} ${qty}` : `${variety} ${qty}`);
   }
   if (!tid || !lines.length) return "";
-  return [`D ${tid}`, ...lines].join("\n");
+  return [`D ${tid}`, lines.join(`\n${SLIP_DIVIDER}\n`)].join("\n");
 }
