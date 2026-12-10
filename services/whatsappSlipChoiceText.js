@@ -5,7 +5,7 @@ import {
   splitDispatchPlantLabel,
 } from "./hardeningWhatsappLoadParser.service.js";
 
-export const SLIP_SOWING_CHOICE_FOOTER = "1 वरील sowing ने गाडी भरा\n2 sowing बदला";
+export const SLIP_SOWING_CHOICE_FOOTER = "1 वरील sowing ने गाडी भरा\n2 sowing बदला\n3 copy paste";
 
 export const SOWING_CHANGE_FORMAT = "26/11 1000  06/12 4000";
 
@@ -44,6 +44,33 @@ export function formatSowingChangeList(transportId, items) {
     "",
     SOWING_CHANGE_FORMAT,
   ].join("\n");
+}
+
+/** All sowings on the vehicle, grouped by cavity, numbered from 1. One banana adds its load line at the bottom. */
+export function formatCavitySowingList(transportId, candidates, { bananaQty = 0 } = {}) {
+  const cavities = new Map();
+  for (const item of candidates || []) {
+    const cavity = String(item.cavity || "").trim() || "Sowing";
+    if (!cavities.has(cavity)) cavities.set(cavity, new Map());
+    const varieties = cavities.get(cavity);
+    const crop = String(item.crop || "").trim() || "Sowing";
+    if (!varieties.has(crop)) varieties.set(crop, []);
+    varieties.get(crop).push(item.label);
+  }
+  const lines = [`TID ${transportId}`, "सोइंग बदला"];
+  for (const [cavity, varieties] of cavities) {
+    lines.push("");
+    lines.push(`*${cavity}*`);
+    for (const [crop, labels] of varieties) {
+      if (crop && crop !== "Sowing") lines.push(crop);
+      for (const label of labels) lines.push(label);
+    }
+  }
+  lines.push("");
+  lines.push(SOWING_CHANGE_FORMAT);
+  const qty = Math.floor(Number(bananaQty) || 0);
+  if (qty > 0) lines.push(`केळी R123 ${qty}`);
+  return lines.join("\n");
 }
 
 export function formatVarietyChangeAsk(transportId, varieties) {

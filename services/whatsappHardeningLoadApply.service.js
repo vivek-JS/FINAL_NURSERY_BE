@@ -21,10 +21,9 @@ import {
 } from "./hardeningWhatsappLoadParser.service.js";
 import { batchNumbersMatch } from "./lagwadWhatsappSlipParser.service.js";
 import {
+  formatCavitySowingList,
   formatSowingChangeLine,
   SLIP_SOWING_CHOICE_FOOTER,
-  formatSlipFillPaste,
-  SOWING_CHANGE_FORMAT,
 } from "./whatsappSlipChoiceText.js";
 import Dispatch from "../models/dispatch.model.js";
 import DispatchBatch from "../models/dispatchBatch.model.js";
@@ -210,10 +209,31 @@ function slipChoicesFromRows(dispatchDoc, rows, sowingsByKey, loadedByRow) {
     .filter((row) => row.qty > 0);
 }
 
-function appendFillPaste(reply, transportId, slipChoices) {
-  const paste = formatSlipFillPaste(transportId, slipChoices);
-  if (!paste) return reply;
-  return [reply, SLIP_SOWING_CHOICE_FOOTER, paste].filter(Boolean).join("\n\n");
+function appendSlipFooter(reply) {
+  return [reply, SLIP_SOWING_CHOICE_FOOTER].filter(Boolean).join("\n\n");
+}
+
+function rowCavityName(dispatchDoc, row) {
+  const detail = (dispatchDoc?.plantsDetails || [])[row?.plantRowIndex];
+  const pieces = piecesFromCrates(detail?.crates);
+  return String(pieces.find((piece) => piece.cavityName)?.cavityName || "").trim();
+}
+
+/** Remaining plants on the single open banana row. More than one banana stays off this line. */
+function singleBananaRemaining(dispatchDoc, plantRows, loadedByRow) {
+  const open = [];
+  for (const row of plantRows || []) {
+    const banana =
+      isBananaPlantName(row.plantName) ||
+      isBananaPlantName(row.name) ||
+      isBananaPlantName(row.subtypeName);
+    if (!banana) continue;
+    const need = plantsOnDetail(dispatchDoc, row);
+    const loaded = Number(loadedByRow?.get?.(row.plantRowIndex) || 0);
+    const left = need - loaded;
+    if (need > 0 && left > Math.floor(need * 0.02)) open.push(left);
+  }
+  return open.length === 1 ? open[0] : 0;
 }
 
 /**
@@ -262,7 +282,7 @@ export async function replyDispatchVarietyCrates(transportId) {
   if (slip.loaded) {
     const sowingsByKey = await linkedSowingsByVarietyForDispatch(dispatchDoc).catch(() => new Map());
     const slipChoices = slipChoicesFromRows(dispatchDoc, openSowingRows, sowingsByKey, loadedSums.byRow);
-    const reply = appendFillPaste(slip.reply, dispatchDoc.transportId || id, slipChoices);
+    const reply = appendSlipFooter(slip.reply);
     return {
       reply,
       dispatchId: String(dispatchDoc._id),
@@ -318,7 +338,7 @@ export async function replyDispatchVarietyCrates(transportId) {
   });
   const sowingAllowed = openSowingRows.length > 0;
   const slipChoices = slipChoicesFromRows(dispatchDoc, openSowingRows, sowingsByKey, loadedSums.byRow);
-  if (sowingAllowed) reply = appendFillPaste(reply, dispatchDoc.transportId || id, slipChoices);
+  if (sowingAllowed) reply = appendSlipFooter(reply);
 
   return {
     reply,
@@ -978,7 +998,11 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
   const candidates = [];
 
   for (const row of plantRows) {
-    if (!row.sowingAllowed) continue;
+    const banana =
+      isBananaPlantName(row.plantName) ||
+      isBananaPlantName(row.name) ||
+      isBananaPlantName(row.subtypeName);
+    if (banana || !row.sowingAllowed) continue;
     const need = plantsOnDetail(dispatchDoc, row);
     const loaded = Number(loadedSums.byRow?.get(row.plantRowIndex) || 0);
     if (need < 1 || need - loaded <= Math.floor(need * 0.02)) continue;
@@ -1000,6 +1024,8 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
         : String(batch.sowingName || "").trim();
       candidates.push({
         index: candidates.length + 1,
+        cavity: rowCavityName(dispatchDoc, row),
+        crop: [row.plantName, row.subtypeName].filter(Boolean).join(" · "),
         label: formatSowingChangeLine(candidates.length + 1, {
           name: displayName,
           date: displayDate,
@@ -1015,20 +1041,15 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
     }
   }
 
-  if (!candidates.length) {
+  const bananaQty = singleBananaRemaining(dispatchDoc, plantRows, loadedSums.byRow);
+  if (!candidates.length && bananaQty < 1) {
     return {
       reply: `TID ${dispatchDoc.transportId}\nNo remaining sowing to load on this vehicle.`,
       candidates: [],
     };
   }
   return {
-    reply: [
-      `TID ${dispatchDoc.transportId}`,
-      "सोइंग बदला",
-      ...candidates.map((item) => item.label),
-      "",
-      SOWING_CHANGE_FORMAT,
-    ].join("\n"),
+    reply: formatCavitySowingList(dispatchDoc.transportId, candidates, { bananaQty }),
     candidates,
     dispatchId: String(dispatchDoc._id),
     transportId: String(dispatchDoc.transportId || transportId),

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { parseDirectDispatchLoad } from "../services/hardeningWhatsappLoadParser.service.js";
 import {
+  formatCavitySowingList,
   formatSowingChangeLine,
   formatSowingChangeList,
   formatSlipFillPaste,
@@ -40,7 +41,55 @@ test("two varieties are asked before the sowing list", () => {
   assert.match(text, /कोणती variety\?/);
   assert.match(text, /1\) Papaya · Taiwan/);
   assert.match(text, /2\) Watermelon · SImbha/);
-  assert.equal(SLIP_SOWING_CHOICE_FOOTER, "1 वरील sowing ने गाडी भरा\n2 sowing बदला");
+  assert.equal(
+    SLIP_SOWING_CHOICE_FOOTER,
+    "1 वरील sowing ने गाडी भरा\n2 sowing बदला\n3 copy paste"
+  );
+});
+
+test("sowing list is cavity-wise, numbered, and a single banana format sits at the bottom", () => {
+  const text = formatCavitySowingList(
+    "1524",
+    [
+      {
+        cavity: "45 Cavity",
+        crop: "Papaya · W-46",
+        label: "1) W-46 *28/11* — बाकी *6,960*",
+      },
+      {
+        cavity: "45 Cavity",
+        crop: "Papaya · Vikram 77",
+        label: "2) *30/11* — बाकी *4,896*",
+      },
+      {
+        cavity: "126 Cavity",
+        crop: "Watermelon · Impact",
+        label: "3) *27/11* — बाकी *73,530*",
+      },
+    ],
+    { bananaQty: 7700 }
+  );
+  assert.equal(
+    text,
+    [
+      "TID 1524",
+      "सोइंग बदला",
+      "",
+      "*45 Cavity*",
+      "Papaya · W-46",
+      "1) W-46 *28/11* — बाकी *6,960*",
+      "Papaya · Vikram 77",
+      "2) *30/11* — बाकी *4,896*",
+      "",
+      "*126 Cavity*",
+      "Watermelon · Impact",
+      "3) *27/11* — बाकी *73,530*",
+      "",
+      "26/11 1000  06/12 4000",
+      "केळी R123 7700",
+    ].join("\n")
+  );
+  assert.doesNotMatch(formatCavitySowingList("1524", [], { bananaQty: 0 }), /केळी R123/);
 });
 
 test("reply 1 keeps a linked sowing and still pre-fills varieties with none", () => {

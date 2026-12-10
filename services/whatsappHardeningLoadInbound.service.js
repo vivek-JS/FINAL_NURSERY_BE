@@ -44,7 +44,7 @@ import {
   unloadForEdit,
   fmt,
 } from "./whatsappHardeningLoadApply.service.js";
-import { formatVarietyChangeAsk } from "./whatsappSlipChoiceText.js";
+import { formatSlipFillPaste, formatVarietyChangeAsk, SLIP_SOWING_CHOICE_FOOTER } from "./whatsappSlipChoiceText.js";
 import { maybeCreateBigReturnNotice } from "./whatsappReturnNotice.service.js";
 import { findDispatchActiveByIdOrTransport } from "./secondaryVehicleLoad.service.js";
 import { cancelDispatchAndRegenDc } from "./cancelDispatch.service.js";
@@ -324,7 +324,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
 
   // "1" / "2" on the गाडी भरा slip must keep that choice, even if the slip is quoted.
   const keepSlipChoice =
-    (text === "1" || text === "2") && getSession(chatJid)?.type === "hardening_slip_choice";
+    (text === "1" || text === "2" || text === "3") && getSession(chatJid)?.type === "hardening_slip_choice";
   if (!keepSlipChoice) {
     // A quoted / tagged dispatch message selects that vehicle only.
     pinQuotedSlip(msg);
@@ -899,9 +899,14 @@ async function handleSessionReply(msg, session, text) {
   }
 
   if (session.type === "hardening_slip_choice") {
-    if (text !== "1" && text !== "2") {
-      await replyChat(msg, "1 वरील sowing ने गाडी भरा\n2 sowing बदला");
+    if (text !== "1" && text !== "2" && text !== "3") {
+      await replyChat(msg, SLIP_SOWING_CHOICE_FOOTER);
       return { handled: true, reason: "slip_choice_need_number" };
+    }
+    if (text === "3") {
+      const paste = formatSlipFillPaste(session.transportId, session.varieties || []);
+      await replyChat(msg, paste || "कॉपी करायला काही नाही.");
+      return { handled: true, reason: "slip_choice_paste" };
     }
     if (text === "1") {
       const ready = (session.varieties || []).filter((row) => row.qty > 0);
@@ -943,22 +948,8 @@ async function handleSessionReply(msg, session, text) {
       }
       return { handled: true, reason: "slip_choice_fill" };
     }
-    const varieties = session.varieties || [];
-    if (varieties.length > 1) {
-      setSession(chatJid, {
-        type: "hardening_slip_variety_pick",
-        transportId: session.transportId,
-        dispatchId: session.dispatchId || "",
-        varieties,
-      });
-      await replyChat(msg, formatVarietyChangeAsk(session.transportId, varieties));
-      return { handled: true, reason: "slip_choice_ask_variety" };
-    }
-    const only = varieties[0] || {};
     const listed = await listDispatchActiveSowings({
       transportId: session.transportId,
-      plant: only.plant || "",
-      variety: only.variety || "",
     });
     setSession(chatJid, {
       type: "hardening_sowing_menu",
