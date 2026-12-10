@@ -1279,7 +1279,22 @@ export async function emptyLoadedVehicle(transportId) {
   };
 }
 
-/** "1 1200 2 1000" after the sowing list. */
+/** Hyphen qty must add up to that variety on the vehicle. Bare numbers already take the full need. */
+export function sowingVarietyQtyError(items, need) {
+  if (!items?.some((item) => item.explicit)) return "";
+  const total = items.reduce((sum, item) => sum + (Math.floor(Number(item.qty)) || 0), 0);
+  const want = Math.max(0, Math.floor(Number(need) || 0));
+  if (total === want) return "";
+  const crop = String(items[0].crop || "variety").trim() || "variety";
+  const wrote = items.map((item) => `${item.index}-${Math.floor(Number(item.qty)) || 0}`).join(" ");
+  return [
+    `❌ ${crop} चे प्रमाण जुळत नाही`,
+    `गाडीला *${fmt(want)}* हवे`,
+    `तुम्ही *${fmt(total)}* लिहिले — ${wrote}`,
+  ].join("\n");
+}
+
+/** "1 5 4 13" or "2-3000 4-500" after the sowing list. */
 export async function applyNumberedSowingPicks({ transportId, candidates, picks }) {
   const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
   if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}` };
@@ -1326,6 +1341,16 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
         reply: `TID ${dispatchDoc.transportId}\n❌ ${nums} एका variety चे आहेत\nप्रमाण द्या — ${sample}`,
       };
     }
+    const row = plantRows[Number(items[0].plantRowIndex)];
+    const need = row
+      ? Math.max(
+          0,
+          plantsOnDetail(dispatchDoc, row) -
+            Number(loadedSums.byRow?.get(row.plantRowIndex) || 0)
+        )
+      : 0;
+    const mismatch = sowingVarietyQtyError(items, need);
+    if (mismatch) return { reply: `TID ${dispatchDoc.transportId}\n${mismatch}` };
   }
   const notes = [];
   for (const [plantRowIndex, items] of byRow) {

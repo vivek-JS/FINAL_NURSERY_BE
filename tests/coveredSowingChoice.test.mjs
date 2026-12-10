@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   coveredSowingDateDecision,
   formatCoverSowingChoiceReply,
+  sowingVarietyQtyError,
   takeFromBatches,
 } from "../services/whatsappHardeningLoadApply.service.js";
 
@@ -108,4 +109,29 @@ test("a short sowing still takes the full increase and goes minus", () => {
     { batchId: "full", plants: 300 },
     { batchId: "tail", plants: 200 },
   ]);
+});
+
+test("a hyphen quantity that misses the variety is a Marathi error", () => {
+  const miss = sowingVarietyQtyError(
+    [{ index: 4, qty: 5000, explicit: true, crop: "Papaya · W-46" }],
+    1270
+  );
+  assert.match(miss, /W-46 चे प्रमाण जुळत नाही/);
+  assert.match(miss, /1,270/);
+  assert.match(miss, /4-5000/);
+
+  const split = sowingVarietyQtyError(
+    [
+      { index: 2, qty: 3000, explicit: true, crop: "Watermelon · Impact" },
+      { index: 4, qty: 15000, explicit: true, crop: "Watermelon · Impact" },
+    ],
+    18000
+  );
+  assert.equal(split, "");
+
+  const full = sowingVarietyQtyError(
+    [{ index: 3, qty: 1270, explicit: false, crop: "Papaya · W-46" }],
+    1270
+  );
+  assert.equal(full, "");
 });
