@@ -959,10 +959,13 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
   }
   const batchNotOnVehicle =
     !anyOk && notes.some((note) => /is not on this vehicle/i.test(String(note || "")));
+  const varietyNotOnVehicle =
+    !anyOk && notes.some((note) => /is not on TID/i.test(String(note || "")));
   return {
     reply: loadReplyWithPhotoAsk(dispatchDoc.transportId, notes, { askPhoto: anyOk }),
     fullyLoaded,
     batchNotOnVehicle,
+    varietyNotOnVehicle,
     transportId: String(dispatchDoc.transportId || transportId || ""),
     dispatchId: String(dispatchDoc._id),
   };
@@ -1501,13 +1504,63 @@ export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) 
 }
 
 /**
- * Find open dispatches (created on/after 2 Dec 2026) whose remaining/need qty
- * matches `qty` for a given variety (English or Marathi) and optional plant.
- * Used for no-D messages like "Pandurang 4/12 50" or "Pandurang 4/12 50 5/12 10".
+ * Undated "Pandurang 270" matches only when the vehicle still needs that exact qty.
+ * "impact 26/11 2400" matches any open vehicle that can take 2400, when that sowing date exists.
  */
-export async function findDispatchesMatchingVarietyQtyExact({ plant = "", variety = "", qty }) {
+export function varietyQtyMatchesVehicle({ remaining, need, want, dated = false, hasDateSowing = false } = {}) {
+  const left = Math.max(0, Math.floor(Number(remaining) || 0));
+  const full = Math.max(0, Math.floor(Number(need) || 0));
+  const qty = Math.max(0, Math.floor(Number(want) || 0));
+  if (full < 1 || qty < 1 || left <= Math.floor(full * 0.02)) return false;
+  if (dated) return hasDateSowing && left >= qty;
+  return left === qty || full === qty;
+}
+
+async function sowingKeysOnDate(dateIso) {
+  const iso = String(dateIso || "").slice(0, 10);
+  const mm = iso.slice(5, 7);
+  const dd = iso.slice(8, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return new Set();
+  const day = String(Number(dd));
+  const month = String(Number(mm));
+  const dmy = `^0?${day}[./-]0?${month}(?:[./-]|$)`;
+  const entries = await SowingEntry.find({
+    isIrrelevant: { $ne: true },
+    $or: [
+      { sowingDate: { $regex: `^${iso}` } },
+      { sowingDate: { $regex: dmy } },
+      { sowDay: { $regex: `^${iso}` } },
+      { sowDay: { $regex: dmy } },
+    ],
+  })
+    .select("plantId subtypeId sowingDate sowDay")
+    .lean();
+  const keys = new Set();
+  for (const entry of entries) {
+    if (!datesMatchLoose(entry.sowingDate || entry.sowDay, iso)) continue;
+    const plantId = String(entry.plantId || "");
+    const subtypeId = String(entry.subtypeId || "");
+    if (plantId && subtypeId) keys.add(`${plantId}\0${subtypeId}`);
+  }
+  return keys;
+}
+
+/**
+ * Find open dispatches (created on/after 2 Dec 2026) for a variety.
+ * No date: remaining or full need must equal `qty`.
+ * With dates: any vehicle that still needs at least `qty`, if each sowing date exists.
+ */
+export async function findDispatchesMatchingVarietyQtyExact({
+  plant = "",
+  variety = "",
+  qty,
+  dateIsos = [],
+}) {
   const want = Math.max(0, Math.floor(Number(qty) || 0));
   if ((!variety && !plant) || want < 1) return { ok: false, note: "Need variety + qty", hits: [] };
+  const dates = [...new Set((dateIsos || []).map((d) => String(d || "").slice(0, 10)).filter(Boolean))];
+  const dateKeySets = [];
+  for (const dateIso of dates) dateKeySets.push(await sowingKeysOnDate(dateIso));
   const since = new Date("2026-12-02T00:00:00+05:30");
 
   const dispatches = await Dispatch.find({
@@ -1519,6 +1572,8 @@ export async function findDispatchesMatchingVarietyQtyExact({ plant = "", variet
     .lean();
 
   const hits = [];
+  let sawVariety = false;
+  let dateOnVariety = false;
   for (const d of dispatches) {
     const plantRows = await plantRowsForDispatch(d);
     if (!plantRows.length) continue;
@@ -1530,8 +1585,23 @@ export async function findDispatchesMatchingVarietyQtyExact({ plant = "", variet
       }
       const need = plantsOnDetail(d, row);
       const remaining = remainingNeedForRow(d, row, loadedByRow);
-      if (remaining <= Math.floor(need * 0.02)) continue;
-      if (remaining !== want && need !== want) continue;
+      const rowKey = `${String(row.plantId || "")}\0${String(row.subTypeId || "")}`;
+      const hasDateSowing = dates.length > 0 && dateKeySets.every((keys) => keys.has(rowKey));
+      if (dates.length && remaining > Math.floor(need * 0.02)) {
+        sawVariety = true;
+        if (hasDateSowing) dateOnVariety = true;
+      }
+      if (
+        !varietyQtyMatchesVehicle({
+          remaining,
+          need,
+          want,
+          dated: dates.length > 0,
+          hasDateSowing,
+        })
+      ) {
+        continue;
+      }
       hits.push({
         transportId: d.transportId,
         dispatchId: String(d._id),
@@ -1544,7 +1614,7 @@ export async function findDispatchesMatchingVarietyQtyExact({ plant = "", variet
       });
     }
   }
-  return { ok: true, hits };
+  return { ok: true, hits, missingDate: dates.length > 0 && sawVariety && !dateOnVariety };
 }
 
 /**

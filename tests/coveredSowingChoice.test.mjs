@@ -5,6 +5,7 @@ import {
   formatCoverSowingChoiceReply,
   sowingVarietyQtyError,
   takeFromBatches,
+  varietyQtyMatchesVehicle,
 } from "../services/whatsappHardeningLoadApply.service.js";
 
 const covered = [
@@ -109,6 +110,29 @@ test("a short sowing still takes the full increase and goes minus", () => {
     { batchId: "full", plants: 300 },
     { batchId: "tail", plants: 200 },
   ]);
+});
+
+test("impact 26/11 2400 matches any open vehicle that can take it", () => {
+  assert.equal(
+    varietyQtyMatchesVehicle({ remaining: 18142, need: 18142, want: 2400, dated: true, hasDateSowing: true }),
+    true
+  );
+  assert.equal(
+    varietyQtyMatchesVehicle({ remaining: 18142, need: 18142, want: 2400, dated: true, hasDateSowing: false }),
+    false
+  );
+  assert.equal(
+    varietyQtyMatchesVehicle({ remaining: 1000, need: 1000, want: 2400, dated: true, hasDateSowing: true }),
+    false
+  );
+  assert.equal(
+    varietyQtyMatchesVehicle({ remaining: 18142, need: 18142, want: 2400, dated: false }),
+    false
+  );
+  assert.equal(
+    varietyQtyMatchesVehicle({ remaining: 2400, need: 2400, want: 2400, dated: false }),
+    true
+  );
 });
 
 test("a hyphen quantity that misses the variety is a Marathi error", () => {

@@ -423,6 +423,16 @@ test("partial load names what is still left", async () => {
   assert.doesNotMatch(sowing, /मधून/);
 });
 
+test("variety date qty is a sowing load without the plant name", () => {
+  const line = parseCrateFollowMessage("impact 26/11 2400").lines[0];
+  assert.equal(line.plant, "");
+  assert.equal(line.variety.toLowerCase(), "impact");
+  assert.equal(line.picks.length, 1);
+  assert.equal(line.picks[0].kind, "date");
+  assert.equal(line.picks[0].dateIso, "2026-11-26");
+  assert.equal(line.picks[0].qty, 2400);
+});
+
 test("crates plus loose plants is a variety load", () => {
   const line = parseCrateFollowMessage("1 19 krate + 106").lines[0];
   assert.equal(line.varietyIndex, 1);

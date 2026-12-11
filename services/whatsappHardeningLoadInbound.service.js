@@ -811,7 +811,7 @@ async function handleCrateFollowText(msg, session, text) {
         lines: parsed.lines,
       });
       // Batch not on this TID → search other open vehicles by batch + qty
-      if (applied?.batchNotOnVehicle) {
+      if (applied?.batchNotOnVehicle || applied?.varietyNotOnVehicle) {
         clearSession(chatJid);
         const rematch = await handleAutoMatchBatchQtyMessage(msg, text, "");
         if (rematch?.handled) return rematch;
@@ -1657,12 +1657,27 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
     });
   } else {
     totalQty = line.picks.reduce((s, p) => s + (Number(p.qty) || 0), 0);
-    pickTitle = [line.plant, line.variety].filter(Boolean).join(" ");
+    const dateIsos = [
+      ...new Set(
+        (line.picks || [])
+          .filter((pick) => pick?.kind === "date" && pick.dateIso)
+          .map((pick) => String(pick.dateIso).slice(0, 10))
+      ),
+    ];
+    const dateLabel = dateIsos
+      .map((iso) => `${Number(iso.slice(8))}/${Number(iso.slice(5, 7))}`)
+      .join(" ");
+    pickTitle = [line.plant, line.variety, dateLabel].filter(Boolean).join(" ");
     matched = await findDispatchesMatchingVarietyQtyExact({
       plant: line.plant || "",
       variety: line.variety || "",
       qty: totalQty,
+      dateIsos,
     });
+    if (matched.missingDate) {
+      await replyChat(msg, `❌ *${dateLabel || "sowing"}* sowing सापडली नाही.`);
+      return { handled: true, reason: "sowing_date_missing" };
+    }
   }
   if (!matched.ok || !matched.hits?.length) return { handled: false };
 
