@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   DISPATCH_LEDGER_CUTOVER,
   buildDispatchCreatedAtFilter,
+  buildDispatchListMatch,
   constrainDispatchIds,
 } from "../utility/dispatchListQuery.js";
 
@@ -53,6 +54,31 @@ test("ledger=old keeps a date range that already ends before the cutover", () =>
   assert.ok(filter.$lte instanceof Date);
   assert.ok(filter.$lte < DISPATCH_LEDGER_CUTOVER);
   assert.equal(filter.$lt, undefined);
+});
+
+test("today also keeps yesterday's loaded and in-transit vehicles", () => {
+  const now = new Date("2026-12-11T04:30:00.000Z");
+  const match = buildDispatchListMatch(
+    { startDate: "2026-12-11", endDate: "2026-12-11", ledger: "new" },
+    now
+  );
+  assert.equal(match.$or.length, 2);
+  assert.deepEqual(match.$or[1].transportStatus.$in, ["LOADED", "IN_TRANSIT"]);
+  assert.equal(match.$or[1].createdAt.$gte.toISOString(), "2026-12-09T18:30:00.000Z");
+  assert.ok(match.$or[1].createdAt.$lte < match.$or[0].createdAt.$gte);
+
+  const loading = buildDispatchListMatch(
+    { startDate: "2026-12-11", endDate: "2026-12-11", transportStatus: "PENDING" },
+    now
+  );
+  assert.equal(loading.$or, undefined);
+  assert.ok(loading.createdAt.$gte instanceof Date);
+
+  const past = buildDispatchListMatch(
+    { startDate: "2026-12-05", endDate: "2026-12-05" },
+    now
+  );
+  assert.equal(past.$or, undefined);
 });
 
 test("constrainDispatchIds keeps search ids and drops completed trips", () => {

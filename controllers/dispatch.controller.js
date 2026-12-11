@@ -4,6 +4,7 @@ import AppError from "../utility/appError.js";
 import Dispatch from "../models/dispatch.model.js";
 import {
   buildDispatchCreatedAtFilter,
+  buildDispatchListMatch,
   CLOSED_TRANSPORT_STATUSES,
   constrainDispatchIds,
 } from "../utility/dispatchListQuery.js";
@@ -2437,7 +2438,9 @@ const getDispatches = catchAsync(async (req, res, next) => {
     const searchTrim = String(req.query.search || "").trim();
     const listFilter = { isDeleted: false };
     const createdAtFilter = buildDispatchCreatedAtFilter(req.query);
-    if (createdAtFilter) listFilter.createdAt = createdAtFilter;
+    const listTime = buildDispatchListMatch(req.query);
+    if (listTime.$or) listFilter.$or = listTime.$or;
+    else if (createdAtFilter) listFilter.createdAt = createdAtFilter;
     const excludeCompleted = ["1", "true"].includes(
       String(req.query.excludeCompleted || "").toLowerCase()
     );

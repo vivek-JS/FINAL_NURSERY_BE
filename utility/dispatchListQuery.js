@@ -50,3 +50,55 @@ export function buildDispatchCreatedAtFilter(query = {}) {
   if (createdAt.$gte == null && createdAt.$lte == null && createdAt.$lt == null) return null;
   return createdAt;
 }
+
+function istYmdFromDate(date) {
+  const ist = new Date(date.getTime() + 5.5 * 60 * 60 * 1000);
+  const y = ist.getUTCFullYear();
+  const m = String(ist.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(ist.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function previousYmd(ymd) {
+  const [y, m, d] = String(ymd || "").split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() - 1);
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
+/**
+ * Today's list also keeps yesterday's vehicles that are still loaded or on the road.
+ * A past day, the Loading tab, and delivered/cancelled stay on that day only.
+ */
+export function buildDispatchListMatch(query = {}, now = new Date()) {
+  const createdAt = buildDispatchCreatedAtFilter(query);
+  const startYmd = String(query.startDate || "").trim();
+  const endYmd = String(query.endDate || "").trim();
+  const status = String(query.transportStatus || "").toUpperCase();
+  const ledger = String(query.ledger || "").trim().toLowerCase();
+  const today = istYmdFromDate(now);
+  const carryYesterday =
+    /^\d{4}-\d{2}-\d{2}$/.test(startYmd) &&
+    startYmd === endYmd &&
+    startYmd === today &&
+    ledger !== "old" &&
+    !["PENDING", "DELIVERED", "CANCELLED"].includes(status) &&
+    createdAt;
+
+  if (!carryYesterday) return createdAt ? { createdAt } : {};
+
+  const yesterday = previousYmd(today);
+  const yStart = parseCalendarQueryBound(yesterday, false);
+  const yEnd = parseCalendarQueryBound(yesterday, true);
+  const carried =
+    status === "LOADED" ? ["LOADED"] : status === "IN_TRANSIT" ? ["IN_TRANSIT"] : ["LOADED", "IN_TRANSIT"];
+  return {
+    $or: [
+      { createdAt },
+      { createdAt: { $gte: yStart, $lte: yEnd }, transportStatus: { $in: carried } },
+    ],
+  };
+}
