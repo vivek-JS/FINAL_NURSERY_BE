@@ -1165,6 +1165,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         : [...oldOrderIds];
 
     const newDetailsByOrder = new Map();
+    const orderTotalByOrder = new Map();
     if (Array.isArray(raw.orderDispatchDetails)) {
       raw.orderDispatchDetails.forEach((row) => {
         if (row?.orderId != null) {
@@ -1172,6 +1173,12 @@ const updateDispatch = catchAsync(async (req, res, next) => {
             String(row.orderId),
             Number(row.dispatchQuantity) || 0
           );
+          if (row.orderTotal != null && row.orderTotal !== "") {
+            const total = Math.floor(Number(row.orderTotal));
+            if (Number.isFinite(total) && total >= 1) {
+              orderTotalByOrder.set(String(row.orderId), total);
+            }
+          }
         }
       });
     }
@@ -1401,7 +1408,10 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       if (newQty == null) continue;
       const oldQty = oldDetailsByOrder.get(oidStr) ?? 0;
       const delta = newQty - oldQty;
-      if (delta === 0) continue;
+      const requestedTotal = orderTotalByOrder.get(oidStr);
+      const currentTotal = bookablePlantsTotal(orderKeptById.get(oidStr) || {});
+      const totalChanges = requestedTotal != null && requestedTotal !== currentTotal;
+      if (delta === 0 && !totalChanges) continue;
 
       const order = orderKeptById.get(oidStr);
       if (!order) throw new AppError(`Order not found: ${oidStr}`, 404);
@@ -1416,17 +1426,42 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       }
 
       const currentRemaining = orderRemainingOrBookable(order);
-      const maxNewQty = oldQty + currentRemaining + dispatchExtraQtyForRequest(req);
-      if (newQty > maxNewQty) {
-        throw new AppError(
-          `Dispatch quantity (${newQty}) exceeds allowed plants (${maxNewQty}) for order ${order.orderId}`,
-          400
-        );
-      }
-
       let extraPlants = 0;
-      if (canDispatchBeyondRemaining(req) && newQty > oldQty + currentRemaining) {
-        extraPlants = newQty - (oldQty + currentRemaining);
+      let newRemaining = currentRemaining - delta;
+      let nextBooked = null;
+      let nextAdditional = null;
+
+      if (requestedTotal != null) {
+        const elsewhere = (order.dispatchHistory || []).reduce((sum, h) => {
+          if (!h?.dispatchId || String(h.dispatchId) === String(dispatchOid)) return sum;
+          return sum + Math.max(0, Number(h.quantity) || 0);
+        }, 0);
+        const target = Math.max(requestedTotal, newQty + elsewhere);
+        let booked = Math.max(0, Number(order.numberOfPlants) || 0);
+        let extra = Math.max(0, Number(order.additionalPlants) || 0);
+        const current = booked + extra;
+        if (target < current) {
+          const cut = current - target;
+          const fromExtra = Math.min(extra, cut);
+          extra -= fromExtra;
+          booked = Math.max(0, booked - (cut - fromExtra));
+        } else if (target > current) {
+          extra += target - current;
+        }
+        nextBooked = booked;
+        nextAdditional = extra;
+        newRemaining = booked + extra - (newQty + elsewhere);
+      } else {
+        const maxNewQty = oldQty + currentRemaining + dispatchExtraQtyForRequest(req);
+        if (newQty > maxNewQty) {
+          throw new AppError(
+            `Dispatch quantity (${newQty}) exceeds allowed plants (${maxNewQty}) for order ${order.orderId}`,
+            400
+          );
+        }
+        if (canDispatchBeyondRemaining(req) && newQty > oldQty + currentRemaining) {
+          extraPlants = newQty - (oldQty + currentRemaining);
+        }
       }
 
       const existingLine = (existing.orderDispatchDetails || []).find(
@@ -1434,8 +1469,15 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       );
       const shedLoaded = Math.max(0, Number(existingLine?.shedLoadedQuantity) || 0);
 
-      const newRemaining = currentRemaining - delta;
-      let newStatus = orderStatusFromRemaining(order, newRemaining);
+      const statusOrder =
+        nextBooked == null
+          ? order
+          : {
+              orderId: order.orderId,
+              numberOfPlants: nextBooked,
+              additionalPlants: nextAdditional,
+            };
+      let newStatus = orderStatusFromRemaining(statusOrder, newRemaining);
       const agriDcGuard = await resolveDispatchedStatusWithAgriGuard({
         orderId: oidStr,
         proposedStatus: newStatus,
@@ -1474,7 +1516,10 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         orderStatus: newStatus,
         currentDispatchId: nextCurrent,
       };
-      if (extraPlants > 0) {
+      if (nextBooked != null) {
+        setPayload.numberOfPlants = nextBooked;
+        setPayload.additionalPlants = nextAdditional;
+      } else if (extraPlants > 0) {
         setPayload.additionalPlants = Number(order.additionalPlants || 0) + extraPlants;
       }
       Object.assign(
