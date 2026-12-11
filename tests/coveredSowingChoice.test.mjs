@@ -5,6 +5,7 @@ import {
   formatCoverSowingChoiceReply,
   compareSowingList,
   sowingDaysComplete,
+  pickSowingsForList,
   sowingReadyForList,
   sowingShownOnList,
   sowingVarietyQtyError,
@@ -203,6 +204,23 @@ test("named sowings stay on the list and old is first, then dates ascend", () =>
     sowingShownOnList("Papaya", { subtypeName: "Pandurang", sowingName: "", sowingDate: "04-12-2026" }, now),
     false
   );
+  const onlyYoung = [
+    { sowingName: "", sowingDate: "28-11-2026", availablePlants: 6960 },
+    { sowingName: "", sowingDate: "28-11-2026", availablePlants: 9180 },
+  ];
+  assert.deepEqual(
+    pickSowingsForList("Papaya", onlyYoung, now).map((row) => row.availablePlants),
+    [6960, 9180]
+  );
+  const withOlder = [
+    ...onlyYoung,
+    { sowingName: "", sowingDate: "03-11-2026", availablePlants: 4000 },
+  ];
+  assert.deepEqual(
+    pickSowingsForList("Papaya", withOlder, now).map((row) => row.sowingDate),
+    ["03-11-2026"]
+  );
+
   const ordered = [regular, young, older, mini, old, blank].sort(compareSowingList);
   assert.deepEqual(
     ordered.map((row) => row.sowingName || row.sowingDate),

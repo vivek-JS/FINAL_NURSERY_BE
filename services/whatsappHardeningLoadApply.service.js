@@ -151,6 +151,22 @@ export function sowingShownOnList(plantName, batch, now = new Date()) {
   return sowingReadyForList(plantName, batch?.sowingDate || "", now);
 }
 
+/**
+ * Day rule first. If that hides every sowing, keep the stock so the vehicle
+ * can still be filled. 4/12 stays off while an older papaya sowing is on the list.
+ */
+export function pickSowingsForList(plantName, batches, now = new Date()) {
+  const open = [];
+  const ready = [];
+  for (const batch of batches || []) {
+    const available = Number(batch?.availablePlants ?? batch?.freePlants) || 0;
+    if (available === 0) continue;
+    open.push(batch);
+    if (sowingShownOnList(plantName, batch, now)) ready.push(batch);
+  }
+  return ready.length ? ready : open;
+}
+
 /** Old is 1, then the sowing date ascending. A missing date goes last. */
 export function compareSowingList(a, b) {
   const oldA = isOldSowingName(a) ? 0 : 1;
@@ -1125,13 +1141,7 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
     } catch {
       continue;
     }
-    const eligible = [];
-    for (const batch of options.batches || []) {
-      const available = Number(batch.availablePlants ?? batch.freePlants) || 0;
-      if (available === 0) continue;
-      if (!sowingShownOnList(row.plantName, batch)) continue;
-      eligible.push(batch);
-    }
+    const eligible = pickSowingsForList(row.plantName, options.batches || []);
     eligible.sort(compareSowingList);
     for (const batch of eligible) {
       const available = Number(batch.availablePlants ?? batch.freePlants) || 0;
