@@ -766,6 +766,10 @@ export function formatVarietyCratesReply(transportId, rows, { vehicleNumber = ""
   for (const row of list) {
     const block = formatVarietyBlock(row.plant, row.variety, row.pieces, row.sowings, row.freeBonus || 0);
     if (!block) continue;
+    if (shown) {
+      lines.push("");
+      lines.push("------");
+    }
     shown += 1;
     lines.push("");
     lines.push(block);

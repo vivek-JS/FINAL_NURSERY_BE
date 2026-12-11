@@ -61,6 +61,12 @@ export function formatVarietyLoadLines(pieces) {
   ].filter(Boolean);
 }
 
+/** GH sowing on the list: GH, or GH-26/11 when it has a date. */
+export function formatGhSowingTitle(date = "") {
+  const day = String(date || "").trim();
+  return day ? `GH-${day}` : "GH";
+}
+
 /** Pandurang row is the date and the plants. Crates sit under the variety name. */
 export function formatPandurangSowingLine(index, row = {}) {
   return formatSowingChangeLine(index, row);

@@ -271,7 +271,7 @@ test("variety-wise crates reply groups full and partial crates", () => {
   assert.match(text, /40 loose plants/);
   assert.match(text, /\*Total 11 crates\*/);
   assert.match(text, /\*1,300 plants\*/);
-  assert.match(text, /\*पपई · RB15\*/);
+  assert.match(text, /\*1,300 plants\*\n\n------\n\n\*पपई · RB15\*/);
   assert.match(text, /\*4 crates\*/);
   assert.match(text, /0 loose plants/);
   assert.match(text, /\*Total 4 crates\*/);

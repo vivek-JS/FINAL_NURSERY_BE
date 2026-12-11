@@ -195,6 +195,14 @@ test("named sowings stay on the list and old is first, then dates ascend", () =>
   assert.equal(sowingShownOnList("Papaya", young, now), false);
   assert.equal(sowingShownOnList("Papaya", older, now), true);
   assert.equal(sowingShownOnList("Watermelon", blank, now), true);
+  assert.equal(
+    sowingShownOnList("Papaya", { subtypeName: "GH15", sowingName: "Fresh", sowingDate: "04-12-2026" }, now),
+    true
+  );
+  assert.equal(
+    sowingShownOnList("Papaya", { subtypeName: "Pandurang", sowingName: "", sowingDate: "04-12-2026" }, now),
+    false
+  );
   const ordered = [regular, young, older, mini, old, blank].sort(compareSowingList);
   assert.deepEqual(
     ordered.map((row) => row.sowingName || row.sowingDate),

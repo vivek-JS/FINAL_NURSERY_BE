@@ -22,6 +22,7 @@ import {
 import { batchNumbersMatch } from "./lagwadWhatsappSlipParser.service.js";
 import {
   formatCavitySowingList,
+  formatGhSowingTitle,
   formatSowingChangeLine,
   slipChoiceFooter,
 } from "./whatsappSlipChoiceText.js";
@@ -144,9 +145,9 @@ function isNamedStockSowing(batch) {
   return true;
 }
 
-/** Dated Fresh rows wait for the crop days. Named rows and rows with no date stay. */
+/** Dated Fresh rows wait for the crop days. Named rows, GH, and rows with no date stay. */
 export function sowingShownOnList(plantName, batch, now = new Date()) {
-  if (isOldSowingName(batch) || isNamedStockSowing(batch)) return true;
+  if (isOldSowingName(batch) || isNamedStockSowing(batch) || isGhSowingBatch(batch)) return true;
   return sowingReadyForList(plantName, batch?.sowingDate || "", now);
 }
 
@@ -468,6 +469,10 @@ function batchesOnSowingDate(batches, dateIso) {
 }
 
 function isGhSowingBatch(batch) {
+  const subtype = String(batch?.subtypeName || "")
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+  if (subtype === "gh15" || subtype === "ghtaiwan") return true;
   const text = [
     batch?.sowingName,
     batch?.shedName,
@@ -1131,7 +1136,9 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
     for (const batch of eligible) {
       const available = Number(batch.availablePlants ?? batch.freePlants) || 0;
       const displayDate = shortLoadedDate(batch.sowingDate || batch.outDate || batch.plantReadyDate || "");
-      const displayName = /^fresh\b/i.test(String(batch.sowingName || ""))
+      const displayName = isGhSowingBatch(batch)
+        ? formatGhSowingTitle(displayDate)
+        : /^fresh\b/i.test(String(batch.sowingName || ""))
         ? String(batch.sowingName || "").replace(/^fresh\b/i, "Fresh").trim() || "Fresh"
         : String(batch.sowingName || "").trim();
       const detail = (dispatchDoc.plantsDetails || [])[row.plantRowIndex];
