@@ -414,21 +414,25 @@ export async function handleHardeningLoadInboundMessage(msg) {
     return { handled: true, reason: "thread_reset" };
   }
 
-  // Reply 1 on a कमी करा notice unloads that qty back onto the batch.
-  const quotedGap = parsePlantGapNotice(msg?.quotedBody);
-  if (text === "1" && quotedGap?.gap < 0) {
-    const reduced = await handleNegativeGapOne(msg, quotedGap.transportId, Math.abs(quotedGap.gap));
-    if (reduced) return reduced;
-  }
-  if (text === "2" && quotedGap?.gap > 0) {
-    const added = await handlePositiveGapTwo(msg, quotedGap.transportId, quotedGap.gap);
-    if (added) return added;
-  }
-
-  // "1" / "2" on the गाडी भरा slip must keep that choice, even if the slip is quoted.
+  // "1" / "2" / "3" on the गाडी भरा slip must keep that choice, even if the slip is quoted.
+  // Do not let a quoted वाढवा footer steal sowing बदला / copy-paste.
   const keepSlipChoice =
     (text === "1" || text === "2" || text === "3" || text === "4" || wantsVehicleEmpty(text)) &&
     getSession(chatJid)?.type === "hardening_slip_choice";
+
+  // Reply 1 on a कमी करा notice / 2 on वाढवा — only when not in slip-choice mode.
+  if (!keepSlipChoice) {
+    const quotedGap = parsePlantGapNotice(msg?.quotedBody);
+    if (text === "1" && quotedGap?.gap < 0) {
+      const reduced = await handleNegativeGapOne(msg, quotedGap.transportId, Math.abs(quotedGap.gap));
+      if (reduced) return reduced;
+    }
+    if (text === "2" && quotedGap?.gap > 0) {
+      const added = await handlePositiveGapTwo(msg, quotedGap.transportId, quotedGap.gap);
+      if (added) return added;
+    }
+  }
+
   if (!keepSlipChoice) {
     // A quoted / tagged dispatch message selects that vehicle only.
     pinQuotedSlip(msg);

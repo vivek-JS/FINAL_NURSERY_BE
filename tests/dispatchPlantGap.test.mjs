@@ -7,6 +7,7 @@ import {
   formatPlantGapMessage,
   openPlantGap,
   parsePlantGapNotice,
+  pendingDeltasOnDispatch,
 } from "../services/dispatchPlantGap.service.js";
 import {
   batchChoicesFromLoadedLines,
@@ -67,10 +68,11 @@ Banana
   assert.match(add, /1\) देवगिरी 1600 — \*100\*/);
 });
 
-test("plants already loaded are taken out of the difference", () => {
+test("open gap is only the office pendingPlantDelta, not empty-vehicle need", () => {
   assert.equal(openPlantGap({ pendingPlantDelta: -50, shedLoadedQuantity: 100 }), -50);
   assert.equal(openPlantGap({ pendingPlantDelta: 160, shedLoadedQuantity: 0 }), 160);
-  assert.equal(openPlantGap({ pendingPlantDelta: 0, dispatchQuantity: 160, shedLoadedQuantity: 100 }), 60);
+  assert.equal(openPlantGap({ pendingPlantDelta: 0, dispatchQuantity: 9000, shedLoadedQuantity: 0 }), 0);
+  assert.equal(openPlantGap({ pendingPlantDelta: 0, dispatchQuantity: 160, shedLoadedQuantity: 100 }), 0);
   const text = formatPlantGapMessage({
     delta: 60,
     loaded: 100,
@@ -83,6 +85,27 @@ test("plants already loaded are taken out of the difference", () => {
   assert.match(text, /देवगिरी 1600 60/);
   assert.match(text, /सिंभा 26\/12 60/);
   assert.doesNotMatch(text, /500/);
+});
+
+test("D slip has no वाढवा footer when nothing was order-edited", () => {
+  assert.equal(formatDispatchGapFooter([0, 0], { withMenu: true }), "");
+  assert.equal(formatDispatchGapFooter([], { withMenu: true }), "");
+  assert.deepEqual(
+    pendingDeltasOnDispatch({
+      orderDispatchDetails: [
+        { dispatchQuantity: 9000, shedLoadedQuantity: 0, pendingPlantDelta: 0 },
+      ],
+    }),
+    []
+  );
+  assert.deepEqual(
+    pendingDeltasOnDispatch({
+      orderDispatchDetails: [
+        { dispatchQuantity: 9000, shedLoadedQuantity: 0, pendingPlantDelta: 500 },
+      ],
+    }),
+    [500]
+  );
 });
 
 test("D slip footer keeps the 1 2 3 menu for a banana vehicle", () => {

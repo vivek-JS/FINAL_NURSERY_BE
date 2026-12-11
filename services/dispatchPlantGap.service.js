@@ -9,13 +9,12 @@ import { sendWhatsAppMessage } from "./whatsappAlertService.js";
 
 const OPEN_STATUSES = ["PENDING", "LOADED", "IN_TRANSIT"];
 
-/** Plants still to add or remove vs what the shed already put on the vehicle. */
+/**
+ * Office order-edit gap still open on this line.
+ * Empty / not-yet-loaded vehicles are NOT a वाढवा gap — that is normal गाडी भरा.
+ */
 export function openPlantGap(detail) {
-  const pending = Math.floor(Number(detail?.pendingPlantDelta) || 0);
-  if (pending !== 0) return pending;
-  const need = Math.max(0, Math.floor(Number(detail?.dispatchQuantity) || 0));
-  const loaded = Math.max(0, Math.floor(Number(detail?.shedLoadedQuantity) || 0));
-  return need - loaded;
+  return Math.floor(Number(detail?.pendingPlantDelta) || 0);
 }
 
 export function formatPlantGapMessage({
