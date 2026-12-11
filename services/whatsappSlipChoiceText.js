@@ -3,6 +3,7 @@ import {
   parseLooseSowingDate,
   piecesFromCrates,
   splitDispatchPlantLabel,
+  summarizeVarietyCrates,
 } from "./hardeningWhatsappLoadParser.service.js";
 
 export const SLIP_SOWING_CHOICE_FOOTER = "1 वरील sowing ने गाडी भरा\n2 sowing बदला\n3 copy paste";
@@ -43,28 +44,24 @@ function isPandurangCrop(crop) {
   return /^pandurang$/i.test(String(variety || "").trim());
 }
 
-function cavityPlantCount(cavity) {
-  const match = String(cavity || "").match(/(\d+)/);
-  return match ? Number(match[1]) : 0;
+/** Crates to load, once under the variety name. Same three lines as the vehicle slip. */
+export function formatVarietyLoadLines(pieces) {
+  if (!Array.isArray(pieces) || !pieces.length) return [];
+  const summary = summarizeVarietyCrates(pieces);
+  if (summary.totalCrates < 1 && summary.loosePlants < 1) return [];
+  const full = summary.fullCrates;
+  const total = summary.totalCrates;
+  const word = (n) => (Number(n) === 1 ? "crate" : "crates");
+  return [
+    `*${fmt(full)} ${word(full)}*`,
+    `${fmt(summary.loosePlants)} loose plants`,
+    `*Total ${fmt(total)} ${word(total)}*`,
+  ];
 }
 
-/** Pandurang row: date and plants, then the crates and loose plants under it. */
-export function formatPandurangSowingLine(index, { name = "", date = "", available = 0, perCrate = 0 } = {}) {
-  const qty = Math.max(0, Math.floor(Number(available) || 0));
-  const per = Math.max(0, Math.floor(Number(perCrate) || 0));
-  const crates = per > 0 ? Math.floor(qty / per) : 0;
-  const loose = per > 0 ? qty % per : 0;
-  const title = String(name || "").trim();
-  const day = String(date || "").trim();
-  let head = "";
-  if (title && day && !nameAlreadyHasDate(title, day)) head = `${title} *${day}*`;
-  else if (title) head = title;
-  else if (day) head = `*${day}*`;
-  const row = head ? `${index}) ${head} —> *${fmt(qty)}*` : `${index}) *${fmt(qty)}*`;
-  const load = [];
-  if (crates > 0) load.push(`*${fmt(crates)} ${crates === 1 ? "crate" : "crates"}*`);
-  if (loose > 0) load.push(`${fmt(loose)} loose plants`);
-  return load.length ? `${row}\n${load.join("\n")}` : row;
+/** Pandurang row is the date and the plants. Crates sit under the variety name. */
+export function formatPandurangSowingLine(index, row = {}) {
+  return formatSowingChangeLine(index, row);
 }
 
 /** One sowing row: date like 19/11, quantity highlighted, no crop name. */
@@ -114,6 +111,8 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0 
       }
       const pandurang = isPandurangCrop(crop);
       if (crop && crop !== "Sowing") lines.push(pandurang ? "Pandurang" : crop);
+      const pieces = labels.find((item) => Array.isArray(item?.pieces) && item.pieces.length)?.pieces;
+      for (const line of formatVarietyLoadLines(pieces)) lines.push(line);
       for (const item of labels) {
         if (pandurang && item && item.available != null) {
           lines.push(
@@ -121,7 +120,6 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0 
               name: item.displayName,
               date: item.displayDate,
               available: item.available,
-              perCrate: item.perCrate || cavityPlantCount(item.cavity),
             })
           );
         } else {

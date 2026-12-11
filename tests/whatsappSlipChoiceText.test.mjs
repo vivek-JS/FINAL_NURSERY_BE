@@ -104,22 +104,48 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
       displayName: "Fresh",
       displayDate: "24/11",
       available: 14000,
-      perCrate: 45,
+      pieces: [{ cavityName: "45 Cavity", crates: 6, plants: 270 }],
       label: "ignored",
     },
   ]);
   assert.match(pandurang, /^[\s\S]*Pandurang$/m);
   assert.doesNotMatch(pandurang, /Papaya · Pandurang/);
-  assert.match(pandurang, /11\) Fresh \*24\/11\* —> \*14,000\*\n\*311 crates\*\n5 loose plants/);
+  assert.match(pandurang, /Pandurang\n\*6 crates\*\n0 loose plants\n\*Total 6 crates\*\n11\) Fresh \*24\/11\* —> \*14,000\*/);
   assert.doesNotMatch(pandurang, /Pandurang-/);
+  assert.doesNotMatch(pandurang, /14,000\*\n\*/);
   assert.equal(
-    formatPandurangSowingLine(12, { name: "", date: "4/12", available: 214, perCrate: 45 }),
-    "12) *4/12* —> *214*\n*4 crates*\n34 loose plants"
+    formatPandurangSowingLine(12, { name: "", date: "4/12", available: 214 }),
+    "12) *4/12* —> *214*"
   );
   assert.equal(
-    formatPandurangSowingLine(11, { name: "Fresh", date: "24/11", available: 18120, perCrate: 270 }),
-    "11) Fresh *24/11* —> *18,120*\n*67 crates*\n30 loose plants"
+    formatPandurangSowingLine(14, { name: "Regular RB", date: "24/11", available: 10499 }),
+    "14) Regular RB *24/11* —> *10,499*"
   );
+  const w46 = formatCavitySowingList("1524", [
+    {
+      cavity: "60 Cavity",
+      crop: "Papaya · W-46",
+      label: "1) *28/11* —> *6,960*",
+      pieces: [
+        { cavityName: "60 Cavity", crates: 21, plants: 1260 },
+        { cavityName: "60 Cavity", crates: 1, plants: 10 },
+      ],
+    },
+    {
+      cavity: "60 Cavity",
+      crop: "Papaya · W-46",
+      label: "2) *28/11* —> *9,180*",
+      pieces: [
+        { cavityName: "60 Cavity", crates: 21, plants: 1260 },
+        { cavityName: "60 Cavity", crates: 1, plants: 10 },
+      ],
+    },
+  ]);
+  assert.match(
+    w46,
+    /Papaya · W-46\n\*21 crates\*\n10 loose plants\n\*Total 22 crates\*\n1\) \*28\/11\* —> \*6,960\*\n2\) \*28\/11\* —> \*9,180\*/
+  );
+  assert.doesNotMatch(w46, /6,960\*\n\*/);
   const plain = formatCavitySowingList("1524", [{ cavity: "45 Cavity", crop: "Papaya · W-46", label: "1) *28/11* — बाकी *1,270*" }]);
   assert.match(plain, /2-3000 4-500/);
   assert.match(plain, /2 3 4-5000/);

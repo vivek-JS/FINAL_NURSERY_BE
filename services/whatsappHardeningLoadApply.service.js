@@ -1033,6 +1033,7 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
       const displayName = /^fresh\b/i.test(String(batch.sowingName || ""))
         ? String(batch.sowingName || "").replace(/^fresh\b/i, "Fresh").trim() || "Fresh"
         : String(batch.sowingName || "").trim();
+      const detail = (dispatchDoc.plantsDetails || [])[row.plantRowIndex];
       candidates.push({
         index: candidates.length + 1,
         cavity: rowCavityName(dispatchDoc, row),
@@ -1044,6 +1045,7 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
         }),
         displayName,
         displayDate,
+        pieces: piecesFromCrates(detail?.crates),
         perCrate: fullCratePlantCount(dispatchDoc, row),
         batchId: batch.batchId,
         plantRowIndex: row.plantRowIndex,
