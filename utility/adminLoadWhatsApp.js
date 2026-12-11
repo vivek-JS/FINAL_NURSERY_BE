@@ -410,7 +410,7 @@ export function buildAdminDispatchMessage(dispatch, { cancelled = false, sowings
     .join("\n");
 }
 
-const EXTRA_DISPATCH_FLOW_NUMBERS = ["9595996452", "9637672556"];
+const EXTRA_DISPATCH_FLOW_NUMBERS = ["9595996452", "9637672556", "8668776894"];
 
 function adminNumberTargets() {
   const seen = new Set();
@@ -475,7 +475,7 @@ export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = 
 }
 
 /** Personal load slips. The group gets only गाडी भरली, and only with the photo. */
-const LOAD_SLIP_TEST_NUMBERS = ["7588686453", "9595996452", "9637672556"];
+const LOAD_SLIP_TEST_NUMBERS = ["7588686453", "9595996452", "9637672556", "8668776894"];
 const recentLoadSlips = new Map();
 
 function loadGroupJids() {

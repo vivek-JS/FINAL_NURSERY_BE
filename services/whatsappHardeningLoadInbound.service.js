@@ -103,6 +103,7 @@ function hardeningWhitelist() {
     ...String(process.env.WHATSAPP_HARDENING_LOAD_NUMBERS || "").split(","),
     "9595996452",
     "9637672556",
+    "8668776894",
   ]) {
     const d = normalizePhoneForWhitelist(raw);
     if (d) set.add(d);
