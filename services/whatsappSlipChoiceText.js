@@ -67,7 +67,7 @@ export function formatPandurangSowingLine(index, { name = "", date = "", availab
   else if (title) head = title;
   else if (day) head = `*${day}*`;
   const qtyPart = `Pandurang- *${fmt(qty)}*${cratePart ? ` - ${cratePart}` : ""}`;
-  return head ? `${index}) ${head} — ${qtyPart}` : `${index}) ${qtyPart}`;
+  return head ? `${index}) ${head} —> ${qtyPart}` : `${index}) ${qtyPart}`;
 }
 
 /** One sowing row: date like 19/11, quantity highlighted, no crop name. */
@@ -77,7 +77,7 @@ export function formatSowingChangeLine(index, { name = "", date = "", available 
   let head = title || day || "sowing";
   if (day && title && !nameAlreadyHasDate(title, day)) head = `${title} *${day}*`;
   else head = `*${head}*`;
-  return `${index}) ${head} — बाकी *${fmt(available)}*`;
+  return `${index}) ${head} —> *${fmt(available)}*`;
 }
 
 export function formatSowingChangeList(transportId, items) {

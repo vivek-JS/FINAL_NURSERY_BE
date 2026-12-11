@@ -24,14 +24,14 @@ test("sowing change list highlights the date and the quantity", () => {
     [
       "TID 1520",
       "सोइंग बदला",
-      "1) *19/11* — बाकी *64,000*",
-      "2) *Old as on 09/12* — बाकी *21,500*",
-      "3) *Fresh as on 10/12* — बाकी *11,000*",
+      "1) *19/11* —> *64,000*",
+      "2) *Old as on 09/12* —> *21,500*",
+      "3) *Fresh as on 10/12* —> *11,000*",
       "",
       "26/11 1000  06/12 4000",
     ].join("\n")
   );
-  assert.equal(formatSowingChangeLine(4, { name: "", date: "1/12", available: 10000 }), "4) *1/12* — बाकी *10,000*");
+  assert.equal(formatSowingChangeLine(4, { name: "", date: "1/12", available: 10000 }), "4) *1/12* —> *10,000*");
   assert.doesNotMatch(text, /Watermelon|left/);
 });
 
@@ -110,10 +110,10 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
   ]);
   assert.match(pandurang, /^[\s\S]*Pandurang$/m);
   assert.doesNotMatch(pandurang, /Papaya · Pandurang/);
-  assert.match(pandurang, /11\) Fresh \*24\/11\* — Pandurang- \*14,000\* - 311 crates \+5/);
+  assert.match(pandurang, /11\) Fresh \*24\/11\* —> Pandurang- \*14,000\* - 311 crates \+5/);
   assert.equal(
     formatPandurangSowingLine(12, { name: "", date: "4/12", available: 214, perCrate: 45 }),
-    "12) *4/12* — Pandurang- *214* - 4 crates +34"
+    "12) *4/12* —> Pandurang- *214* - 4 crates +34"
   );
   const plain = formatCavitySowingList("1524", [{ cavity: "45 Cavity", crop: "Papaya · W-46", label: "1) *28/11* — बाकी *1,270*" }]);
   assert.match(plain, /2-3000 4-500/);
