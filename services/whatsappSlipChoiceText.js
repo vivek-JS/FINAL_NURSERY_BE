@@ -36,6 +36,40 @@ function nameAlreadyHasDate(name, day) {
   return title.includes(padded);
 }
 
+function isPandurangCrop(crop) {
+  const variety = String(crop || "")
+    .split("·")
+    .pop();
+  return /^pandurang$/i.test(String(variety || "").trim());
+}
+
+function cavityPlantCount(cavity) {
+  const match = String(cavity || "").match(/(\d+)/);
+  return match ? Number(match[1]) : 0;
+}
+
+/** Pandurang row: "11) Fresh *24/11* — Pandurang- *18,120* - 402 crates +30". */
+export function formatPandurangSowingLine(index, { name = "", date = "", available = 0, perCrate = 0 } = {}) {
+  const qty = Math.max(0, Math.floor(Number(available) || 0));
+  const per = Math.max(0, Math.floor(Number(perCrate) || 0));
+  const crates = per > 0 ? Math.floor(qty / per) : 0;
+  const loose = per > 0 ? qty % per : 0;
+  const cratePart = [
+    crates > 0 ? `${fmt(crates)} ${crates === 1 ? "crate" : "crates"}` : "",
+    loose > 0 ? `+${fmt(loose)}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const title = String(name || "").trim();
+  const day = String(date || "").trim();
+  let head = "";
+  if (title && day && !nameAlreadyHasDate(title, day)) head = `${title} *${day}*`;
+  else if (title) head = title;
+  else if (day) head = `*${day}*`;
+  const qtyPart = `Pandurang- *${fmt(qty)}*${cratePart ? ` - ${cratePart}` : ""}`;
+  return head ? `${index}) ${head} — ${qtyPart}` : `${index}) ${qtyPart}`;
+}
+
 /** One sowing row: date like 19/11, quantity highlighted, no crop name. */
 export function formatSowingChangeLine(index, { name = "", date = "", available = 0 } = {}) {
   const title = String(name || "").trim();
@@ -67,7 +101,7 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0 
     const varieties = cavities.get(cavity);
     const crop = String(item.crop || "").trim() || "Sowing";
     if (!varieties.has(crop)) varieties.set(crop, []);
-    varieties.get(crop).push(item.label);
+    varieties.get(crop).push(item);
   }
   const lines = [`TID ${transportId}`, "सोइंग बदला"];
   let firstVariety = true;
@@ -81,8 +115,22 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0 
         lines.push(`*${cavity}*`);
         cavityPrinted = true;
       }
-      if (crop && crop !== "Sowing") lines.push(crop);
-      for (const label of labels) lines.push(label);
+      const pandurang = isPandurangCrop(crop);
+      if (crop && crop !== "Sowing") lines.push(pandurang ? "Pandurang" : crop);
+      for (const item of labels) {
+        if (pandurang && item && item.available != null) {
+          lines.push(
+            formatPandurangSowingLine(item.index, {
+              name: item.displayName,
+              date: item.displayDate,
+              available: item.available,
+              perCrate: item.perCrate || cavityPlantCount(item.cavity),
+            })
+          );
+        } else {
+          lines.push(item.label || item);
+        }
+      }
     }
   }
   lines.push("");

@@ -1044,6 +1044,7 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
         }),
         displayName,
         displayDate,
+        perCrate: fullCratePlantCount(dispatchDoc, row),
         batchId: batch.batchId,
         plantRowIndex: row.plantRowIndex,
         orderId: pickOrderId(options, available),

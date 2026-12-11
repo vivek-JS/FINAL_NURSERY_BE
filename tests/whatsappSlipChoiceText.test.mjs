@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { parseDirectDispatchLoad, splitSowingMenuReply } from "../services/hardeningWhatsappLoadParser.service.js";
 import {
   formatCavitySowingList,
+  formatPandurangSowingLine,
   formatSowingChangeLine,
   formatSowingChangeList,
   formatSlipFillPaste,
@@ -94,6 +95,25 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
       "2 3 4-5000",
       "पुरंदर 1233 11999",
     ].join("\n")
+  );
+  const pandurang = formatCavitySowingList("1524", [
+    {
+      index: 11,
+      cavity: "45 Cavity",
+      crop: "Papaya · Pandurang",
+      displayName: "Fresh",
+      displayDate: "24/11",
+      available: 14000,
+      perCrate: 45,
+      label: "ignored",
+    },
+  ]);
+  assert.match(pandurang, /^[\s\S]*Pandurang$/m);
+  assert.doesNotMatch(pandurang, /Papaya · Pandurang/);
+  assert.match(pandurang, /11\) Fresh \*24\/11\* — Pandurang- \*14,000\* - 311 crates \+5/);
+  assert.equal(
+    formatPandurangSowingLine(12, { name: "", date: "4/12", available: 214, perCrate: 45 }),
+    "12) *4/12* — Pandurang- *214* - 4 crates +34"
   );
   const plain = formatCavitySowingList("1524", [{ cavity: "45 Cavity", crop: "Papaya · W-46", label: "1) *28/11* — बाकी *1,270*" }]);
   assert.match(plain, /2-3000 4-500/);
