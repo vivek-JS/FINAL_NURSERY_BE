@@ -51,12 +51,14 @@ export function formatVarietyLoadLines(pieces) {
   if (summary.totalCrates < 1 && summary.loosePlants < 1) return [];
   const full = summary.fullCrates;
   const total = summary.totalCrates;
+  const plants = summary.totalPlants;
   const word = (n) => (Number(n) === 1 ? "crate" : "crates");
   return [
     `*${fmt(full)} ${word(full)}*`,
     `${fmt(summary.loosePlants)} loose plants`,
     `*Total ${fmt(total)} ${word(total)}*`,
-  ];
+    plants > 0 ? `*${fmt(plants)} plants*` : "",
+  ].filter(Boolean);
 }
 
 /** Pandurang row is the date and the plants. Crates sit under the variety name. */
@@ -100,15 +102,11 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0 
   const lines = [`TID ${transportId}`, "सोइंग बदला"];
   let firstVariety = true;
   for (const [cavity, varieties] of cavities) {
-    let cavityPrinted = false;
     for (const [crop, labels] of varieties) {
       if (!firstVariety) lines.push(SLIP_DIVIDER);
       firstVariety = false;
-      if (!cavityPrinted) {
-        lines.push("");
-        lines.push(`*${cavity}*`);
-        cavityPrinted = true;
-      }
+      lines.push("");
+      lines.push(`*${cavity}*`);
       const pandurang = isPandurangCrop(crop);
       const name = pandurang ? "Pandurang" : crop;
       if (labels.every((item) => item?.filled)) {

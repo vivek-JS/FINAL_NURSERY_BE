@@ -82,6 +82,8 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
       "Papaya · W-46",
       "1) W-46 *28/11* — बाकी *6,960*",
       "------",
+      "",
+      "*45 Cavity*",
       "Papaya · Vikram 77",
       "2) *30/11* — बाकी *4,896*",
       "------",
@@ -110,7 +112,7 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
   ]);
   assert.match(pandurang, /^[\s\S]*Pandurang$/m);
   assert.doesNotMatch(pandurang, /Papaya · Pandurang/);
-  assert.match(pandurang, /Pandurang\n\*6 crates\*\n0 loose plants\n\*Total 6 crates\*\n11\) Fresh \*24\/11\* —> \*14,000\*/);
+  assert.match(pandurang, /Pandurang\n\*6 crates\*\n0 loose plants\n\*Total 6 crates\*\n\*270 plants\*\n11\) Fresh \*24\/11\* —> \*14,000\*/);
   assert.doesNotMatch(pandurang, /Pandurang-/);
   assert.doesNotMatch(pandurang, /14,000\*\n\*/);
   assert.equal(
@@ -143,7 +145,7 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
   ]);
   assert.match(
     w46,
-    /Papaya · W-46\n\*21 crates\*\n10 loose plants\n\*Total 22 crates\*\n1\) \*28\/11\* —> \*6,960\*\n2\) \*28\/11\* —> \*9,180\*/
+    /Papaya · W-46\n\*21 crates\*\n10 loose plants\n\*Total 22 crates\*\n\*1,270 plants\*\n1\) \*28\/11\* —> \*6,960\*\n2\) \*28\/11\* —> \*9,180\*/
   );
   assert.doesNotMatch(w46, /6,960\*\n\*/);
   const done = formatCavitySowingList("1524", [
