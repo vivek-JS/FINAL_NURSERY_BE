@@ -873,6 +873,13 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
       continue;
     }
 
+    const rowGap = pendingGapForRow(dispatchDoc, row);
+    const typedForGap = explicitTypedQty(loadLine);
+    if (rowGap < 0 && typedForGap > 0 && typedForGap === -rowGap) {
+      notes.push(await unloadPendingGapLine(dispatchDoc, loadLine, typedForGap));
+      continue;
+    }
+
     await consumePositivePlantGap(dispatchDoc, row, loadLine);
 
     const banana =
@@ -1524,6 +1531,68 @@ export async function saveDispatchLoadPhoto({ transportId, buffer }) {
   return { reply: withPhotoSaved(base), saved: true };
 }
 
+/** Pick loaded outward lines for a कमी message. Named batch, shed, or sowing date narrows the lines. */
+export function selectGapUnloadLines(loadedLines, line, qty) {
+  const want = Math.max(0, Math.floor(Number(qty) || 0));
+  let pool = Array.isArray(loadedLines) ? loadedLines.filter((row) => (Number(row?.plants) || 0) > 0) : [];
+  if (want < 1) return { ok: false, note: "किती कमी?" };
+  if (line?.batchNumber) {
+    const byBatch = pool.filter((row) => batchNumbersMatch(row.batchNumber, line.batchNumber));
+    if (!byBatch.length) return { ok: false, note: `❌ *${line.batchNumber}* या गाडीवर नाही` };
+    pool = byBatch;
+  }
+  if (line?.shed) {
+    const byShed = pool.filter((row) => pollyhouseMatchesFilter(row.pollyhouse, line.shed));
+    if (byShed.length) pool = byShed;
+  }
+  const dateIsos = (line?.picks || [])
+    .filter((pick) => pick?.kind === "date" && pick.dateIso)
+    .map((pick) => String(pick.dateIso).slice(0, 10));
+  if (dateIsos.length) {
+    const byDate = pool.filter((row) =>
+      dateIsos.some((iso) => datesMatchLoose(row.sowingDate, iso))
+    );
+    if (!byDate.length) return { ok: false, note: "❌ ती sowing या गाडीवर नाही" };
+    pool = byDate;
+  }
+  if (!pool.length) return { ok: false, note: "❌ गाडीवर रोपे नाहीत" };
+  let left = want;
+  const selections = [];
+  for (const row of pool) {
+    if (left < 1) break;
+    const take = Math.min(Math.floor(Number(row.plants) || 0), left);
+    if (take < 1) continue;
+    selections.push({
+      secondaryOutwardId: row.secondaryOutwardId,
+      batchId: row.batchId,
+      plants: take,
+    });
+    left -= take;
+  }
+  if (left > 0) {
+    const have = want - left;
+    const name = line?.batchNumber || "या लाईन";
+    return {
+      ok: false,
+      note: `❌ *${name}* वर *${fmt(have)}* रोपे आहेत\nतुम्ही *${fmt(want)}* कमी करत आहात`,
+    };
+  }
+  return { ok: true, selections };
+}
+
+async function unloadPendingGapLine(dispatchDoc, line, qty) {
+  const { lines } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
+  const picked = selectGapUnloadLines(lines, line, qty);
+  if (!picked.ok) return picked.note;
+  await executeSecondaryVehicleUnload({
+    dispatchId: dispatchDoc._id,
+    outwardSelections: picked.selections,
+  });
+  const unloaded = picked.selections.reduce((sum, item) => sum + (Number(item.plants) || 0), 0);
+  await consumeNegativePlantGap(dispatchDoc, unloaded);
+  return `✅ *${fmt(unloaded)}* कमी`;
+}
+
 export async function reduceLoadedPlants({ transportId, lines, picks }) {
   const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
   if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}` };
@@ -1592,9 +1661,10 @@ export async function emptyLoadedVehicle(transportId) {
 export function incompleteVarietyLoadError(crop, need, typed, gap = 0) {
   const want = Math.max(0, Math.floor(Number(need) || 0));
   const got = Math.max(0, Math.floor(Number(typed) || 0));
-  const extra = Math.max(0, Math.floor(Number(gap) || 0));
+  const extra = Math.floor(Number(gap) || 0);
   if (want < 1 || got < 1 || got >= want) return "";
   if (extra > 0 && got === extra) return "";
+  if (extra < 0 && got === -extra) return "";
   const name = String(crop || "variety").trim() || "variety";
   return [`❌ ${name}`, `*${fmt(want)}* भरायचे होते`, `तुम्ही *${fmt(got)}* च भरले`].join("\n");
 }
@@ -1908,14 +1978,13 @@ export async function findDispatchesMatchingPendingGap({
   let batch = null;
   if (batchNumber) {
     const found = await findBatchDocForNumber(batchNumber);
-    if (!found.ok) return { ok: false, note: found.note, hits: [] };
-    batch = found.batch;
+    if (found.ok) batch = found.batch;
   }
   const since = new Date("2026-12-02T00:00:00+05:30");
   const dispatches = await Dispatch.find({
     isDeleted: { $ne: true },
     transportStatus: { $in: ["PENDING", "IN_TRANSIT", "LOADED"] },
-    "orderDispatchDetails.pendingPlantDelta": { $gt: 0 },
+    "orderDispatchDetails.pendingPlantDelta": { $ne: 0 },
     createdAt: { $gte: since },
   })
     .select("transportId transportStatus plantsDetails orderDispatchDetails createdAt")
@@ -1927,7 +1996,8 @@ export async function findDispatchesMatchingPendingGap({
     const plantRows = rowsByDispatch.get(String(dispatchDoc._id)) || [];
     const rows = batch ? plantRowsMatchingBatch(plantRows, batch) : plantRows;
     for (const row of rows) {
-      if (pendingGapForRow(dispatchDoc, row) !== want) continue;
+      const gap = pendingGapForRow(dispatchDoc, row);
+      if (Math.abs(gap) !== want || gap === 0) continue;
       if (!batch) {
         if (plant && !namesLooseMatch(row.plantName, plant) && !namesLooseMatch(row.name, plant)) continue;
         if (
@@ -1948,6 +2018,7 @@ export async function findDispatchesMatchingPendingGap({
         subtypeName: row.subtypeName || "",
         remaining: want,
         need: want,
+        direction: gap < 0 ? "minus" : "add",
         publicOrderCode: row.publicOrderCode || "",
       });
     }

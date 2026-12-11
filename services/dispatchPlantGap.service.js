@@ -40,8 +40,8 @@ export function formatPlantGapMessage({
     `फरक *${qty}*`,
     already > 0 ? `आधीच भरले *${already}*` : "",
     "",
-    up ? `थेट — देवगिरी 1600 ${qty}` : "D पाठवून 1",
-    up ? `किंवा — सिंभा 26/12 ${qty}` : "",
+    `थेट — देवगिरी 1600 ${qty}`,
+    `किंवा — सिंभा 26/12 ${qty}`,
     "",
     `किंवा D ${transportId || ""}`.trim(),
     "1) रोप कमी करणे",
@@ -60,10 +60,11 @@ export function formatDispatchGapFooter(deltas, { withMenu = false } = {}) {
     lines.push(gap > 0 ? "*रोप वाढवा*" : "*रोप कमी करा*");
     lines.push(`फरक *${Math.abs(gap)}*`);
   }
-  const increase = gaps.find((gap) => gap > 0);
-  if (increase) {
-    lines.push(`थेट — देवगिरी 1600 ${increase}`);
-    lines.push(`किंवा — सिंभा 26/12 ${increase}`);
+  const sample = gaps.find((gap) => gap !== 0);
+  if (sample) {
+    const qty = Math.abs(sample);
+    lines.push(`थेट — देवगिरी 1600 ${qty}`);
+    lines.push(`किंवा — सिंभा 26/12 ${qty}`);
   }
   if (withMenu) {
     lines.push("");

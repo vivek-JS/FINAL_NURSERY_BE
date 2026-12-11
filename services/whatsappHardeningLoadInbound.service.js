@@ -1693,20 +1693,31 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
   let pickTitle = "";
   let totalQty = 0;
 
+  const gapMatched = await findDispatchesMatchingPendingGap({
+    batchNumber: batchLine?.batchNumber || "",
+    plant: line.plant || "",
+    variety: line.variety || "",
+    qty: batchLine ? line.qty : line.picks.reduce((sum, pick) => sum + (Number(pick.qty) || 0), 0),
+  });
+
   if (batchLine) {
-    // Validate batch + shed stock first so wrong batch/shed shows the exact error + available sheds list.
-    try {
-      await validateBatchAndShedStock(line.batchNumber, line.shed);
-    } catch (err) {
-      await replyChat(msg, `❌ ${err?.message || err}`);
-      return { handled: true, reason: "auto_match_batch_or_shed_invalid" };
-    }
     totalQty = line.qty;
     pickTitle = line.batchNumber;
-    matched = await findDispatchesMatchingBatchQtyExact({
-      batchNumber: line.batchNumber,
-      qty: line.qty,
-    });
+    if (gapMatched?.hits?.length) {
+      matched = gapMatched;
+    } else {
+      // Validate batch + shed stock first so wrong batch/shed shows the exact error + available sheds list.
+      try {
+        await validateBatchAndShedStock(line.batchNumber, line.shed);
+      } catch (err) {
+        await replyChat(msg, `❌ ${err?.message || err}`);
+        return { handled: true, reason: "auto_match_batch_or_shed_invalid" };
+      }
+      matched = await findDispatchesMatchingBatchQtyExact({
+        batchNumber: line.batchNumber,
+        qty: line.qty,
+      });
+    }
   } else {
     totalQty = line.picks.reduce((s, p) => s + (Number(p.qty) || 0), 0);
     const dateIsos = [
@@ -1720,7 +1731,9 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
       .map((iso) => `${Number(iso.slice(8))}/${Number(iso.slice(5, 7))}`)
       .join(" ");
     pickTitle = [line.plant, line.variety, dateLabel].filter(Boolean).join(" ");
-    matched = await findDispatchesMatchingVarietyQtyExact({
+    if (gapMatched?.hits?.length) {
+      matched = gapMatched;
+    } else matched = await findDispatchesMatchingVarietyQtyExact({
       plant: line.plant || "",
       variety: line.variety || "",
       qty: totalQty,

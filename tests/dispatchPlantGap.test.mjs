@@ -7,7 +7,10 @@ import {
   formatPlantGapMessage,
   openPlantGap,
 } from "../services/dispatchPlantGap.service.js";
-import { incompleteVarietyLoadError } from "../services/whatsappHardeningLoadApply.service.js";
+import {
+  incompleteVarietyLoadError,
+  selectGapUnloadLines,
+} from "../services/whatsappHardeningLoadApply.service.js";
 
 test("order gap message tells both ways to apply the difference", () => {
   const text = formatPlantGapMessage({
@@ -24,15 +27,17 @@ test("order gap message tells both ways to apply the difference", () => {
   assert.match(text, /D 1529/);
   assert.match(text, /2\) रोप वाढवणे/);
 
-  const down = formatPlantGapMessage({ delta: -500, transportId: "1529" });
+  const down = formatPlantGapMessage({ delta: -50, transportId: "1530" });
   assert.match(down, /\*रोप कमी करा\*/);
-  assert.match(down, /फरक \*500\*/);
+  assert.match(down, /फरक \*50\*/);
+  assert.match(down, /देवगिरी 1600 50/);
+  assert.match(down, /सिंभा 26\/12 50/);
 });
 
 test("plants already loaded are taken out of the difference", () => {
-  assert.equal(openPlantGap({ pendingPlantDelta: 160, shedLoadedQuantity: 100 }), 60);
+  assert.equal(openPlantGap({ pendingPlantDelta: -50, shedLoadedQuantity: 100 }), -50);
   assert.equal(openPlantGap({ pendingPlantDelta: 160, shedLoadedQuantity: 0 }), 160);
-  assert.equal(openPlantGap({ pendingPlantDelta: 160, shedLoadedQuantity: 200 }), 0);
+  assert.equal(openPlantGap({ pendingPlantDelta: 0, dispatchQuantity: 160, shedLoadedQuantity: 100 }), 60);
   const text = formatPlantGapMessage({
     delta: 60,
     loaded: 100,
@@ -109,6 +114,20 @@ test("a dispatch quantity change is not added again when the gap is loaded", asy
   assert.equal(doc.plantsDetails[0].quantity, 150);
 });
 
+test("a named batch minus takes only that batch off the vehicle", () => {
+  const lines = [
+    { batchNumber: "RB 1601", batchId: "a", secondaryOutwardId: "o1", plants: 80, pollyhouse: "Purandar" },
+    { batchNumber: "RB 1600", batchId: "b", secondaryOutwardId: "o2", plants: 40, pollyhouse: "Devgiri" },
+  ];
+  const picked = selectGapUnloadLines(lines, { batchNumber: "1601", shed: "पुरंदर" }, 50);
+  assert.equal(picked.ok, true);
+  assert.equal(picked.selections.length, 1);
+  assert.equal(picked.selections[0].plants, 50);
+  assert.equal(picked.selections[0].secondaryOutwardId, "o1");
+  const missing = selectGapUnloadLines(lines, { batchNumber: "9999" }, 50);
+  assert.equal(missing.ok, false);
+});
+
 test("a short variety load is rejected and a full one is kept", () => {
   const short = incompleteVarietyLoadError("Banana · G9", 100, 90);
   assert.match(short, /Banana · G9/);
@@ -116,4 +135,5 @@ test("a short variety load is rejected and a full one is kept", () => {
   assert.match(short, /तुम्ही \*90\* च भरले/);
   assert.equal(incompleteVarietyLoadError("Banana · G9", 100, 100), "");
   assert.equal(incompleteVarietyLoadError("Banana · G9", 100, 90, 90), "");
+  assert.equal(incompleteVarietyLoadError("Banana · G9", 200, 50, -50), "");
 });
