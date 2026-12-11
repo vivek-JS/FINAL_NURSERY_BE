@@ -24,6 +24,11 @@ async function routeInbound(raw) {
   const excessStock = await handleExcessStockInboundMessage(msg).catch(logError("Excess stock inbound"));
   if (excessStock?.handled) return;
 
+  // Komb sowing (papaya, no packets). Kept off the vehicle load handlers.
+  const { handleKombWhatsappInboundMessage } = await import("../whatsappKombInbound.service.js");
+  const komb = await handleKombWhatsappInboundMessage(msg).catch(logError("Komb inbound"));
+  if (komb?.handled) return;
+
   // Group chats: GH unload → rope-return → Lagwad → Work-of diary → Village Attendance → Sowing.
   // Lagwad, daily work, and sowing stay on separate handlers.
   if (String(msg.chatJid || "").endsWith("@g.us")) {
