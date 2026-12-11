@@ -277,9 +277,7 @@ export async function notifyDispatchLineGap({ dispatchId, orderId, delta }) {
   dispatchDoc.markModified("orderDispatchDetails");
   await dispatchDoc.save();
   const loaded = Math.max(0, Math.floor(Number(detail.shedLoadedQuantity) || 0));
-  const open = openPlantGap(detail);
-  if (!open) return { sent: 0 };
-  const sent = await sendGapAlert(dispatchDoc, index, open, loaded);
+  const sent = await sendGapAlert(dispatchDoc, index, gap, loaded);
   return { sent: sent ? 1 : 0 };
 }
 
