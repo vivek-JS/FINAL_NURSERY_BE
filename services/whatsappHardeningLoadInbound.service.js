@@ -99,7 +99,11 @@ function ropeReturnGroupJids() {
 
 function hardeningWhitelist() {
   const set = new Set();
-  for (const raw of [...String(process.env.WHATSAPP_HARDENING_LOAD_NUMBERS || "").split(","), "9595996452"]) {
+  for (const raw of [
+    ...String(process.env.WHATSAPP_HARDENING_LOAD_NUMBERS || "").split(","),
+    "9595996452",
+    "9637672556",
+  ]) {
     const d = normalizePhoneForWhitelist(raw);
     if (d) set.add(d);
   }
@@ -340,7 +344,7 @@ async function replyChat(msg, text) {
   try {
     if (typeof msg.reply === "function") {
       const r = await msg.reply(body);
-      sentId = r?.messageId || r?.key?.id || null;
+      sentId = r?.messageId || r?.key?.id || (r?.ok ? "sent" : null);
     }
   } catch {
     sentId = null;

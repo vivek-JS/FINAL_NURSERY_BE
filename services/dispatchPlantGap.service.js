@@ -5,7 +5,7 @@
  */
 import Dispatch from "../models/dispatch.model.js";
 import { piecesFromCrates } from "./hardeningWhatsappLoadParser.service.js";
-import { alertAdmins } from "./whatsappAlertService.js";
+import { sendWhatsAppMessage } from "./whatsappAlertService.js";
 
 const OPEN_STATUSES = ["PENDING", "LOADED", "IN_TRANSIT"];
 
@@ -288,10 +288,17 @@ async function sendGapAlert(dispatchDoc, index, open, loaded) {
     crop: cropLabel(dispatchDoc, index),
   });
   if (!message) return false;
+  const gapKey = `${dispatchDoc.transportId}|${open}`;
+  const now = Date.now();
+  const prev = recentGapSends.get(gapKey) || 0;
+  if (now - prev < 20000) return false;
+  recentGapSends.set(gapKey, now);
   notePlantGapAlert({ transportId: dispatchDoc.transportId, gap: open });
-  await alertAdmins(message, `plant gap TID ${dispatchDoc.transportId}`);
+  await sendWhatsAppMessage("9637672556", message);
   return true;
 }
+
+const recentGapSends = new Map();
 
 /** Dispatch qty edit or a newly added order. The line already has the plants, so a later load must not add them again. */
 export async function notifyDispatchLineGap({ dispatchId, orderId, delta }) {

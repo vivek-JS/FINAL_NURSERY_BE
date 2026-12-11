@@ -410,7 +410,7 @@ export function buildAdminDispatchMessage(dispatch, { cancelled = false, sowings
     .join("\n");
 }
 
-const EXTRA_DISPATCH_FLOW_NUMBERS = ["9595996452"];
+const EXTRA_DISPATCH_FLOW_NUMBERS = ["9595996452", "9637672556"];
 
 function adminNumberTargets() {
   const seen = new Set();
@@ -474,8 +474,25 @@ export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = 
   });
 }
 
-/** Test recipients only. The load group stays quiet until this is opened up. */
-const LOAD_SLIP_TEST_NUMBERS = ["7588686453", "9595996452"];
+/** Personal load slips. The group gets only गाडी भरली, and only with the photo. */
+const LOAD_SLIP_TEST_NUMBERS = ["7588686453", "9595996452", "9637672556"];
+const recentLoadSlips = new Map();
+
+function loadGroupJids() {
+  return String(process.env.WHATSAPP_LOAD_GROUP_JIDS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((jid) => jid.endsWith("@g.us"));
+}
+
+function slipAlreadySent(key) {
+  const now = Date.now();
+  const prev = recentLoadSlips.get(key);
+  if (prev && now - prev < 45000) return true;
+  recentLoadSlips.set(key, now);
+  if (recentLoadSlips.size > 200) recentLoadSlips.delete(recentLoadSlips.keys().next().value);
+  return false;
+}
 
 /** Load slip to the test admin numbers. Never the group. Never throws. */
 export function scheduleAdminLoadWhatsApp(
@@ -502,16 +519,23 @@ export function scheduleAdminLoadWhatsApp(
         console.error("[adminLoadWhatsApp] village", err?.message || err);
       }
       const body = buildLoadSlipMessage(source, { plants, detail, villages, remaining });
+      const filled = body.startsWith("गाडी भरली");
+      if (filled && !images.length) return;
+      const targets = [...LOAD_SLIP_TEST_NUMBERS];
+      if (filled) targets.push(...loadGroupJids());
+      const slipKey = `${source?.transportId || ""}|${filled ? "full" : "part"}|${images.length ? "photo" : "text"}|${plants}|${String(detail).slice(0, 80)}`;
+      if (slipAlreadySent(slipKey)) return;
       if (remaining && varieties.length) {
         const { rememberSlipChoice } = await import("../services/whatsappHardeningLoadInbound.service.js");
-        rememberSlipChoice(targets, {
+        rememberSlipChoice(LOAD_SLIP_TEST_NUMBERS, {
           type: "hardening_slip_choice",
           transportId: String(source?.transportId || ""),
           dispatchId: String(source?._id || ""),
           varieties,
         });
       }
-      await Promise.all(targets.map((target) => sendSlip(target, body, images)));
+      const unique = [...new Set(targets.map((target) => String(target).trim()).filter(Boolean))];
+      await Promise.all(unique.map((target) => sendSlip(target, body, images)));
     })().catch((err) => {
       reportWhatsAppTransportFailure(err, "admin-load");
       console.error("[adminLoadWhatsApp]", err?.message || err);
