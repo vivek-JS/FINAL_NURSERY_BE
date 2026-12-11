@@ -1820,10 +1820,14 @@ orderSchema.pre("findOneAndUpdate", async function (next) {
 
   let doc = null;
   try {
-    doc = await this.model
+    // Must use the update's session. A find outside the open transaction
+    // conflicts with the write and aborts it ("yielding is disabled").
+    const query = this.model
       .findOne(this.getQuery())
-      .select("_id numberOfPlants additionalPlants returnedPlants remainingPlants")
-      .lean();
+      .select("_id numberOfPlants additionalPlants returnedPlants remainingPlants");
+    const session = this.getOptions()?.session;
+    if (session) query.session(session);
+    doc = await query.lean();
   } catch (error) {
     return next(error);
   }
@@ -2124,30 +2128,36 @@ orderSchema.post("save", async function (doc) {
   }
 });
 
-// Also handle findOneAndUpdate which is used by the controller
-orderSchema.post("findOneAndUpdate", async function(doc) {
-  queuePlantQtyGap(this._plantQtyGap);
-  if (doc?._id) queueTelecallerCropPlanSync(doc._id);
-  if (doc) {
-    // Get the update operation
-    const update = this.getUpdate();
-    const newStatus = update.$set?.orderStatus || update.orderStatus;
-    
-    if (newStatus && doc.orderStatus !== newStatus) {
-      setImmediate(async () => {
-        try {
-          const { sendStatusChangeNotification } = await import("../utility/orderNotificationHelper.js");
-          // Reload the document to get the updated status
-          const updatedDoc = await doc.constructor.findById(doc._id);
-          if (updatedDoc) {
-            await sendStatusChangeNotification(updatedDoc, doc.orderStatus, newStatus);
-          }
-        } catch (error) {
-          console.error("❌ Error sending status change notification:", error);
-        }
-      });
-    }
+function runAfterOrderSession(session, fn) {
+  if (session && typeof session.once === "function" && !session.hasEnded) {
+    session.once("ended", () => setImmediate(fn));
+    return;
   }
+  setImmediate(fn);
+}
+
+// Also handle findOneAndUpdate which is used by the controller.
+// Side effects that read the order must wait until the transaction ends.
+// A findById while the transaction still holds the order aborts the save.
+orderSchema.post("findOneAndUpdate", function (doc) {
+  const session = this.getOptions()?.session || null;
+  const gap = this._plantQtyGap;
+  const update = this.getUpdate() || {};
+  const newStatus = update.$set?.orderStatus || update.orderStatus;
+  const previousStatus = doc?.orderStatus;
+  runAfterOrderSession(session, () => {
+    queuePlantQtyGap(gap);
+    if (doc?._id) queueTelecallerCropPlanSync(doc._id);
+    if (!doc || !newStatus || previousStatus === newStatus) return;
+    setImmediate(async () => {
+      try {
+        const { sendStatusChangeNotification } = await import("../utility/orderNotificationHelper.js");
+        await sendStatusChangeNotification(doc, previousStatus, newStatus);
+      } catch (error) {
+        console.error("❌ Error sending status change notification:", error);
+      }
+    });
+  });
 });
 
 const Order = model("Order", orderSchema);

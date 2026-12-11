@@ -1240,6 +1240,27 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       );
     }
 
+    // Load every order this save will keep BEFORE any write. Rebuild must
+    // reuse these docs: querying an order again after updating it in the
+    // same transaction throws "Write conflict ... yielding is disabled".
+    const ordersKept = effectiveNewIds.length
+      ? await Order.find({ _id: { $in: effectiveNewIds } })
+          .populate({
+            path: "plantName",
+            select: "name subtypes.name freePlantsPerCrate",
+          })
+          .session(session)
+      : [];
+    const orderKeptById = new Map(ordersKept.map((order) => [String(order._id), order]));
+    const rebuildOrderById = new Map();
+    const rememberOrderForRebuild = (before, updated) => {
+      if (!updated?._id) return;
+      const plain = typeof updated.toObject === "function" ? updated.toObject() : { ...updated };
+      if (before?.plantName) plain.plantName = before.plantName;
+      if (plain.cavity == null && before?.cavity != null) plain.cavity = before.cavity;
+      rebuildOrderById.set(String(plain._id), plain);
+    };
+
     // --- Removed orders ---
     for (const oldId of oldOrderIds) {
       if (newIdSet.has(oldId)) continue;
@@ -1294,13 +1315,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
     }
 
     // --- New orders added on edit ---
-    const newlyAddedOrderIds = effectiveNewIds.filter((id) => !oldIdSet.has(id));
-    const newOrderDocs = await Promise.all(
-      newlyAddedOrderIds.map((nid) => Order.findById(nid).session(session))
-    );
-    const newOrderById = new Map(
-      newlyAddedOrderIds.map((id, idx) => [String(id), newOrderDocs[idx]])
-    );
+    const newOrderById = orderKeptById;
 
     for (const newId of effectiveNewIds) {
       if (oldIdSet.has(newId)) continue;
@@ -1376,6 +1391,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         allowedOrderIds: pendingLinkedNurseryOrderIds,
       });
       ordersWritten.add(String(newId));
+      rememberOrderForRebuild(order, updatedOrder);
     }
 
     // --- Kept orders: quantity adjustments for this dispatch ---
@@ -1387,7 +1403,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       const delta = newQty - oldQty;
       if (delta === 0) continue;
 
-      const order = await Order.findById(oidStr).session(session);
+      const order = orderKeptById.get(oidStr);
       if (!order) throw new AppError(`Order not found: ${oidStr}`, 404);
       const entry = (order.dispatchHistory || []).find(
         (h) => h?.dispatchId && String(h.dispatchId) === String(dispatchOid)
@@ -1493,6 +1509,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         allowedOrderIds: pendingLinkedNurseryOrderIds,
       });
       ordersWritten.add(String(oidStr));
+      rememberOrderForRebuild(order, updatedOrder);
     }
 
     let nextOrderDispatchDetails =
@@ -1578,7 +1595,19 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         driverMobile: raw.driverMobile ?? existing.driverMobile,
         vehicleName: raw.vehicleName ?? existing.vehicleName,
       };
-      await rebuildDispatchTargets({ dispatchRequest, session });
+      const preloadedOrders = effectiveNewIds
+        .map((id) => {
+          if (rebuildOrderById.has(id)) return rebuildOrderById.get(id);
+          const kept = orderKeptById.get(id);
+          if (!kept) return null;
+          return typeof kept.toObject === "function" ? kept.toObject() : kept;
+        })
+        .filter(Boolean);
+      await rebuildDispatchTargets({
+        dispatchRequest,
+        session,
+        orders: preloadedOrders,
+      });
       nextOrderDispatchDetails = dispatchRequest.orderDispatchDetails;
       rebuiltPlantsDetails = dispatchRequest.plantsDetails;
       validateQuantities(rebuiltPlantsDetails);
