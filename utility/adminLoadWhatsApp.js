@@ -326,14 +326,14 @@ export async function linkedSowingsByVarietyForDispatch(dispatch) {
       for (const src of covers) {
         const dt = shortSowDate(src?.sowingDate);
         const req = String(src?.requestNumber || "").trim();
-        const label = dt && req ? `${dt} (${req})` : dt || req || "Sowing";
+        const label = dt || req || "Sowing";
         addEntry(key, label, src?.plants);
       }
     } else if (o?.sowingDoneRequestId) {
       const e = entryByReqId.get(String(o.sowingDoneRequestId));
       const dt = shortSowDate(e?.sowingDate);
       const req = String(e?.requestNumber || "").trim();
-      const label = dt && req ? `${dt} (${req})` : dt || req;
+      const label = dt || req;
       const qty = (Number(o?.numberOfPlants) || 0) + (Number(o?.additionalPlants) || 0);
       if (label) addEntry(key, label, qty);
     }

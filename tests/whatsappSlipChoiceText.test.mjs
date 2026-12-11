@@ -142,7 +142,7 @@ test("number reply and the banana line fill together", () => {
 });
 
 test("reply 1 keeps a linked sowing and still pre-fills varieties with none", () => {
-  const sowings = new Map([["p1\0w46", [{ label: "28/11 (SR202611280001)", plants: 1270 }]]]);
+  const sowings = new Map([["p1\0w46", [{ label: "28/11", plants: 1270 }]]]);
   const rows = slipChoiceVarieties(
     [
       { plantId: "p1", subTypeId: "w46", name: "Papaya -> W-46", quantity: 1270, crates: [{ plantCount: 1270, crateDetails: [{ crateCount: 21, plantCount: 1260 }] }] },
