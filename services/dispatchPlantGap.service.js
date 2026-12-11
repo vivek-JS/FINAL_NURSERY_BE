@@ -9,12 +9,13 @@ import { alertAdmins } from "./whatsappAlertService.js";
 
 const OPEN_STATUSES = ["PENDING", "LOADED", "IN_TRANSIT"];
 
-/** Plants still to add or remove. Already loaded plants are not part of an increase. */
+/** Plants still to add or remove vs what the shed already put on the vehicle. */
 export function openPlantGap(detail) {
   const pending = Math.floor(Number(detail?.pendingPlantDelta) || 0);
+  if (pending !== 0) return pending;
+  const need = Math.max(0, Math.floor(Number(detail?.dispatchQuantity) || 0));
   const loaded = Math.max(0, Math.floor(Number(detail?.shedLoadedQuantity) || 0));
-  if (pending > 0) return Math.max(0, pending - loaded);
-  return pending;
+  return need - loaded;
 }
 
 export function formatPlantGapMessage({
@@ -272,12 +273,15 @@ export async function notifyDispatchLineGap({ dispatchId, orderId, delta }) {
   );
   if (index < 0) return { sent: 0 };
   const detail = dispatchDoc.orderDispatchDetails[index];
-  detail.pendingPlantDelta = Math.floor(Number(detail.pendingPlantDelta) || 0) + gap;
-  detail.plantGapOnLine = true;
+  const loaded = Math.max(0, Math.floor(Number(detail.shedLoadedQuantity) || 0));
+  const need = Math.max(0, Math.floor(Number(detail.dispatchQuantity) || 0));
+  const absoluteGap = need - loaded;
+  detail.pendingPlantDelta = absoluteGap;
+  detail.plantGapOnLine = absoluteGap !== 0;
   dispatchDoc.markModified("orderDispatchDetails");
   await dispatchDoc.save();
-  const loaded = Math.max(0, Math.floor(Number(detail.shedLoadedQuantity) || 0));
-  const sent = await sendGapAlert(dispatchDoc, index, gap, loaded);
+  if (!absoluteGap) return { sent: 0 };
+  const sent = await sendGapAlert(dispatchDoc, index, absoluteGap, loaded);
   return { sent: sent ? 1 : 0 };
 }
 

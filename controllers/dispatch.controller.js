@@ -1682,13 +1682,17 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         if (newQty > 0) addedLineGaps.push({ orderId: oid, delta: newQty });
       }
 
+      const shedLoadedQuantity = Math.max(0, Number(oldRow?.shedLoadedQuantity) || 0);
+      const plantGap = newQty - shedLoadedQuantity;
       return {
         ...row,
         orderId: row.orderId,
         originalDispatchQuantity: originalQty,
         lastOfficeQtyDelta,
         ...(lastOfficeEditedAt ? { lastOfficeEditedAt } : {}),
-        shedLoadedQuantity: Math.max(0, Number(oldRow?.shedLoadedQuantity) || 0),
+        shedLoadedQuantity,
+        pendingPlantDelta: plantGap,
+        plantGapOnLine: plantGap !== 0,
         ...(oldRow?.shedLoadedFromSecondary != null
           ? { shedLoadedFromSecondary: oldRow.shedLoadedFromSecondary }
           : {}),
@@ -1699,16 +1703,19 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       };
     });
 
+    // Office plant adjust sends orderDispatchDetails only. Rebuild crates and plant
+    // totals from those quantities — keeping the old plantsDetails left the vehicle
+    // looking fully loaded after a quantity increase.
     let rebuiltPlantsDetails = raw.plantsDetails
       ? normalizePlantsDetailsBody(raw.plantsDetails)
-      : existing.plantsDetails;
+      : null;
 
     if (Array.isArray(raw.orderDispatchDetails) && nextOrderDispatchDetails.length) {
       const dispatchRequest = {
         ...(existing.toObject ? existing.toObject() : { ...existing }),
         orderIds: effectiveNewIds.map((s) => new mongoose.Types.ObjectId(s)),
         orderDispatchDetails: nextOrderDispatchDetails,
-        plantsDetails: rebuiltPlantsDetails,
+        plantsDetails: rebuiltPlantsDetails || [],
         driverName: raw.driverName ?? existing.driverName,
         driverMobile: raw.driverMobile ?? existing.driverMobile,
         vehicleName: raw.vehicleName ?? existing.vehicleName,

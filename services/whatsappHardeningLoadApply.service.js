@@ -403,10 +403,10 @@ export async function replyDispatchVarietyCrates(transportId) {
   });
 
   const gaps = pendingDeltasOnDispatch(dispatchDoc);
-  const gapMenu = gaps.length > 0 && !slip.fullyLoaded && openSowingRows.length < 1;
+  const gapMenu = gaps.length > 0 && openSowingRows.length < 1;
   const gapFooter = formatDispatchGapFooter(gaps, { withMenu: gapMenu });
 
-  if (slip.fullyLoaded) {
+  if (slip.fullyLoaded && gaps.every((gap) => gap <= 0)) {
     return {
       reply: gapFooter ? `${slip.reply}\n\n${gapFooter}` : slip.reply,
       dispatchId: String(dispatchDoc._id),
