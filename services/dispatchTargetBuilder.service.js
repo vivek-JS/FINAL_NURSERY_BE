@@ -188,7 +188,19 @@ export async function rebuildDispatchTargets({
       );
     }
 
-    const dispatchQuantity = Number(row.dispatchQuantity) || 0;
+    let dispatchQuantity = Number(row.dispatchQuantity) || 0;
+    const originalDispatchQuantity =
+      row.originalDispatchQuantity != null &&
+      Number.isFinite(Number(row.originalDispatchQuantity))
+        ? Number(row.originalDispatchQuantity)
+        : dispatchQuantity;
+    // Undo a doubled pack total written back onto dispatchQuantity.
+    if (
+      originalDispatchQuantity > 0 &&
+      dispatchQuantity === 2 * originalDispatchQuantity
+    ) {
+      dispatchQuantity = originalDispatchQuantity;
+    }
     const crates = calculateDispatchCrates({
       dispatchQuantity,
       cavityId: tray._id,
@@ -210,11 +222,7 @@ export async function rebuildDispatchTargets({
       remainingAfterDispatch: Math.max(0, currentRemaining - dispatchQuantity),
       isPartialDispatch: dispatchQuantity < currentRemaining,
       shedLoadedQuantity: Number(row.shedLoadedQuantity) || 0,
-      originalDispatchQuantity:
-        row.originalDispatchQuantity != null &&
-        Number.isFinite(Number(row.originalDispatchQuantity))
-          ? Number(row.originalDispatchQuantity)
-          : dispatchQuantity,
+      originalDispatchQuantity,
       lastOfficeQtyDelta: Number(row.lastOfficeQtyDelta) || 0,
       ...(row.lastOfficeEditedAt ? { lastOfficeEditedAt: row.lastOfficeEditedAt } : {}),
       crates,
@@ -282,13 +290,57 @@ export async function rebuildDispatchTargets({
 
       // Office dispatch: no shed pickup — use client crates + plant quantity
       if (!pickupByCavity.size) {
-        totalPlants = Number(plant.quantity) || Number(plant.totalPlants) || 0;
-        for (const clientCrate of plant.crates || []) {
-          if (!clientCrate?.cavity) continue;
-          mergeCrateRow(crates, {
-            ...clientCrate,
-            cavity: toObjectId(clientCrate.cavity) || clientCrate.cavity,
-          });
+        const clientQty = Number(plant.quantity) || Number(plant.totalPlants) || 0;
+        // Billed qty from order lines for this plant — never trust a doubled client total.
+        const orderBilled = rebuiltOrderDetails
+          .filter((row) => {
+            const order = orderById.get(String(row.orderId));
+            if (!order) return false;
+            const pid = String(order.plantName?._id || order.plantName || "");
+            const sid = String(order.plantSubtype || "");
+            return (
+              pid === String(plant.plantId || "") &&
+              sid === String(plant.subTypeId || "")
+            );
+          })
+          .reduce((sum, row) => sum + (Number(row.dispatchQuantity) || 0), 0);
+        totalPlants =
+          orderBilled > 0 && (clientQty === 0 || clientQty === 2 * orderBilled)
+            ? orderBilled
+            : orderBilled > 0 && clientQty > 0 && clientQty !== orderBilled
+              ? orderBilled
+              : clientQty || orderBilled;
+        const useOrderCrates =
+          orderBilled > 0 && totalPlants === orderBilled && totalPlants !== clientQty;
+        if (useOrderCrates) {
+          for (const row of rebuiltOrderDetails) {
+            const order = orderById.get(String(row.orderId));
+            if (!order) continue;
+            const pid = String(order.plantName?._id || order.plantName || "");
+            const sid = String(order.plantSubtype || "");
+            if (
+              pid !== String(plant.plantId || "") ||
+              sid !== String(plant.subTypeId || "")
+            ) {
+              continue;
+            }
+            for (const clientCrate of row.crates || []) {
+              if (!clientCrate?.cavity) continue;
+              mergeCrateRow(crates, {
+                ...clientCrate,
+                cavity: toObjectId(clientCrate.cavity) || clientCrate.cavity,
+              });
+            }
+          }
+        }
+        if (!crates.length) {
+          for (const clientCrate of plant.crates || []) {
+            if (!clientCrate?.cavity) continue;
+            mergeCrateRow(crates, {
+              ...clientCrate,
+              cavity: toObjectId(clientCrate.cavity) || clientCrate.cavity,
+            });
+          }
         }
       }
 

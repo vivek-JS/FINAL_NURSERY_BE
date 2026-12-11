@@ -10,6 +10,7 @@ import {
 } from "../services/dispatchPlantGap.service.js";
 import {
   batchChoicesFromLoadedLines,
+  billedQtyFromOrderRow,
   formatGapAddPick,
   formatGapBatchPick,
   incompleteVarietyLoadError,
@@ -168,4 +169,23 @@ test("a short variety load is rejected and a full one is kept", () => {
   assert.equal(incompleteVarietyLoadError("Banana · G9", 100, 100), "");
   assert.equal(incompleteVarietyLoadError("Banana · G9", 100, 90, 90), "");
   assert.equal(incompleteVarietyLoadError("Banana · G9", 200, 50, -50), "");
+});
+
+test("a doubled dispatchQuantity falls back to the original billed qty", () => {
+  assert.equal(
+    billedQtyFromOrderRow({
+      dispatchQuantity: 7400,
+      originalDispatchQuantity: 3700,
+      crates: [{ plantCount: 3700, crateDetails: [{ crateCount: 155, plantCount: 3700 }] }],
+    }),
+    3700
+  );
+  assert.equal(
+    billedQtyFromOrderRow({
+      dispatchQuantity: 3700,
+      originalDispatchQuantity: 3700,
+      crates: [{ plantCount: 3700 }],
+    }),
+    3700
+  );
 });

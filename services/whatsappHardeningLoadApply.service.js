@@ -511,11 +511,67 @@ function cancelledFillReply(dispatchDoc) {
   return `TID ${tid}\nही गाडी कॅन्सल आहे.\nभरायची नाही.`;
 }
 
+/** Crate plant total on one orderDispatchDetails row (crateDetails preferred). */
+function orderRowCratePlants(od) {
+  let fromCrates = 0;
+  for (const crate of od?.crates || []) {
+    const details = Array.isArray(crate?.crateDetails) ? crate.crateDetails : [];
+    if (details.length) {
+      fromCrates += details.reduce((sum, d) => sum + (Number(d.plantCount) || 0), 0);
+    } else {
+      fromCrates += Number(crate?.plantCount) || 0;
+    }
+  }
+  return fromCrates;
+}
+
+/**
+ * Billed plants for one order line. Prefer the crate/original qty when
+ * dispatchQuantity was wrongly doubled to match a pack total.
+ */
+function billedQtyFromOrderRow(od) {
+  const dq = Math.max(0, Math.floor(Number(od?.dispatchQuantity) || 0));
+  const orig = Math.max(0, Math.floor(Number(od?.originalDispatchQuantity) || 0));
+  const fromCrates = orderRowCratePlants(od);
+  // Classic bug: plantsDetails/pack total written back as 2× billed.
+  if (orig > 0 && dq === 2 * orig) return orig;
+  if (fromCrates > 0 && dq === 2 * fromCrates) return fromCrates;
+  return dq || orig || fromCrates;
+}
+
+/**
+ * How many plants this variety still needs on the vehicle.
+ * Uses billed order qty — not pack/crate totals (those can include free plants
+ * or a doubled plantsDetails row).
+ */
 function plantsOnDetail(dispatchDoc, row) {
   const detail = (dispatchDoc.plantsDetails || [])[row.plantRowIndex];
-  const fromCrates = piecesFromCrates(detail?.crates).reduce((sum, piece) => sum + (Number(piece.plants) || 0), 0);
-  if (fromCrates > 0) return fromCrates;
-  return Number(detail?.totalPlants ?? detail?.quantity ?? row.quantity) || 0;
+  const plantRows = dispatchDoc.plantsDetails || [];
+  const orderLines = dispatchDoc.orderDispatchDetails || [];
+
+  if (plantRows.length <= 1 && orderLines.length) {
+    const billed = orderLines.reduce((sum, od) => sum + billedQtyFromOrderRow(od), 0);
+    if (billed > 0) return billed;
+  }
+
+  const byIdx = orderLines.filter(
+    (od) =>
+      od?.plantRowIndex != null &&
+      od.plantRowIndex !== "" &&
+      Number(od.plantRowIndex) === Number(row.plantRowIndex)
+  );
+  if (byIdx.length) {
+    const billed = byIdx.reduce((sum, od) => sum + billedQtyFromOrderRow(od), 0);
+    if (billed > 0) return billed;
+  }
+
+  const billedOnPlant = Number(detail?.quantity ?? detail?.totalPlants ?? row?.quantity) || 0;
+  if (billedOnPlant > 0) return billedOnPlant;
+
+  return piecesFromCrates(detail?.crates).reduce(
+    (sum, piece) => sum + (Number(piece.plants) || 0),
+    0
+  );
 }
 
 function isReadyBatch(batch) {
@@ -3062,7 +3118,7 @@ async function suggestionsForPickedInwards(ids) {
   for (const po of pos) {
     const batch = batchMap.get(String(po.batchId));
     for (const si of po.secondaryInward || []) {
-      if (!wanted.has(String(si._id))) continue;
+      if (!si || !wanted.has(String(si._id))) continue;
       const negative = Boolean(si.allowNegativeStock);
       const raw = Math.trunc(Number(si.availableQuantity) || 0);
       if (!negative && raw < 1) continue;
@@ -3216,6 +3272,7 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
   const secDays = Number(matched[0].secondaryPlantReadyDays) || 0;
   const todayStart = moment().startOf("day");
   const inwards = (po.secondaryInward || [])
+    .filter(Boolean)
     .map((si) => {
       const negative = Boolean(si.allowNegativeStock);
       const raw = Math.trunc(Number(si.availableQuantity) || 0);
@@ -3245,7 +3302,9 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
   if (!inwards.length) {
     const named = String(line.shed || "").trim();
     const shedLines = named
-      ? (po.secondaryInward || []).filter((si) => pollyhouseMatchesFilter(si.pollyhouse, named))
+      ? (po.secondaryInward || []).filter(
+          (si) => si && pollyhouseMatchesFilter(si.pollyhouse, named)
+        )
       : [];
     const shedQty = shedLines.reduce(
       (sum, si) => sum + Math.max(0, Math.trunc(Number(si.availableQuantity) || 0)),
@@ -3253,6 +3312,7 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
     );
     const byShed = new Map();
     for (const si of po.secondaryInward || []) {
+      if (!si) continue;
       const q = Math.max(0, Math.floor(Number(si?.availableQuantity) || 0));
       if (q < 1) continue;
       const ph = String(si?.pollyhouse || "").trim() || "Unknown shed";
@@ -3912,4 +3972,4 @@ export function formatActiveSowingsStockReply(query, rows) {
   return [title, `Active sowings: ${rows.length} · Total available: ${fmt(total)}`, ...lines].join("\n");
 }
 
-export { namesLooseMatch, varietyLooseMatch, labelSowing, fmt };
+export { namesLooseMatch, varietyLooseMatch, labelSowing, fmt, billedQtyFromOrderRow };

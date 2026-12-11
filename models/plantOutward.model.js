@@ -996,7 +996,11 @@ plantOutwardSchema.pre("save", function (next) {
       "secondaryInward",
       "secondaryOutward",
     ].forEach((stage) => {
+      if (Array.isArray(this[stage])) {
+        this[stage] = this[stage].filter(Boolean);
+      }
       this[stage].forEach((entry) => {
+        if (!entry) return;
         const th = entry.transferHistory || [];
         const transferredQuantity = th.reduce(
           (sum, t) => sum + safeNonNegativeInt(t?.quantityTransferred, 0),
