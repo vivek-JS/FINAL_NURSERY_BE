@@ -2327,7 +2327,7 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
       }
     );
 
-    const newRemainingPlants = Math.max(0, currentRemaining - qty);
+    const newRemainingPlants = currentRemaining - qty;
     let newStatus =
       newRemainingPlants === 0
         ? "DISPATCHED"
@@ -2346,8 +2346,11 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
           orderDispatchDetails: {
             orderId,
             dispatchQuantity: qty,
+            originalDispatchQuantity: qty,
+            lastOfficeQtyDelta: qty,
+            lastOfficeEditedAt: new Date(),
             remainingAfterDispatch: newRemainingPlants,
-            additionalPlants: 0,
+            additionalPlants: extraPlants,
             totalPlantsAfterAdjustments: qty,
             isPartialDispatch: newRemainingPlants > 0,
             driverName: existingDispatch.driverName || "",
@@ -2396,6 +2399,9 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
       cavity: trayLean._id,
       ...officialSet,
     };
+    if (extraPlants > 0) {
+      quickAddSet.additionalPlants = Number(order.additionalPlants || 0) + extraPlants;
+    }
 
     const updatedOrder = await updateOrderWithLedgerSync({
       orderId,
