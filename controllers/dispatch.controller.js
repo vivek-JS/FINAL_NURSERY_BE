@@ -1448,6 +1448,12 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         } else if (target > current) {
           extra += target - current;
         }
+        if (booked + extra !== requestedTotal) {
+          throw new AppError(
+            `Cannot set order ${order.orderId} total to ${requestedTotal} while ${elsewhere} plants are still on other vehicles`,
+            400
+          );
+        }
         nextBooked = booked;
         nextAdditional = extra;
         newRemaining = booked + extra - (newQty + elsewhere);
@@ -1540,6 +1546,12 @@ const updateDispatch = catchAsync(async (req, res, next) => {
           $set: setPayload,
         },
       });
+      if (requestedTotal != null && bookablePlantsTotal(updatedOrder) !== requestedTotal) {
+        throw new AppError(
+          `Order total did not save for order ${order.orderId}. Dispatch was not changed.`,
+          500
+        );
+      }
       queueDispatchedOrderAlert({
         queue: dispatchedAlertQueue,
         previousOrder: order,
@@ -1721,6 +1733,21 @@ const updateDispatch = catchAsync(async (req, res, next) => {
 
     if (!updated) {
       throw new AppError("Failed to update dispatch", 500);
+    }
+
+    for (const [oid, requestedTotal] of orderTotalByOrder) {
+      const wantedQty = Number(newDetailsByOrder.get(oid));
+      const line = (updated.orderDispatchDetails || []).find(
+        (d) => String(d.orderId) === oid
+      );
+      const savedOrder = rebuildOrderById.get(oid) || orderKeptById.get(oid);
+      const savedTotal = bookablePlantsTotal(savedOrder);
+      if (!line || Number(line.dispatchQuantity) !== wantedQty || savedTotal !== requestedTotal) {
+        throw new AppError(
+          `Plant save failed for order ${savedOrder?.orderId || oid}. Order total and vehicle quantity were both left unchanged.`,
+          500
+        );
+      }
     }
 
     const fleetTouched =
