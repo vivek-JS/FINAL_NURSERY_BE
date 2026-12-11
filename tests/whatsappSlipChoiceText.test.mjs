@@ -110,10 +110,15 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
   ]);
   assert.match(pandurang, /^[\s\S]*Pandurang$/m);
   assert.doesNotMatch(pandurang, /Papaya · Pandurang/);
-  assert.match(pandurang, /11\) Fresh \*24\/11\* —> Pandurang- \*14,000\* - 311 crates \+5/);
+  assert.match(pandurang, /11\) Fresh \*24\/11\* —> \*14,000\*\n\*311 crates\*\n5 loose plants/);
+  assert.doesNotMatch(pandurang, /Pandurang-/);
   assert.equal(
     formatPandurangSowingLine(12, { name: "", date: "4/12", available: 214, perCrate: 45 }),
-    "12) *4/12* —> Pandurang- *214* - 4 crates +34"
+    "12) *4/12* —> *214*\n*4 crates*\n34 loose plants"
+  );
+  assert.equal(
+    formatPandurangSowingLine(11, { name: "Fresh", date: "24/11", available: 18120, perCrate: 270 }),
+    "11) Fresh *24/11* —> *18,120*\n*67 crates*\n30 loose plants"
   );
   const plain = formatCavitySowingList("1524", [{ cavity: "45 Cavity", crop: "Papaya · W-46", label: "1) *28/11* — बाकी *1,270*" }]);
   assert.match(plain, /2-3000 4-500/);

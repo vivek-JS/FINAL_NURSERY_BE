@@ -48,26 +48,23 @@ function cavityPlantCount(cavity) {
   return match ? Number(match[1]) : 0;
 }
 
-/** Pandurang row: "11) Fresh *24/11* — Pandurang- *18,120* - 402 crates +30". */
+/** Pandurang row: date and plants, then the crates and loose plants under it. */
 export function formatPandurangSowingLine(index, { name = "", date = "", available = 0, perCrate = 0 } = {}) {
   const qty = Math.max(0, Math.floor(Number(available) || 0));
   const per = Math.max(0, Math.floor(Number(perCrate) || 0));
   const crates = per > 0 ? Math.floor(qty / per) : 0;
   const loose = per > 0 ? qty % per : 0;
-  const cratePart = [
-    crates > 0 ? `${fmt(crates)} ${crates === 1 ? "crate" : "crates"}` : "",
-    loose > 0 ? `+${fmt(loose)}` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
   const title = String(name || "").trim();
   const day = String(date || "").trim();
   let head = "";
   if (title && day && !nameAlreadyHasDate(title, day)) head = `${title} *${day}*`;
   else if (title) head = title;
   else if (day) head = `*${day}*`;
-  const qtyPart = `Pandurang- *${fmt(qty)}*${cratePart ? ` - ${cratePart}` : ""}`;
-  return head ? `${index}) ${head} —> ${qtyPart}` : `${index}) ${qtyPart}`;
+  const row = head ? `${index}) ${head} —> *${fmt(qty)}*` : `${index}) *${fmt(qty)}*`;
+  const load = [];
+  if (crates > 0) load.push(`*${fmt(crates)} ${crates === 1 ? "crate" : "crates"}*`);
+  if (loose > 0) load.push(`${fmt(loose)} loose plants`);
+  return load.length ? `${row}\n${load.join("\n")}` : row;
 }
 
 /** One sowing row: date like 19/11, quantity highlighted, no crop name. */
