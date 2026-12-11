@@ -1736,6 +1736,17 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       changedBy: req.user?.name || req.user?.email || "Unknown",
     });
 
+    if (officeQtyDeltas.length > 0) {
+      try {
+        const { scheduleDispatchQtyChangeWhatsApp } = await import(
+          "../services/orderDispatchWhatsApp.service.js"
+        );
+        scheduleDispatchQtyChangeWhatsApp(officeQtyDeltas);
+      } catch (e) {
+        console.error("scheduleDispatchQtyChangeWhatsApp:", e?.message || e);
+      }
+    }
+
     if (hasShedLoad && officeQtyDeltas.length > 0) {
       try {
         const { notifyDispatchLoadEdited } = await import("../utility/dispatchFleetNotify.js");

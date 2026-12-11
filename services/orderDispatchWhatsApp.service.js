@@ -224,7 +224,7 @@ async function claimDispatchWhatsAppSend(order, { shedTracked, loadedQty, allowM
  * Orders never loaded through the shed: send once (legacy office dispatch flow).
  * @returns {Promise<{ sent?, alreadySent?, skipped?, reason?, error?, whatsappDispatchSentAt?, whatsappDispatchMessageKey?, farmerSent?, dealerSent?, dealerAlsoSent?, dealerSendWarning? }>}
  */
-export async function ensureOrderDispatchWhatsAppOnce(orderId, { allowManualResend = false } = {}) {
+export async function ensureOrderDispatchWhatsAppOnce(orderId, { allowManualResend = false, quantityOverride = null } = {}) {
   const order = await Order.findById(orderId)
     .populate("farmer", "name mobileNumber village taluka talukaName")
     .populate("salesPerson", "name phoneNumber jobTitle")
@@ -250,9 +250,11 @@ export async function ensureOrderDispatchWhatsAppOnce(orderId, { allowManualRese
   }
 
   const { totalDispatched, details } = await buildDispatchWhatsAppDetails(order);
-  if (totalDispatched <= 0) {
+  const announced = Number(quantityOverride) > 0 ? Number(quantityOverride) : totalDispatched;
+  if (announced <= 0) {
     return { skipped: true, reason: "no_dispatch_recorded" };
   }
+  details.totalDispatched = announced;
 
   if (!order.publicOrderCode) {
     await Order.ensurePublicOrderCode(order);
@@ -322,6 +324,29 @@ export async function ensureOrderDispatchWhatsAppOnce(orderId, { allowManualRese
     ...(dealerSendNote ? { dealerSendWarning: dealerSendNote } : {}),
     ...sentFields,
   };
+}
+
+/** Farmer load WhatsApp again when the office changes the quantity on a dispatched vehicle. */
+export function scheduleDispatchQtyChangeWhatsApp(rows) {
+  const list = (rows || []).filter((row) => row?.orderId && Number(row.newQty) > 0);
+  if (!list.length) return;
+  setImmediate(() => {
+    (async () => {
+      for (const row of list) {
+        try {
+          await ensureOrderDispatchWhatsAppOnce(row.orderId, {
+            allowManualResend: true,
+            quantityOverride: Number(row.newQty),
+          });
+        } catch (err) {
+          console.error(
+            `[scheduleDispatchQtyChangeWhatsApp] order=${row.orderId}:`,
+            err?.message || err
+          );
+        }
+      }
+    })();
+  });
 }
 
 /** Fire-and-forget dispatch WhatsApp after DC PDF (never throws to caller). */
