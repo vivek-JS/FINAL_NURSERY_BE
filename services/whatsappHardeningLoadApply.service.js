@@ -76,6 +76,62 @@ function plantKey(name) {
   return n;
 }
 
+const SOWING_LIST_MIN_DAYS = {
+  watermelon: 15,
+  papaya: 30,
+  muskmelon: 10,
+};
+
+function sowingDateUtcDay(value) {
+  const text = String(value || "").trim();
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const dmy = text.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  let year = 0;
+  let month = 0;
+  let day = 0;
+  if (iso) {
+    year = Number(iso[1]);
+    month = Number(iso[2]);
+    day = Number(iso[3]);
+  } else if (dmy) {
+    day = Number(dmy[1]);
+    month = Number(dmy[2]);
+    year = Number(dmy[3]);
+    if (year < 100) year += 2000;
+  } else {
+    return null;
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return Date.UTC(year, month - 1, day);
+}
+
+function istTodayUtcDay(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  const [year, month, day] = parts.split("-").map(Number);
+  return Date.UTC(year, month - 1, day);
+}
+
+/** Whole days since the sowing date, in India. 4/12 on 11/12 is 7. */
+export function sowingDaysComplete(sowingDate, now = new Date()) {
+  const sow = sowingDateUtcDay(sowingDate);
+  if (sow == null) return null;
+  return Math.round((istTodayUtcDay(now) - sow) / 86400000);
+}
+
+/** Sowing list hides a sowing until these days are complete. Other crops stay open. */
+export function sowingReadyForList(plantName, sowingDate, now = new Date()) {
+  const minDays = SOWING_LIST_MIN_DAYS[plantKey(plantName)] || 0;
+  if (minDays < 1) return true;
+  const days = sowingDaysComplete(sowingDate, now);
+  if (days == null) return true;
+  return days >= minDays;
+}
+
 function namesLooseMatch(a, b) {
   const na = norm(a);
   const nb = norm(b);
@@ -1039,6 +1095,7 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
     for (const batch of options.batches || []) {
       const available = Number(batch.availablePlants ?? batch.freePlants) || 0;
       if (available === 0) continue;
+      if (!sowingReadyForList(row.plantName, batch.sowingDate || "")) continue;
       const displayDate = shortLoadedDate(batch.sowingDate || batch.outDate || batch.plantReadyDate || "");
       const displayName = /^fresh\b/i.test(String(batch.sowingName || ""))
         ? String(batch.sowingName || "").replace(/^fresh\b/i, "Fresh").trim() || "Fresh"

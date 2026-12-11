@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   coveredSowingDateDecision,
   formatCoverSowingChoiceReply,
+  sowingDaysComplete,
+  sowingReadyForList,
   sowingVarietyQtyError,
   takeFromBatches,
   varietyQtyMatchesVehicle,
@@ -160,4 +162,20 @@ test("a hyphen quantity that misses the variety is a Marathi error", () => {
     18142
   );
   assert.equal(partial, "");
+});
+
+test("sowing list waits 30 days for papaya, 15 for watermelon, 10 for muskmelon", () => {
+  const now = new Date("2026-12-11T04:00:00.000Z");
+  assert.equal(sowingDaysComplete("04-12-2026", now), 7);
+  assert.equal(sowingDaysComplete("2026-12-04", now), 7);
+  assert.equal(sowingReadyForList("Papaya", "04-12-2026", now), false);
+  assert.equal(sowingReadyForList("Papaya", "11-11-2026", now), true);
+  assert.equal(sowingReadyForList("Papaya", "12-11-2026", now), false);
+  assert.equal(sowingReadyForList("Watermelon", "26-11-2026", now), true);
+  assert.equal(sowingReadyForList("Watermelon", "27-11-2026", now), false);
+  assert.equal(sowingReadyForList("Muskmelon", "01-12-2026", now), true);
+  assert.equal(sowingReadyForList("खरबूज", "02-12-2026", now), false);
+  assert.equal(sowingReadyForList("Banana", "04-12-2026", now), true);
+  const justAfterMidnightIst = new Date("2026-12-10T20:00:00.000Z");
+  assert.equal(sowingDaysComplete("04-12-2026", justAfterMidnightIst), 7);
 });
