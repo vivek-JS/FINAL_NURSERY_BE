@@ -808,6 +808,16 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
     );
   }
 
+  const shortNotes = await shortVarietyLoadNotes(dispatchDoc, plantRows, loadedByRow, lines);
+  if (shortNotes.length) {
+    return {
+      reply: [`TID ${dispatchDoc.transportId}`, ...shortNotes].join("\n\n"),
+      transportId: String(dispatchDoc.transportId || transportId || ""),
+      dispatchId: String(dispatchDoc._id),
+      fullyLoaded: false,
+    };
+  }
+
   for (const line of lines || []) {
     if (line.crateCount != null || line.loosePlants != null) {
       const note = await applyCrateAndLooseLoad({
@@ -1571,6 +1581,75 @@ export async function emptyLoadedVehicle(transportId) {
       .filter(Boolean)
       .join("\n"),
   };
+}
+
+/**
+ * A direct load must finish the variety. 90 when 100 is still open is rejected.
+ * An order-edit gap of the same amount is the extra plants, not a short load.
+ * Several varieties can be finished one after another. Each one in the message must be complete.
+ */
+export function incompleteVarietyLoadError(crop, need, typed, gap = 0) {
+  const want = Math.max(0, Math.floor(Number(need) || 0));
+  const got = Math.max(0, Math.floor(Number(typed) || 0));
+  const extra = Math.max(0, Math.floor(Number(gap) || 0));
+  if (want < 1 || got < 1 || got >= want) return "";
+  if (extra > 0 && got === extra) return "";
+  const name = String(crop || "variety").trim() || "variety";
+  return [`❌ ${name}`, `*${fmt(want)}* भरायचे होते`, `तुम्ही *${fmt(got)}* च भरले`].join("\n");
+}
+
+function explicitTypedQty(line) {
+  if (line?.batchNumber && Math.floor(Number(line.qty) || 0) > 0) {
+    return Math.floor(Number(line.qty) || 0);
+  }
+  const picks = Array.isArray(line?.picks) ? line.picks : [];
+  const explicit = picks.filter((pick) => Math.floor(Number(pick?.qty) || 0) > 0);
+  if (!explicit.length) return 0;
+  return explicit.reduce((sum, pick) => sum + Math.floor(Number(pick.qty) || 0), 0);
+}
+
+async function shortVarietyLoadNotes(dispatchDoc, plantRows, loadedByRow, lines) {
+  const grouped = new Map();
+  for (const line of lines || []) {
+    if (line?.crateCount != null || line?.loosePlants != null) continue;
+    const typed = explicitTypedQty(line);
+    if (typed < 1) continue;
+    let loadLine = line;
+    if (!line.plant && line.batchNumber) {
+      const fromBatch = await plantRowForBatch(plantRows, line.batchNumber, {
+        dispatchDoc,
+        loadedByRow,
+        qty: line.qty,
+      });
+      if (!fromBatch.ok || fromBatch.needPick) continue;
+      loadLine = {
+        ...line,
+        plant: fromBatch.row.plantName,
+        variety: fromBatch.row.subtypeName,
+      };
+    }
+    let { row } = matchPlantRow(plantRows, loadLine);
+    if (!row && !loadLine.plant) {
+      const sowingRows = plantRows.filter((item) => item.sowingAllowed);
+      if (sowingRows.length === 1) row = sowingRows[0];
+    }
+    if (!row) continue;
+    const key = row.plantRowIndex;
+    const current = grouped.get(key) || {
+      crop: lineLabel(row, loadLine),
+      need: remainingNeedForRow(dispatchDoc, row, loadedByRow),
+      typed: 0,
+      gap: pendingGapForRow(dispatchDoc, row),
+    };
+    current.typed += typed;
+    grouped.set(key, current);
+  }
+  const notes = [];
+  for (const group of grouped.values()) {
+    const note = incompleteVarietyLoadError(group.crop, group.need, group.typed, group.gap);
+    if (note) notes.push(note);
+  }
+  return notes;
 }
 
 /** A short hyphen qty is a partial load. More than the vehicle still needs is an error. */

@@ -5,6 +5,7 @@ import {
   formatDispatchGapFooter,
   formatPlantGapMessage,
 } from "../services/dispatchPlantGap.service.js";
+import { incompleteVarietyLoadError } from "../services/whatsappHardeningLoadApply.service.js";
 
 test("order gap message tells both ways to apply the difference", () => {
   const text = formatPlantGapMessage({
@@ -60,4 +61,13 @@ test("adding the gap keeps the crate size and the new plant total", () => {
   assert.equal(plants, 600);
   assert.equal(plant.quantity, 600);
   assert.equal(plant.totalPlants, 600);
+});
+
+test("a short variety load is rejected and a full one is kept", () => {
+  const short = incompleteVarietyLoadError("Banana · G9", 100, 90);
+  assert.match(short, /Banana · G9/);
+  assert.match(short, /\*100\* भरायचे होते/);
+  assert.match(short, /तुम्ही \*90\* च भरले/);
+  assert.equal(incompleteVarietyLoadError("Banana · G9", 100, 100), "");
+  assert.equal(incompleteVarietyLoadError("Banana · G9", 100, 90, 90), "");
 });
