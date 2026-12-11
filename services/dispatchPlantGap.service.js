@@ -74,6 +74,38 @@ export function formatDispatchGapFooter(deltas, { withMenu = false } = {}) {
   return lines.join("\n");
 }
 
+/** Quoted कमी करा / वाढवा notice. Returns the signed gap. */
+export function parsePlantGapNotice(text) {
+  const raw = String(text || "");
+  const tid = raw.match(/TID\s+#?(\d+)/i);
+  if (!tid) return null;
+  const down = raw.match(/कमी\s*करा\s+\*?(\d+)/);
+  const up = raw.match(/वाढवा\s+\*?(\d+)/);
+  if (!down && !up) return null;
+  const qty = Math.floor(Number((down || up)[1]) || 0);
+  if (qty < 1) return null;
+  return { transportId: tid[1], gap: down ? -qty : qty };
+}
+
+const recentGapAlerts = [];
+
+/** Last कमी करा / वाढवा sent to admins. Lost when the process reloads. */
+export function notePlantGapAlert({ transportId, gap }) {
+  const qty = Math.floor(Number(gap) || 0);
+  if (!transportId || !qty) return;
+  recentGapAlerts.push({ transportId: String(transportId), gap: qty, at: Date.now() });
+  while (recentGapAlerts.length > 20) recentGapAlerts.shift();
+}
+
+export function latestPlantGapAlert(maxAgeMs = 6 * 60 * 60 * 1000) {
+  const now = Date.now();
+  for (let i = recentGapAlerts.length - 1; i >= 0; i -= 1) {
+    const row = recentGapAlerts[i];
+    if (now - row.at <= maxAgeMs) return row;
+  }
+  return null;
+}
+
 export function pendingDeltasOnDispatch(dispatchDoc) {
   return (dispatchDoc?.orderDispatchDetails || [])
     .map((row) => openPlantGap(row))
@@ -256,6 +288,7 @@ async function sendGapAlert(dispatchDoc, index, open, loaded) {
     crop: cropLabel(dispatchDoc, index),
   });
   if (!message) return false;
+  notePlantGapAlert({ transportId: dispatchDoc.transportId, gap: open });
   await alertAdmins(message, `plant gap TID ${dispatchDoc.transportId}`);
   return true;
 }

@@ -1580,6 +1580,130 @@ export function selectGapUnloadLines(loadedLines, line, qty) {
   return { ok: true, selections };
 }
 
+/** One row per shed + batch already on the vehicle. */
+export function batchChoicesFromLoadedLines(lines) {
+  const grouped = new Map();
+  for (const line of lines || []) {
+    const plants = Math.floor(Number(line?.plants) || 0);
+    if (plants < 1) continue;
+    const batchNumber = String(line.batchNumber || "").trim();
+    const shed = String(line.pollyhouse || line.shed || "").trim();
+    const key = `${batchNumber}|${shed}`;
+    const row = grouped.get(key) || { batchNumber, shed, plants: 0 };
+    row.plants += plants;
+    grouped.set(key, row);
+  }
+  return [...grouped.values()].map((row) => {
+    const batch = String(row.batchNumber || "").replace(/^RB\s+/i, "");
+    return {
+      ...row,
+      label: [row.shed, batch].filter(Boolean).join(" ") || "बॅच",
+    };
+  });
+}
+
+export function formatGapBatchPick({ transportId, qty, choices }) {
+  return [
+    `TID ${transportId}`,
+    `कमी करा *${fmt(qty)}*`,
+    "कोणता बॅच?",
+    "",
+    ...(choices || []).map((row, index) => `${index + 1}) ${row.label} — *${fmt(row.plants)}*`),
+  ].join("\n");
+}
+
+function negativeGapQty(dispatchDoc, qty) {
+  const asked = Math.floor(Number(qty) || 0);
+  if (asked > 0) return asked;
+  const gaps = (dispatchDoc?.orderDispatchDetails || [])
+    .map((detail) => openPlantGap(detail))
+    .filter((gap) => gap < 0);
+  return gaps.length ? Math.abs(gaps[0]) : 0;
+}
+
+async function unloadGapBatch(dispatchDoc, choice, qty) {
+  const { lines } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
+  const picked = selectGapUnloadLines(
+    lines,
+    { batchNumber: choice.batchNumber, shed: choice.shed },
+    qty
+  );
+  if (!picked.ok) return picked.note;
+  await executeSecondaryVehicleUnload({
+    dispatchId: dispatchDoc._id,
+    outwardSelections: picked.selections,
+  });
+  const unloaded = picked.selections.reduce((sum, item) => sum + (Number(item.plants) || 0), 0);
+  const fresh = await Dispatch.findById(dispatchDoc._id);
+  if (fresh) await consumeNegativePlantGap(fresh, unloaded);
+  return [`✅ *${fmt(unloaded)}* कमी`, `*${choice.label}*`, "बॅच मध्ये परत"].join("\n");
+}
+
+/**
+ * कमी करा + reply 1. One loaded batch is unloaded now.
+ * Several batches wait for a number.
+ */
+export async function beginNegativeGapUnload({ transportId, qty = 0 }) {
+  const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
+  if (!dispatchDoc) return { skip: true };
+  const want = negativeGapQty(dispatchDoc, qty);
+  if (want < 1) return { skip: true };
+  const { lines } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
+  const choices = batchChoicesFromLoadedLines(lines);
+  const transport = String(dispatchDoc.transportId || transportId);
+  const dispatchId = String(dispatchDoc._id);
+  if (!choices.length) {
+    return { skip: false, reply: `TID ${transport}\nगाडीवर रोपे नाहीत`, transportId: transport, dispatchId };
+  }
+  if (choices.length === 1) {
+    return {
+      skip: false,
+      done: true,
+      reply: await unloadGapBatch(dispatchDoc, choices[0], want),
+      transportId: transport,
+      dispatchId,
+    };
+  }
+  return {
+    skip: false,
+    pick: true,
+    qty: want,
+    choices,
+    transportId: transport,
+    dispatchId,
+    reply: formatGapBatchPick({ transportId: transport, qty: want, choices }),
+  };
+}
+
+export async function unloadGapBatchChoice({ transportId, choice, qty }) {
+  const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
+  if (!dispatchDoc) return { reply: `❌ TID ${transportId} सापडला नाही` };
+  return {
+    reply: await unloadGapBatch(dispatchDoc, choice, qty),
+    transportId: String(dispatchDoc.transportId || transportId),
+    dispatchId: String(dispatchDoc._id),
+  };
+}
+
+/** The only open vehicle that still has a कमी करा gap. */
+export async function findSoleNegativeGap() {
+  const rows = await Dispatch.find({
+    isDeleted: { $ne: true },
+    transportStatus: { $in: ["PENDING", "LOADED", "IN_TRANSIT"] },
+    "orderDispatchDetails.pendingPlantDelta": { $lt: 0 },
+  })
+    .select("transportId orderDispatchDetails")
+    .limit(8);
+  const hits = [];
+  for (const doc of rows) {
+    for (const detail of doc.orderDispatchDetails || []) {
+      const gap = openPlantGap(detail);
+      if (gap < 0) hits.push({ transportId: String(doc.transportId), gap });
+    }
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+
 async function unloadPendingGapLine(dispatchDoc, line, qty) {
   const { lines } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
   const picked = selectGapUnloadLines(lines, line, qty);

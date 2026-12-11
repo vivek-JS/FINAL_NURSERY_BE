@@ -6,8 +6,11 @@ import {
   formatDispatchGapFooter,
   formatPlantGapMessage,
   openPlantGap,
+  parsePlantGapNotice,
 } from "../services/dispatchPlantGap.service.js";
 import {
+  batchChoicesFromLoadedLines,
+  formatGapBatchPick,
   incompleteVarietyLoadError,
   selectGapUnloadLines,
 } from "../services/whatsappHardeningLoadApply.service.js";
@@ -32,6 +35,29 @@ test("order gap message tells both ways to apply the difference", () => {
   assert.match(down, /\*कमी करा 50\*/);
   assert.match(down, /देवगिरी 1600 50/);
   assert.match(down, /सिंभा 26\/12 50/);
+});
+
+test("reply 1 on कमी करा knows the vehicle and lists batches when there are several", () => {
+  const notice = `रोप कमी करा
+TID 1530
+गाडी: MH19CX4048
+Banana
+कमी करा 30
+आधीच भरले 100
+1) रोप कमी करणे`;
+  assert.deepEqual(parsePlantGapNotice(notice), { transportId: "1530", gap: -30 });
+  const choices = batchChoicesFromLoadedLines([
+    { batchNumber: "RB 1600", pollyhouse: "देवगिरी", plants: 80 },
+    { batchNumber: "RB 1601", pollyhouse: "पुरंदर", plants: 20 },
+    { batchNumber: "RB 1600", pollyhouse: "देवगिरी", plants: 20 },
+  ]);
+  assert.equal(choices.length, 2);
+  assert.equal(choices[0].plants, 100);
+  assert.equal(choices[0].label, "देवगिरी 1600");
+  const ask = formatGapBatchPick({ transportId: "1530", qty: 30, choices });
+  assert.match(ask, /कमी करा \*30\*/);
+  assert.match(ask, /1\) देवगिरी 1600 — \*100\*/);
+  assert.match(ask, /2\) पुरंदर 1601 — \*20\*/);
 });
 
 test("plants already loaded are taken out of the difference", () => {

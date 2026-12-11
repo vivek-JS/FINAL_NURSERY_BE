@@ -29,13 +29,17 @@ import {
   prepareSowingStockCommand,
   runSowingStockCommand,
 } from "./whatsappSowingStock.service.js";
+import { latestPlantGapAlert, parsePlantGapNotice } from "./dispatchPlantGap.service.js";
 import {
   applyCrateFollowLoad,
   applyLoadLinePicks,
   applyNumberedSowingPicks,
   closeSowingFromWhatsapp,
+  beginNegativeGapUnload,
   emptyLoadedVehicle,
   findDispatchByDriverNameHint,
+  findSoleNegativeGap,
+  unloadGapBatchChoice,
   findDispatchByReturnCropQty,
   findDispatchesMatchingBatchQtyExact,
   findDispatchesMatchingVarietyQtyExact,
@@ -177,6 +181,34 @@ function pinQuotedSlip(msg) {
 
 function clearSession(chatKey) {
   sessions.delete(chatKey);
+}
+
+async function replyGapReduce(msg, result) {
+  const chatJid = chatKeyOf(msg);
+  if (result?.pick) {
+    setSession(chatJid, {
+      type: "hardening_gap_batch_pick",
+      transportId: result.transportId,
+      dispatchId: result.dispatchId || "",
+      qty: result.qty,
+      choices: result.choices || [],
+    });
+  } else if (result?.transportId) {
+    setSession(chatJid, {
+      type: "hardening_loaded_menu",
+      transportId: result.transportId,
+      dispatchId: result.dispatchId || "",
+    });
+  }
+  await replyChat(msg, result.reply);
+  return { handled: true, reason: result?.pick ? "gap_batch_pick" : "gap_reduce" };
+}
+
+/** Reply 1 on कमी करा: unload that qty back onto the batch. */
+async function handleNegativeGapOne(msg, transportId, qty = 0) {
+  const result = await beginNegativeGapUnload({ transportId, qty });
+  if (!result || result.skip) return null;
+  return replyGapReduce(msg, result);
 }
 
 /** Remember the गाडी भरा slip so a later "1" or "2" from that phone fills or changes sowing. */
@@ -335,6 +367,13 @@ export async function handleHardeningLoadInboundMessage(msg) {
     clearSession(chatJid);
     await replyChat(msg, "थ्रेड बंद.");
     return { handled: true, reason: "thread_reset" };
+  }
+
+  // Reply 1 on a कमी करा notice unloads that qty back onto the batch.
+  const quotedGap = parsePlantGapNotice(msg?.quotedBody);
+  if (text === "1" && quotedGap?.gap < 0) {
+    const reduced = await handleNegativeGapOne(msg, quotedGap.transportId, Math.abs(quotedGap.gap));
+    if (reduced) return reduced;
   }
 
   // "1" / "2" on the गाडी भरा slip must keep that choice, even if the slip is quoted.
@@ -549,6 +588,20 @@ export async function handleHardeningLoadInboundMessage(msg) {
     if (handledSession?.handled) return handledSession;
   }
 
+  // Bare "1" after कमी करा, when this chat is not already choosing a vehicle line.
+  if (text === "1" && !session) {
+    const remembered = latestPlantGapAlert();
+    const target = remembered?.gap < 0 ? remembered : await findSoleNegativeGap();
+    if (target?.transportId) {
+      const reduced = await handleNegativeGapOne(
+        msg,
+        target.transportId,
+        Math.abs(target.gap)
+      );
+      if (reduced) return reduced;
+    }
+  }
+
   // 2) Reply-to-ack edit (कमी / वाजा / cancel)
   if (msg.quotedId && ackByMessageId.has(msg.quotedId)) {
     const edit = parseLoadEditReply(text);
@@ -721,6 +774,8 @@ async function handleLoadedMenuText(msg, session, text) {
 
   const choice = wantsVehicleEmpty(text) ? 3 : parseLoadedMenuChoice(text);
   if (choice === 1) {
+    const reduced = await handleNegativeGapOne(msg, session.transportId);
+    if (reduced) return reduced;
     const slip = await loadedVehicleSlip(session.transportId, "menu");
     setSession(chatJid, {
       type: "hardening_loaded_reduce",
@@ -817,6 +872,10 @@ async function handleDirectDispatchLoad(msg, direct) {
 
 async function handleCrateFollowText(msg, session, text) {
   const chatJid = chatKeyOf(msg);
+  if (text === "1" && session.type !== "hardening_sowing_menu") {
+    const reduced = await handleNegativeGapOne(msg, session.transportId);
+    if (reduced) return reduced;
+  }
   if (
     session.type !== "hardening_sowing_menu" &&
     (text === "4" || wantsVehicleEmpty(text))
@@ -1177,6 +1236,36 @@ async function handleSessionReply(msg, session, text) {
       await replyChat(msg, `❌ ${err?.message || err}`);
     }
     return { handled: true, reason: "plant_row_picked" };
+  }
+
+  if (session.type === "hardening_gap_batch_pick") {
+    const pick = parseSowingPickReply(text);
+    const index = pick?.mode === "single" ? pick.index : null;
+    if (!index || index < 1) {
+      await replyChat(msg, "बॅच नंबर पाठवा (उदा. 1)");
+      return { handled: true, reason: "gap_batch_need_number" };
+    }
+    const choice = (session.choices || [])[index - 1];
+    if (!choice) {
+      await replyChat(msg, "❌ चुकीचा नंबर");
+      return { handled: true, reason: "gap_batch_bad_number" };
+    }
+    try {
+      const unloaded = await unloadGapBatchChoice({
+        transportId: session.transportId,
+        choice,
+        qty: session.qty,
+      });
+      setSession(chatJid, {
+        type: "hardening_loaded_menu",
+        transportId: unloaded.transportId || session.transportId,
+        dispatchId: unloaded.dispatchId || session.dispatchId || "",
+      });
+      await replyChat(msg, unloaded.reply);
+    } catch (err) {
+      await replyChat(msg, `❌ ${err?.message || err}`);
+    }
+    return { handled: true, reason: "gap_batch_picked" };
   }
 
   if (session.type === "hardening_ack_edit_pick") {
