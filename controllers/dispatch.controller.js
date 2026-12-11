@@ -94,10 +94,7 @@ import {
 import { rebuildDispatchTargets } from "../services/dispatchTargetBuilder.service.js";
 import { applyCreateDispatchOrderUpdates } from "../services/createDispatchOrderBulkUpdate.service.js";
 import { syncDispatchTransportStatusAfterShedChange } from "../services/secondaryVehicleLoad.service.js";
-import {
-  schedulePendingDispatchWhatsAppForVehicle,
-  syncAllOrdersVehicleLoadedFlag,
-} from "../services/dispatchPostLoadFinalize.service.js";
+import { schedulePendingDispatchWhatsAppForVehicle } from "../services/dispatchPostLoadFinalize.service.js";
 import { applyPostDispatchDeliveryDateSync } from "../utility/syncDeliveryDateToDispatchDay.js";
 import { resolveCompleteDispatchBatch } from "../services/completeDispatchBatch.service.js";
 import { applyCompleteDispatchShedDeduction } from "../services/completeDispatchShedDeduction.service.js";
@@ -822,6 +819,7 @@ const applyDispatchCancelOrderRevert = async ({
   req,
   contextLabel,
   pullDispatchId = null,
+  ordersWritten = null,
 }) => {
   const { setFields, unsetFields } = await buildDispatchCancelRevertSet(
     order,
@@ -838,6 +836,12 @@ const applyDispatchCancelOrderRevert = async ({
     reason: contextLabel ? `dispatch:${contextLabel}` : "dispatch:cancel",
   });
   setFields.currentDispatchId = nextCurrent ?? null;
+  if (
+    ordersWritten &&
+    String(order.vehicleLoadedDispatchId || "") === String(dispatchOid)
+  ) {
+    setFields.vehicleLoaded = false;
+  }
 
   const updateOperation = { $set: setFields };
   if (unsetFields && Object.keys(unsetFields).length > 0) {
@@ -856,6 +860,7 @@ const applyDispatchCancelOrderRevert = async ({
     contextLabel,
     updateOperation,
   });
+  ordersWritten?.add(String(orderId));
 };
 
 const normalizePlantsDetailsBody = (plantsDetailsRaw) => {
@@ -954,7 +959,7 @@ const findDispatchDocumentFlexible = async (idParam, session = null) => {
 
 // Update dispatch controller — keeps Order docs in sync (remaining, history, status, ledger).
 /** Keep slip, trip, order history, and an unpaid driver bill on the new driver/vehicle. */
-async function syncDispatchFleetIdentity(updated, session) {
+async function syncDispatchFleetIdentity(updated, session, skipOrderIds = null) {
   const dispatchOid = updated._id;
   const driverName = updated.driverName || "";
   const driverMobile = updated.driverMobile || "";
@@ -981,7 +986,7 @@ async function syncDispatchFleetIdentity(updated, session) {
 
   const orderIds = (updated.orderIds || [])
     .map((id) => (id && id._id ? id._id : id))
-    .filter(Boolean);
+    .filter((id) => id && !skipOrderIds?.has(String(id)));
   if (orderIds.length) {
     await Order.updateMany(
       { _id: { $in: orderIds } },
@@ -1016,6 +1021,51 @@ async function syncDispatchFleetIdentity(updated, session) {
   await payment.save({ session });
 }
 
+const TERMINAL_ORDER_STATUSES = new Set([
+  "COMPLETED",
+  "PARTIALLY_COMPLETED",
+  "CANCELLED",
+  "REJECTED",
+]);
+
+/** MongoDB will not retry a write inside a transaction. The caller has to. */
+const isRetryableMongoWriteConflict = (error) => {
+  const labels = error?.errorLabels || error?.errorResponse?.errorLabels || [];
+  if (labels.includes("TransientTransactionError")) return true;
+  const code = Number(error?.code ?? error?.errorResponse?.code);
+  if (code === 112 || code === 251) return true;
+  const message = String(error?.message || error?.errorResponse?.errmsg || "");
+  return message.includes("Write conflict") || message.includes("yielding is disabled");
+};
+
+const expectedNurseryAssign = (order, patch) => {
+  if (!patch) return {};
+  if (TERMINAL_ORDER_STATUSES.has(String(order?.orderStatus || ""))) return {};
+  return { expectedNursery: patch };
+};
+
+/** Same flag the shed sync would write, or null when the order already matches. */
+const vehicleLoadedAssign = (order, dispatchOid, dispatchQuantity, shedLoadedQuantity) => {
+  const need = Math.max(0, Number(dispatchQuantity) || 0);
+  const loaded = Math.max(0, Number(shedLoadedQuantity) || 0);
+  const isLoaded = need > 0 && loaded >= need;
+  const already =
+    Boolean(order?.vehicleLoaded) === isLoaded &&
+    (!isLoaded ||
+      (Number(order?.vehicleLoadedQuantity) === loaded &&
+        String(order?.vehicleLoadedDispatchId || "") === String(dispatchOid)));
+  if (already) return null;
+  if (isLoaded) {
+    return {
+      vehicleLoaded: true,
+      vehicleLoadedQuantity: loaded,
+      vehicleLoadedDispatchId: dispatchOid,
+      vehicleLoadedAt: new Date(),
+    };
+  }
+  return { vehicleLoaded: false };
+};
+
 const updateDispatch = catchAsync(async (req, res, next) => {
   const { id } = req.params;
 
@@ -1024,10 +1074,13 @@ const updateDispatch = catchAsync(async (req, res, next) => {
     delete rawBody.transportId;
   }
 
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
   const session = await mongoose.startSession();
   session.startTransaction();
   const dispatchedAlertQueue = new Map();
   req._orderEditAlertQueue = [];
+  let committed = false;
 
   try {
     const existing = await findDispatchDocumentFlexible(id, session);
@@ -1058,6 +1111,11 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       raw.plantsDetails = normalizePlantsDetailsBody(raw.plantsDetails);
       validateQuantities(raw.plantsDetails);
     }
+    const ordersWritten = new Set();
+    const expectedNurseryPatch =
+      raw.expectedNursery != null && String(raw.expectedNursery).trim() !== ""
+        ? String(raw.expectedNursery).trim()
+        : "";
 
     const oldOrderIds = (existing.orderIds || []).map((x) => String(x));
 
@@ -1151,6 +1209,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
             req,
             contextLabel: "update_dispatch_delete_all_revert",
             pullDispatchId: dispatchOid,
+            ordersWritten,
           });
         } else if (String(order.currentDispatchId || "") === String(dispatchOid)) {
           await applyDispatchCancelOrderRevert({
@@ -1163,12 +1222,14 @@ const updateDispatch = catchAsync(async (req, res, next) => {
             userId: req.user?._id,
             req,
             contextLabel: "update_dispatch_delete_all_clear_current",
+            ordersWritten,
           });
         }
       }
 
       await Dispatch.deleteOne({ _id: dispatchOid }).session(session);
       await session.commitTransaction();
+      committed = true;
       return res.status(200).json(
         generateResponse("Success", "Dispatch removed (no orders left)", {
           deleted: true,
@@ -1200,6 +1261,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
             userId: req.user?._id,
             req,
             contextLabel: "update_dispatch_remove_order_no_hist",
+            ordersWritten,
           });
         }
         continue;
@@ -1225,6 +1287,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         req,
         contextLabel: "update_dispatch_remove_order",
         pullDispatchId: entry ? dispatchOid : null,
+        ordersWritten,
       });
     }
 
@@ -1285,6 +1348,11 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         setUpdateDispatchAdd.additionalPlants =
           Number(order.additionalPlants || 0) + extraPlants;
       }
+      Object.assign(
+        setUpdateDispatchAdd,
+        expectedNurseryAssign(order, expectedNurseryPatch),
+        vehicleLoadedAssign(order, dispatchOid, newQty, 0) || {}
+      );
       const updatedOrder = await updateOrderWithLedgerSync({
         orderId: newId,
         existingDoc: order,
@@ -1304,6 +1372,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         changedBy: req.user?.name || req.user?.email || "Unknown",
         allowedOrderIds: pendingLinkedNurseryOrderIds,
       });
+      ordersWritten.add(String(newId));
     }
 
     // --- Kept orders: quantity adjustments for this dispatch ---
@@ -1395,6 +1464,11 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       if (extraPlants > 0) {
         setPayload.additionalPlants = Number(order.additionalPlants || 0) + extraPlants;
       }
+      Object.assign(
+        setPayload,
+        expectedNurseryAssign(order, expectedNurseryPatch),
+        vehicleLoadedAssign(order, dispatchOid, newQty, shedLoaded) || {}
+      );
 
       const updatedOrder = await updateOrderWithLedgerSync({
         orderId: oidStr,
@@ -1414,6 +1488,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         changedBy: req.user?.name || req.user?.email || "Unknown",
         allowedOrderIds: pendingLinkedNurseryOrderIds,
       });
+      ordersWritten.add(String(oidStr));
     }
 
     let nextOrderDispatchDetails =
@@ -1543,6 +1618,27 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         : {}),
     };
 
+    const hasShedLoad = (nextOrderDispatchDetails || []).some(
+      (r) => (Number(r.shedLoadedQuantity) || 0) > 0
+    );
+    if (hasShedLoad) {
+      const statusDoc = {
+        ...(typeof existing.toObject === "function" ? existing.toObject() : { ...existing }),
+        plantsDetails: rebuiltPlantsDetails || existing.plantsDetails,
+        orderDispatchDetails: nextOrderDispatchDetails,
+        transportStatus: existing.transportStatus,
+      };
+      const nextTransportStatus = await syncDispatchTransportStatusAfterShedChange({
+        session,
+        dispatchDoc: statusDoc,
+        plantRowIndex: 0,
+        persist: false,
+      });
+      if (nextTransportStatus && nextTransportStatus !== existing.transportStatus) {
+        setPayload.transportStatus = nextTransportStatus;
+      }
+    }
+
     const updated = await Dispatch.findByIdAndUpdate(
       dispatchOid,
       { $set: setPayload },
@@ -1553,22 +1649,6 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       throw new AppError("Failed to update dispatch", 500);
     }
 
-    const hasShedLoad = (updated.orderDispatchDetails || []).some(
-      (r) => (Number(r.shedLoadedQuantity) || 0) > 0
-    );
-    if (hasShedLoad) {
-      const nextTransportStatus = await syncDispatchTransportStatusAfterShedChange({
-        session,
-        dispatchDoc: updated,
-        plantRowIndex: 0,
-      });
-      if (nextTransportStatus && nextTransportStatus !== updated.transportStatus) {
-        updated.transportStatus = nextTransportStatus;
-        await updated.save({ session, validateBeforeSave: true });
-      }
-    }
-
-    await syncAllOrdersVehicleLoadedFlag({ session, dispatchDoc: updated });
     const fleetTouched =
       raw.driverId !== undefined ||
       raw.vehicleId !== undefined ||
@@ -1576,47 +1656,75 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       raw.driverName !== undefined ||
       raw.vehicleName !== undefined;
     if (fleetTouched) {
-      await syncDispatchFleetIdentity(updated, session);
+      await syncDispatchFleetIdentity(
+        updated,
+        session,
+        new Set(effectiveNewIds.map(String))
+      );
     }
     const removedOrderIds = oldOrderIds.filter((oid) => !newIdSet.has(String(oid)));
-    if (removedOrderIds.length) {
+    const removedStillFlagged = removedOrderIds.filter((oid) => !ordersWritten.has(String(oid)));
+    if (removedStillFlagged.length) {
       await Order.updateMany(
-        { _id: { $in: removedOrderIds }, vehicleLoadedDispatchId: dispatchOid },
+        { _id: { $in: removedStillFlagged }, vehicleLoadedDispatchId: dispatchOid },
         { $set: { vehicleLoaded: false } },
         { session }
       );
     }
 
-    const expectedNurseryPatch =
-      raw.expectedNursery != null && String(raw.expectedNursery).trim() !== ""
-        ? String(raw.expectedNursery).trim()
-        : "";
-    const terminalStatuses = new Set([
-      "COMPLETED",
-      "PARTIALLY_COMPLETED",
-      "CANCELLED",
-      "REJECTED",
-    ]);
-    if (expectedNurseryPatch && effectiveNewIds.length) {
-      for (const oidStr of effectiveNewIds) {
-        const order = await Order.findById(oidStr).session(session);
-        if (!order) continue;
-        if (terminalStatuses.has(String(order.orderStatus || ""))) continue;
-        await updateOrderWithLedgerSync({
-          orderId: oidStr,
-          existingDoc: order,
-          session,
-          userId: req.user?._id,
-          req,
-          contextLabel: "update_dispatch_expected_nursery",
-          updateOperation: {
-            $set: { expectedNursery: expectedNurseryPatch },
-          },
-        });
+    const driverNameForLegs = raw.driverName ?? updated.driverName ?? "";
+    const vehicleNameForLegs = raw.vehicleName ?? updated.vehicleName ?? "";
+    const fleetNamesTouched = raw.driverName !== undefined || raw.vehicleName !== undefined;
+    const untouchedIds = effectiveNewIds.filter((oid) => !ordersWritten.has(String(oid)));
+    if (untouchedIds.length) {
+      const untouchedOrders = await Order.find({ _id: { $in: untouchedIds } })
+        .select(
+          "orderStatus expectedNursery dispatchHistory vehicleLoaded vehicleLoadedQuantity vehicleLoadedDispatchId"
+        )
+        .session(session);
+      for (const order of untouchedOrders) {
+        const oid = String(order._id);
+        const row = (updated.orderDispatchDetails || []).find(
+          (d) => String(d.orderId) === oid
+        );
+        const set = {
+          ...expectedNurseryAssign(order, expectedNurseryPatch),
+        };
+        const loadedFields = vehicleLoadedAssign(
+          order,
+          dispatchOid,
+          row?.dispatchQuantity,
+          row?.shedLoadedQuantity
+        );
+        if (loadedFields) Object.assign(set, loadedFields);
+        let patchFleetNames = false;
+        if (fleetNamesTouched) {
+          const leg = (order.dispatchHistory || []).find(
+            (h) => String(h?.dispatchId) === String(dispatchOid)
+          );
+          if (
+            leg &&
+            (String(leg.driverName || "") !== String(driverNameForLegs) ||
+              String(leg.vehicleName || "") !== String(vehicleNameForLegs))
+          ) {
+            patchFleetNames = true;
+            set["dispatchHistory.$[leg].driverName"] = driverNameForLegs;
+            set["dispatchHistory.$[leg].vehicleName"] = vehicleNameForLegs;
+          }
+        }
+        if (!Object.keys(set).length) continue;
+        await Order.updateOne(
+          { _id: order._id },
+          { $set: set },
+          patchFleetNames
+            ? { session, arrayFilters: [{ "leg.dispatchId": dispatchOid }] }
+            : { session }
+        );
       }
     }
 
     await session.commitTransaction();
+    committed = true;
     fireQueuedDispatchedOrderAlerts(dispatchedAlertQueue);
     fireOrderEditWhatsAppAlerts(
       req._orderEditAlertQueue,
@@ -1649,12 +1757,18 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         deleted: false,
       }
     );
-    res.status(200).json(response);
+    return res.status(200).json(response);
   } catch (error) {
-    await session.abortTransaction();
-    next(error);
+    if (!committed && session.inTransaction()) {
+      await session.abortTransaction();
+    }
+    if (!committed && attempt < maxAttempts && isRetryableMongoWriteConflict(error)) {
+      continue;
+    }
+    return next(error);
   } finally {
     session.endSession();
+  }
   }
 });
 

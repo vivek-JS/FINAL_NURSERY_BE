@@ -83,7 +83,7 @@ export async function reduceOrderRemainingOnShedLoad({
 }
 
 /** Sync the vehicleLoaded flag for every order on a vehicle. */
-export async function syncAllOrdersVehicleLoadedFlag({ session, dispatchDoc }) {
+export async function syncAllOrdersVehicleLoadedFlag({ session, dispatchDoc, skipOrderIds = null }) {
   const ids = [
     ...new Set(
       (dispatchDoc?.orderDispatchDetails || [])
@@ -93,6 +93,7 @@ export async function syncAllOrdersVehicleLoadedFlag({ session, dispatchDoc }) {
   ];
   const out = [];
   for (const orderId of ids) {
+    if (skipOrderIds?.has(orderId)) continue;
     const r = await syncOrderVehicleLoadedFlag({ session, orderId, dispatchDoc });
     if (r) out.push(r);
   }
