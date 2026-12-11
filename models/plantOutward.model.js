@@ -332,7 +332,7 @@ const secondaryInwardSchema = new Schema({
   availableQuantity: {
     type: Number,
   },
-  /** Only the RB Mix Kondhana line is marked. Other batches cannot go below zero. */
+  /** Mix lines that may go below zero, such as Kondhana and Devgiri RB Mix. */
   allowNegativeStock: {
     type: Boolean,
     default: false,

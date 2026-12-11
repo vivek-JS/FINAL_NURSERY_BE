@@ -2358,6 +2358,46 @@ async function suggestionsForPickedInwards(ids) {
 }
 
 /**
+ * Fill from shed lines that still have plants. The rest stays on the line
+ * marked allowNegativeStock, so a mix batch can go below zero.
+ */
+export function allocateShedInwardQty(inwards, qty) {
+  let left = Math.max(0, Math.floor(Number(qty) || 0));
+  const selections = [];
+  for (const si of inwards || []) {
+    if (left < 1) break;
+    const have = Math.floor(Number(si.plants) || 0);
+    if (have < 1) continue;
+    const take = Math.min(left, have);
+    selections.push({
+      secondaryInwardId: si.secondaryInwardId,
+      batchId: si.batchId,
+      plants: take,
+    });
+    left -= take;
+  }
+  if (left > 0) {
+    const host = (inwards || []).find((si) => si.allowNegativeStock);
+    if (host) {
+      const existing = selections.find((sel) => sel.secondaryInwardId === host.secondaryInwardId);
+      if (existing) {
+        existing.plants += left;
+        existing.allowNegativeStock = true;
+      } else {
+        selections.push({
+          secondaryInwardId: host.secondaryInwardId,
+          batchId: host.batchId,
+          plants: left,
+          allowNegativeStock: true,
+        });
+      }
+      left = 0;
+    }
+  }
+  return { selections, short: left };
+}
+
+/**
  * Banana / shed LOAD using DispatchBatch number + shed inward.
  */
 async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
@@ -2451,12 +2491,14 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
   const todayStart = moment().startOf("day");
   const inwards = (po.secondaryInward || [])
     .map((si) => {
-      const plants = Math.max(0, Number(si.availableQuantity) || 0);
+      const negative = Boolean(si.allowNegativeStock);
+      const raw = Math.trunc(Number(si.availableQuantity) || 0);
       const elig = computeSecondaryDispatchEligibility(si, secDays, todayStart);
       return {
         secondaryInwardId: String(si._id),
         batchId: String(batchId),
-        plants,
+        plants: negative ? raw : Math.max(0, raw),
+        allowNegativeStock: negative,
         pollyhouse: si.pollyhouse || "",
         dispatchEligible: Boolean(elig.dispatchEligible),
         inwardMs: moment(si.secondaryInwardDate || 0).valueOf(),
@@ -2464,7 +2506,7 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
     })
     .filter(
       (si) =>
-        si.plants > 0 &&
+        (si.plants > 0 || si.allowNegativeStock) &&
         (!line.shed || pollyhouseMatchesFilter(si.pollyhouse, line.shed))
     )
     // Ready first, then oldest inward — never drop not-ready stock.
@@ -2508,18 +2550,9 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
     };
   }
 
-  let left = line.qty;
-  const inwardSelections = [];
-  for (const si of inwards) {
-    if (left < 1) break;
-    const take = Math.min(left, si.plants);
-    inwardSelections.push({
-      secondaryInwardId: si.secondaryInwardId,
-      batchId: si.batchId,
-      plants: take,
-    });
-    left -= take;
-  }
+  const allocated = allocateShedInwardQty(inwards, line.qty);
+  const inwardSelections = allocated.selections;
+  const left = allocated.short;
   if (left > 0) {
     return {
       status: "pending",
