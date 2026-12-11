@@ -311,3 +311,106 @@ export async function markSellable(entryId, plants, by) {
     remaining: restamp(entry.toObject()).remainingPlants,
   };
 }
+
+/** Extra plants found on this sowing. The mortality reserve stays as it was. */
+export async function addSowingPlants(entryId, plants, by, reason) {
+  const entry = await loadEntry(entryId);
+  const qty = int(plants);
+  if (qty < 1) throw new AppError("Enter how many plants to add", 400);
+  const excessBefore = int(entry.excessPlants);
+  const next = withSowed(entry, int(entry.plantsSowed) + qty);
+  next.plantsTransferredIn = int(entry.plantsTransferredIn) + qty;
+  entry.plantsTransferredIn = next.plantsTransferredIn;
+  assignFigures(entry, next);
+  pushLog(entry, logRow({ plants: qty, direction: "in", other: null, by }));
+  await entry.save();
+  await applyLeftoverToSlots(
+    [
+      {
+        entry,
+        availableDelta: qty,
+        change: {
+          kind: "WHATSAPP_EXCESS",
+          plants: qty,
+          excessBefore,
+          reason: reason || `Added ${qty} plants`,
+        },
+      },
+    ],
+    by
+  );
+  const stamped = restamp(entry.toObject());
+  return {
+    plants: qty,
+    entryId: String(entry._id),
+    remaining: stamped.remainingPlants,
+    sowed: int(entry.plantsSowed),
+  };
+}
+
+async function findOldEntry(source) {
+  const base = { oldBatch: true, isIrrelevant: { $ne: true }, plantId: source.plantId };
+  let rows = source.subtypeId
+    ? await SowingEntry.find({ ...base, subtypeId: source.subtypeId })
+    : await SowingEntry.find(base);
+  if (!rows.length && source.subtypeId) rows = await SowingEntry.find(base);
+  const named = rows.filter((row) => /old|june|जुन/i.test(String(row.sowingName || "")));
+  const pool = named.length ? named : rows;
+  pool.sort((a, b) => int(b.remainingPlants) - int(a.remainingPlants));
+  return pool[0] || null;
+}
+
+/** Take plants off this sowing and put them on the Old sowing of the same variety. */
+export async function moveSowingPlantsToOld(entryId, plants, by) {
+  const source = await loadEntry(entryId);
+  if (source.oldBatch) throw new AppError("ही sowing आधीच जुनी आहे", 400);
+  const qty = takeQuantity(source, plants);
+  const old = await findOldEntry(source);
+  if (!old) throw new AppError("या वाणाची जुनी sowing सापडली नाही", 400);
+
+  const sourceExcessBefore = int(source.excessPlants);
+  const targetExcessBefore = int(old.excessPlants);
+  const sourceNext = withSowed(source, int(source.plantsSowed) - qty);
+  sourceNext.plantsTransferredOut = int(source.plantsTransferredOut) + qty;
+  source.plantsTransferredOut = sourceNext.plantsTransferredOut;
+  const targetNext = withSowed(old, int(old.plantsSowed) + qty);
+  targetNext.plantsTransferredIn = int(old.plantsTransferredIn) + qty;
+  old.plantsTransferredIn = targetNext.plantsTransferredIn;
+  assignFigures(source, sourceNext);
+  assignFigures(old, targetNext);
+  pushLog(source, logRow({ plants: qty, direction: "out", other: old, by }));
+  pushLog(old, logRow({ plants: qty, direction: "in", other: source, by }));
+  await source.save();
+  await old.save();
+  await applyLeftoverToSlots(
+    [
+      {
+        entry: source,
+        availableDelta: -qty,
+        change: {
+          kind: "TRANSFER_TO_OLD",
+          plants: qty,
+          excessBefore: sourceExcessBefore,
+          reason: `Moved ${qty} to Old`,
+        },
+      },
+      {
+        entry: old,
+        availableDelta: qty,
+        change: {
+          kind: "TRANSFER_FROM_SOWING",
+          plants: qty,
+          excessBefore: targetExcessBefore,
+          reason: `Received ${qty} from ${source.requestNumber || source.sowingName || "a sowing"}`,
+        },
+      },
+    ],
+    by
+  );
+  return {
+    plants: qty,
+    sourceRemaining: restamp(source.toObject()).remainingPlants,
+    targetRemaining: restamp(old.toObject()).remainingPlants,
+    targetName: old.sowingName || "Old/June",
+  };
+}

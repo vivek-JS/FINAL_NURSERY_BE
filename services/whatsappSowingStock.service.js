@@ -1,0 +1,589 @@
+/**
+ * WhatsApp stock lines, before a vehicle load:
+ *   मृत्यू कढा 26/11 500
+ *   जास्त कढा 26/11 1200
+ *   जुने पिंगट 26/11 400
+ *   मृत्यू पुरंदर 1601 500
+ *   जास्त पुरंदर 1601 500
+ *   जुने पुरंदर 1601 400
+ * When less than 10% is still on that sowing, ask for the physical count first.
+ */
+import mongoose from "mongoose";
+import DispatchBatch from "../models/dispatchBatch.model.js";
+import PlantOutward from "../models/plantOutward.model.js";
+import PlantSlot from "../models/slots.model.js";
+import SowingEntry from "../models/sowingEntry.model.js";
+import { findSowBatchForRequest } from "../controllers/sowingCompleteHelpers.js";
+import { addSowingPlants, moveSowingPlantsToOld } from "../modules/sowingEntries/leftoverSowing.service.js";
+import { restamp } from "../modules/sowingEntries/leftoverSowingMath.js";
+import { sowDayFrom } from "../modules/sowingEntries/mapSowingEntry.js";
+import { destroySowBatchPlants } from "./sowBatchDestroy.service.js";
+import { destroySecondaryInwardPlants } from "./secondaryInwardDestroy.service.js";
+import { batchNumbersMatch } from "./lagwadWhatsappSlipParser.service.js";
+import { pollyhouseMatchesFilter } from "./secondaryVehicleLoad.service.js";
+import { parseLooseSowingDate } from "./hardeningWhatsappLoadParser.service.js";
+import { devanagariToAsciiDigits } from "../utility/devanagariNumerals.js";
+import { applyStockFieldUpdates } from "../utility/slotStockTrail.js";
+import AppError from "../utility/appError.js";
+
+const int = (value) => Math.max(0, Math.floor(Number(value) || 0));
+
+const CONS = {
+  क: "k", ख: "kh", ग: "g", घ: "gh", ङ: "ng",
+  च: "ch", छ: "chh", ज: "j", झ: "jh", ञ: "ny",
+  ट: "t", ठ: "th", ड: "d", ढ: "dh", ण: "n",
+  त: "t", थ: "th", द: "d", ध: "dh", न: "n",
+  प: "p", फ: "ph", ब: "b", भ: "bh", म: "m",
+  य: "y", र: "r", ल: "l", व: "v", श: "sh", ष: "sh", स: "s", ह: "h",
+  ळ: "l",
+};
+const MATRA = {
+  "ा": "a", "ि": "i", "ी": "i", "ु": "u", "ू": "u", "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "्": "",
+};
+const VOWEL = {
+  अ: "a", आ: "a", इ: "i", ई: "i", उ: "u", ऊ: "u", ए: "e", ऐ: "ai", ओ: "o", औ: "au",
+};
+
+const ACTION_RE =
+  /^(मृत्यू|मृत्यु|मृत|मार|mortality|mar|जास्त|jast|अधिक|excess|जुने|जुना|जुनी|june|old|ओल्ड)(?=\s)\s*/i;
+
+function actionOf(word) {
+  const key = String(word || "").toLowerCase();
+  if (/^(मृत्यू|मृत्यु|मृत|मार|mortality|mar)$/i.test(key)) return "mortality";
+  if (/^(जास्त|jast|अधिक|excess)$/i.test(key)) return "excess";
+  if (/^(जुने|जुना|जुनी|june|old|ओल्ड)$/i.test(key)) return "old";
+  return "";
+}
+
+function fmt(n) {
+  return int(n).toLocaleString("en-IN");
+}
+
+function clean(text) {
+  return String(devanagariToAsciiDigits(text) || "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** कढा and kadha, पिंगट and pingat. */
+export function foldSowingName(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  const chars = [...raw];
+  let out = "";
+  for (let i = 0; i < chars.length; i += 1) {
+    const ch = chars[i];
+    if (VOWEL[ch]) {
+      out += VOWEL[ch];
+      continue;
+    }
+    if (CONS[ch]) {
+      const next = chars[i + 1];
+      if (next === "्") {
+        out += CONS[ch];
+        i += 1;
+        continue;
+      }
+      if (MATRA[next] != null) {
+        out += CONS[ch] + MATRA[next];
+        i += 1;
+        if (chars[i + 1] === "ं" || chars[i + 1] === "ँ") {
+          out += "n";
+          i += 1;
+        }
+        continue;
+      }
+      if (next === "ं" || next === "ँ") {
+        out += `${CONS[ch]}an`;
+        i += 1;
+        continue;
+      }
+      out += `${CONS[ch]}a`;
+      continue;
+    }
+    if (/[a-z0-9]/i.test(ch)) out += ch.toLowerCase();
+  }
+  const folded = out.replace(/[^a-z0-9]/g, "");
+  return folded.length > 3 && folded.endsWith("a") ? folded.slice(0, -1) : folded;
+}
+
+export function sowingNamesMatch(query, ...candidates) {
+  const q = foldSowingName(query);
+  if (!q || q.length < 2) return false;
+  return candidates.some((name) => {
+    const n = foldSowingName(name);
+    if (!n) return false;
+    if (n === q) return true;
+    return q.length >= 3 && (n.includes(q) || q.includes(n));
+  });
+}
+
+function dayLabel(iso) {
+  const match = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return String(iso || "");
+  return `${Number(match[3])}/${Number(match[2])}`;
+}
+
+export function sowingCountIsLow(remaining, sowed) {
+  const left = int(remaining);
+  const total = int(sowed);
+  if (total < 1) return false;
+  return left * 10 < total;
+}
+
+export function formatSowingCountQuestion({ label, remaining, action, qty, place = "sowing" }) {
+  const word = place === "batch" ? "बॅच" : "sowing";
+  const held =
+    action === "excess"
+      ? `जास्त *${fmt(qty)}* अजून घातले नाही.`
+      : action === "old"
+        ? `जुने मध्ये *${fmt(qty)}* अजून हलवले नाही.`
+        : `मृत्यू *${fmt(qty)}* अजून केले नाही.`;
+  return [
+    `*${label}*`,
+    held,
+    `या ${word} मध्ये *${fmt(remaining)}* पाहिजे होते.`,
+    "यात जास्त रोपे दिसत आहेत का? असल्यास किती?",
+    "कमी असल्यास कमी किती?",
+    "",
+    "जास्त 200",
+    "किंवा कमी 50",
+    "किंवा बरोबर",
+  ].join("\n");
+}
+
+export function parseSowingCountReply(text) {
+  const body = clean(text);
+  if (!body) return null;
+  if (/^(?:बरोबर|नाही|ठीक|thik|barobar|same|ok|okay|0)$/i.test(body)) return { kind: "same", qty: 0 };
+  let match = body.match(/^(?:जास्त|jast|अधिक|excess)\s+(\d+)$/i);
+  if (match) return { kind: "excess", qty: int(match[1]) };
+  match = body.match(/^(\d+)\s*(?:जास्त|jast|अधिक|excess)$/i);
+  if (match) return { kind: "excess", qty: int(match[1]) };
+  match = body.match(/^(?:कमी|kami)\s+(\d+)$/i);
+  if (match) return { kind: "mortality", qty: int(match[1]) };
+  match = body.match(/^(\d+)\s*(?:कमी|kami)$/i);
+  if (match) return { kind: "mortality", qty: int(match[1]) };
+  return null;
+}
+
+export function looksLikeSowingStockLead(text) {
+  const line = String(text || "")
+    .split(/\n/)
+    .map((row) => row.trim())
+    .filter(Boolean)[0];
+  return Boolean(line && ACTION_RE.test(clean(line)));
+}
+
+export function parseSowingStockCommand(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  const lines = raw.split(/\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length !== 1) return null;
+  const body = clean(lines[0]);
+  const lead = body.match(ACTION_RE);
+  if (!lead) return null;
+  const action = actionOf(lead[1]);
+  if (!action) return null;
+  let rest = body.slice(lead[0].length).trim();
+  const qtyMatch = rest.match(/(\d+)\s*$/);
+  if (!qtyMatch) return null;
+  const qty = int(qtyMatch[1]);
+  if (qty < 1) return null;
+  rest = rest.slice(0, qtyMatch.index).trim();
+  if (!rest) return null;
+
+  const dateMatch = rest.match(/(\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?)/);
+  if (dateMatch) {
+    const dateIso = parseLooseSowingDate(dateMatch[1]);
+    if (!dateIso) return null;
+    const name = rest.replace(dateMatch[0], " ").replace(/\s+/g, " ").trim();
+    if (!name) return null;
+    return { action, kind: "sowing", name, dateIso, qty };
+  }
+
+  const batchMatch = rest.match(/(?:^|\s)(?:(RB|CB|SB|MB|VS)\s*)?(\d{2,6})\s*$/i);
+  if (!batchMatch) return null;
+  const batchNumber = `${(batchMatch[1] || "RB").toUpperCase()} ${batchMatch[2]}`;
+  const shed = rest.slice(0, batchMatch.index).replace(/\s+/g, " ").trim();
+  if (!shed) return null;
+  return { action, kind: "batch", shed, batchNumber, qty };
+}
+
+function entryNames(entry) {
+  return [
+    entry?.sowingName,
+    entry?.subtypeName,
+    entry?.plantName,
+    entry?.shedName,
+    `${entry?.plantName || ""} ${entry?.subtypeName || ""}`,
+    `${entry?.subtypeName || ""} ${entry?.sowingName || ""}`,
+  ];
+}
+
+function entryLabel(entry, dateIso) {
+  const name = String(entry?.sowingName || entry?.subtypeName || entry?.plantName || "sowing").trim();
+  const variety = [entry?.plantName, entry?.subtypeName].filter(Boolean).join(" ");
+  const day = dayLabel(dateIso || entry?.sowDay || sowDayFrom(entry?.sowingDate));
+  const head = variety && !name.toLowerCase().includes(String(entry?.subtypeName || "").toLowerCase())
+    ? `${variety} · ${name}`
+    : name;
+  return `${head}${day ? ` ${day}` : ""}`.replace(/\s+/g, " ").trim();
+}
+
+function figuresOf(entry) {
+  const stamped = restamp(entry?.toObject ? entry.toObject() : entry);
+  return {
+    remaining: int(stamped.remainingPlants),
+    sowed: int(entry?.plantsSowed),
+  };
+}
+
+async function findSowingEntries(cmd) {
+  const iso = cmd.dateIso;
+  const [year, month, day] = iso.split("-");
+  const rows = await SowingEntry.find({
+    isIrrelevant: { $ne: true },
+    $or: [
+      { sowDay: iso },
+      { sowingDate: iso },
+      { sowingDate: `${day}-${month}-${year}` },
+      { sowingDate: `${Number(day)}-${Number(month)}-${year}` },
+      { sowingDate: `${Number(day)}/${Number(month)}/${year}` },
+    ],
+  }).limit(60);
+  return rows.filter((entry) => {
+    if (cmd.action === "old" && (entry.oldBatch || /old|june|जुन/i.test(String(entry.sowingName || "")))) {
+      return false;
+    }
+    const dayKey = entry.sowDay || sowDayFrom(entry.sowingDate);
+    if (dayKey && dayKey !== iso) return false;
+    return sowingNamesMatch(cmd.name, ...entryNames(entry));
+  });
+}
+
+function pickSowing(rows, name) {
+  const q = foldSowingName(name);
+  const rank = (entry) => {
+    const sowing = foldSowingName(entry.sowingName);
+    if (sowing === q) return 0;
+    if (foldSowingName(entry.subtypeName) === q) return 1;
+    if (sowing.includes(q)) return 2;
+    return 3;
+  };
+  const ranked = rows.map((entry) => ({ entry, rank: rank(entry) })).sort((a, b) => a.rank - b.rank);
+  const best = ranked.filter((row) => row.rank === ranked[0].rank).map((row) => row.entry);
+  return best;
+}
+
+function ambiguousReply(label, rows) {
+  const lines = rows.slice(0, 6).map((entry) => {
+    const figs = figuresOf(entry);
+    const who = [entry.plantName, entry.subtypeName, entry.sowingName].filter(Boolean).join(" · ");
+    return `${who} · उरले *${fmt(figs.remaining)}*`;
+  });
+  return [`❌ *${label}* वर अनेक sowing आहेत`, ...lines, "वाण लिहून पुन्हा पाठवा"].join("\n");
+}
+
+async function locateSowing(cmd) {
+  const label = `${cmd.name} ${dayLabel(cmd.dateIso)}`;
+  const rows = await findSowingEntries(cmd);
+  if (!rows.length) return { ok: false, reply: `❌ *${label}* sowing सापडली नाही` };
+  const best = pickSowing(rows, cmd.name);
+  if (best.length !== 1) return { ok: false, reply: ambiguousReply(label, best) };
+  const entry = best[0];
+  const figs = figuresOf(entry);
+  return {
+    ok: true,
+    kind: "sowing",
+    entry,
+    label: entryLabel(entry, cmd.dateIso),
+    remaining: figs.remaining,
+    sowed: figs.sowed,
+    low: sowingCountIsLow(figs.remaining, figs.sowed),
+  };
+}
+
+async function findBatch(batchNumber) {
+  const rows = await DispatchBatch.find({ isActive: { $ne: false } })
+    .select("_id batchNumber plantCmsId plantSubtypeId")
+    .lean();
+  const matches = rows.filter((batch) => batchNumbersMatch(batch.batchNumber, batchNumber));
+  if (!matches.length) return { error: `❌ *${batchNumber}* बॅच सापडली नाही` };
+  if (matches.length > 1) return { error: `❌ *${batchNumber}* वर अनेक बॅच आहेत` };
+  return { batch: matches[0] };
+}
+
+function lineAvailable(si) {
+  if (si?.availableQuantity == null || si.availableQuantity === "") return int(si?.totalQuantity);
+  return int(si.availableQuantity);
+}
+
+async function locateBatch(cmd) {
+  const label = `${cmd.shed} ${cmd.batchNumber.replace(/^RB\s+/i, "")}`;
+  const found = await findBatch(cmd.batchNumber);
+  if (found.error) return { ok: false, reply: found.error.replace(cmd.batchNumber, label) };
+  const docs = await PlantOutward.find({ batchId: found.batch._id });
+  const lines = [];
+  for (const doc of docs) {
+    for (const si of doc.secondaryInward || []) {
+      if (!pollyhouseMatchesFilter(si.pollyhouse, cmd.shed)) continue;
+      lines.push({ doc, si, available: lineAvailable(si), total: int(si.totalQuantity) });
+    }
+  }
+  if (!lines.length) return { ok: false, reply: `❌ *${label}* या शेडवर नाही` };
+  const available = lines.reduce((sum, line) => sum + line.available, 0);
+  const total = lines.reduce((sum, line) => sum + line.total, 0);
+  return {
+    ok: true,
+    kind: "batch",
+    batch: found.batch,
+    lines,
+    label,
+    remaining: available,
+    sowed: total,
+    low: sowingCountIsLow(available, total),
+  };
+}
+
+export async function prepareSowingStockCommand(cmd) {
+  const located = cmd.kind === "batch" ? await locateBatch(cmd) : await locateSowing(cmd);
+  if (!located.ok) return located;
+  if (!located.low) return { ok: true, low: false, located };
+  return {
+    ok: true,
+    low: true,
+    located,
+    reply: formatSowingCountQuestion({
+      label: located.label,
+      remaining: located.remaining,
+      action: cmd.action,
+      qty: cmd.qty,
+      place: cmd.kind === "batch" ? "batch" : "sowing",
+    }),
+  };
+}
+
+function notEnough(label, have, want) {
+  return `❌ *${label}* वर *${fmt(have)}* रोपे आहेत\nतुम्ही *${fmt(want)}* देत आहात`;
+}
+
+function marathiError(err, label, want) {
+  const msg = String(err?.message || err || "");
+  const only = msg.match(/Only (\d+) plants/i);
+  if (only) return notEnough(label, only[1], want);
+  if (/जुनी sowing सापडली नाही|आधीच जुनी आहे/.test(msg)) return `❌ ${msg}`;
+  if (/not found/i.test(msg)) return `❌ *${label}* सापडले नाही`;
+  return `❌ ${msg}`;
+}
+
+async function destroySowing(entry, qty, label) {
+  const figs = figuresOf(entry);
+  if (qty > figs.remaining) throw new AppError(`Only ${figs.remaining} plants are still here`, 400);
+  if (entry.sowingRequestId) {
+    const found = await findSowBatchForRequest(entry.sowingRequestId);
+    const hit = found?.[0];
+    if (hit?.slotId) {
+      await destroySowBatchPlants({
+        slotId: hit.slotId,
+        sowingRequestId: entry.sowingRequestId,
+        quantity: qty,
+        reason: "WhatsApp मृत्यू",
+      });
+      const fresh = await SowingEntry.findById(entry._id);
+      return figuresOf(fresh || entry).remaining;
+    }
+  }
+  entry.destroyedPlants = int(entry.destroyedPlants) + qty;
+  const stamped = restamp(entry.toObject());
+  entry.excessPlants = stamped.excessPlants;
+  entry.remainingPlants = stamped.remainingPlants;
+  entry.bufferPlants = stamped.bufferPlants;
+  await entry.save();
+  return int(stamped.remainingPlants);
+}
+
+async function applySowingAction(cmd, entry, label) {
+  if (cmd.action === "mortality") {
+    const remaining = await destroySowing(entry, cmd.qty, label);
+    return [`✅ मृत्यू *${fmt(cmd.qty)}*`, `*${label}*`, `उरले *${fmt(remaining)}*`].join("\n");
+  }
+  if (cmd.action === "excess") {
+    const added = await addSowingPlants(entry._id, cmd.qty, undefined, "WhatsApp जास्त");
+    return [`✅ जास्त *${fmt(cmd.qty)}* sowing मध्ये घातले`, `*${label}*`, `उरले *${fmt(added.remaining)}*`].join("\n");
+  }
+  const moved = await moveSowingPlantsToOld(entry._id, cmd.qty, undefined);
+  return [
+    `✅ *${fmt(cmd.qty)}* जुने मध्ये हलवले`,
+    `*${label}* मधून काढले`,
+    `जुने उरले *${fmt(moved.targetRemaining)}*`,
+  ].join("\n");
+}
+
+async function bumpSlotActual(slotId, delta, reason) {
+  if (!slotId || !delta || !mongoose.isValidObjectId(String(slotId))) return;
+  const plantSlot = await PlantSlot.findOne({ "subtypeSlots.slots._id": slotId });
+  if (!plantSlot) return;
+  let slot = null;
+  for (const subtype of plantSlot.subtypeSlots || []) {
+    slot = subtype.slots.id(slotId);
+    if (slot) break;
+  }
+  if (!slot) return;
+  const next = Math.max(0, int(slot.actualPlants) + delta);
+  applyStockFieldUpdates(slot, { actualPlants: next }, undefined, reason);
+  await plantSlot.save({ validateBeforeSave: true });
+}
+
+function refreshLineStatus(si) {
+  const avail = lineAvailable(si);
+  const total = int(si.totalQuantity);
+  if (avail <= 0) si.transferStatus = "fully_transferred";
+  else if (total > avail) si.transferStatus = "partially_transferred";
+  else si.transferStatus = "available";
+}
+
+async function changeBatchLines(lines, qty, mode) {
+  let rest = qty;
+  const touched = new Map();
+  const slotDeltas = [];
+  const ordered = [...lines].sort((a, b) => {
+    const ad = new Date(a.si.secondaryInwardDate || 0).getTime();
+    const bd = new Date(b.si.secondaryInwardDate || 0).getTime();
+    return mode === "add" ? bd - ad : ad - bd;
+  });
+  if (mode === "add") {
+    const line = ordered[0];
+    if (!line) throw new AppError("या शेडवर एन्ट्री नाही", 400);
+    const avail = lineAvailable(line.si);
+    line.si.availableQuantity = avail + qty;
+    line.si.totalQuantity = int(line.si.totalQuantity) + qty;
+    if (line.si.linkedBookingSlotId) {
+      line.si.slotStockSyncedPlants = int(line.si.slotStockSyncedPlants) + qty;
+      slotDeltas.push({ slotId: line.si.linkedBookingSlotId, delta: qty });
+    }
+    refreshLineStatus(line.si);
+    touched.set(line.doc, true);
+    rest = 0;
+  } else {
+    for (const line of ordered) {
+      if (rest <= 0) break;
+      const avail = lineAvailable(line.si);
+      const take = Math.min(rest, avail);
+      if (take < 1) continue;
+      line.si.availableQuantity = avail - take;
+      line.si.totalQuantity = Math.max(0, int(line.si.totalQuantity) - take);
+      const synced = int(line.si.slotStockSyncedPlants);
+      const slotDec = Math.min(take, synced);
+      line.si.slotStockSyncedPlants = synced - slotDec;
+      if (slotDec > 0 && line.si.linkedBookingSlotId) {
+        slotDeltas.push({ slotId: line.si.linkedBookingSlotId, delta: -slotDec });
+      }
+      refreshLineStatus(line.si);
+      touched.set(line.doc, true);
+      rest -= take;
+    }
+  }
+  if (rest > 0) throw new AppError(`Only ${qty - rest} plants are left on this entry`, 400);
+  for (const doc of touched.keys()) await doc.save({ validateBeforeSave: true });
+  for (const slot of slotDeltas) {
+    await bumpSlotActual(slot.slotId, slot.delta, mode === "add" ? "WhatsApp जास्त" : "WhatsApp जुने");
+  }
+}
+
+async function applyBatchAction(cmd, located) {
+  const { lines, batch, label } = located;
+  const have = lines.reduce((sum, line) => sum + line.available, 0);
+  if (cmd.action !== "excess" && cmd.qty > have) throw new AppError(`Only ${have} plants are left on this entry`, 400);
+
+  if (cmd.action === "mortality") {
+    let rest = cmd.qty;
+    const ordered = [...lines].sort(
+      (a, b) => new Date(a.si.secondaryInwardDate || 0) - new Date(b.si.secondaryInwardDate || 0)
+    );
+    for (const line of ordered) {
+      if (rest <= 0) break;
+      const take = Math.min(rest, line.available);
+      if (take < 1) continue;
+      await destroySecondaryInwardPlants({
+        batchId: batch._id,
+        secondaryInwardId: line.si._id,
+        quantity: take,
+        reason: "WhatsApp मृत्यू",
+      });
+      rest -= take;
+    }
+    if (rest > 0) throw new AppError(`Only ${cmd.qty - rest} plants are left on this entry`, 400);
+    return [`✅ मृत्यू *${fmt(cmd.qty)}*`, `*${label}*`, `उरले *${fmt(have - cmd.qty)}*`].join("\n");
+  }
+
+  if (cmd.action === "excess") {
+    await changeBatchLines(lines, cmd.qty, "add");
+    return [`✅ जास्त *${fmt(cmd.qty)}* बॅच मध्ये घातले`, `*${label}*`, `उरले *${fmt(have + cmd.qty)}*`].join("\n");
+  }
+
+  const old = await SowingEntry.findOne({
+    oldBatch: true,
+    isIrrelevant: { $ne: true },
+    plantId: batch.plantCmsId,
+    ...(batch.plantSubtypeId ? { subtypeId: batch.plantSubtypeId } : {}),
+  }).sort({ remainingPlants: -1 });
+  const fallback = old
+    ? null
+    : await SowingEntry.findOne({
+        oldBatch: true,
+        isIrrelevant: { $ne: true },
+        plantId: batch.plantCmsId,
+      }).sort({ remainingPlants: -1 });
+  const target = old || fallback;
+  if (!target) throw new AppError("या वाणाची जुनी sowing सापडली नाही", 400);
+  await changeBatchLines(lines, cmd.qty, "remove");
+  try {
+    const added = await addSowingPlants(target._id, cmd.qty, undefined, `WhatsApp जुने ${label}`);
+    return [
+      `✅ *${fmt(cmd.qty)}* जुने मध्ये हलवले`,
+      `*${label}* मधून काढले`,
+      `जुने उरले *${fmt(added.remaining)}*`,
+    ].join("\n");
+  } catch (err) {
+    await changeBatchLines(lines, cmd.qty, "add");
+    throw err;
+  }
+}
+
+async function applyCountFirst(cmd, located, count) {
+  if (!count || count.kind === "same" || int(count.qty) < 1) return "";
+  const adjust = { ...cmd, action: count.kind, qty: int(count.qty) };
+  if (located.kind === "batch") {
+    const text = await applyBatchAction(adjust, located);
+    return text.split("\n")[0];
+  }
+  const text = await applySowingAction(adjust, located.entry, located.label);
+  return text.split("\n")[0];
+}
+
+export async function runSowingStockCommand(cmd, count = null) {
+  const located = cmd.kind === "batch" ? await locateBatch(cmd) : await locateSowing(cmd);
+  if (!located.ok) return { reply: located.reply, finished: true };
+  let countLine = "";
+  try {
+    countLine = await applyCountFirst(cmd, located, count);
+    const fresh = countLine
+      ? cmd.kind === "batch"
+        ? await locateBatch(cmd)
+        : await locateSowing(cmd)
+      : located;
+    if (!fresh.ok) return { reply: countLine ? `${countLine}\n${fresh.reply}` : fresh.reply, finished: true };
+    const body =
+      fresh.kind === "batch"
+        ? await applyBatchAction(cmd, fresh)
+        : await applySowingAction(cmd, fresh.entry, fresh.label);
+    return { reply: countLine ? `${countLine}\n${body}` : body, finished: true };
+  } catch (err) {
+    const want = countLine || !count || count.kind === "same" ? cmd.qty : count.qty;
+    const fail = marathiError(err, located.label, want);
+    return {
+      reply: countLine ? `${countLine}\n${fail}` : fail,
+      finished: Boolean(countLine),
+    };
+  }
+}

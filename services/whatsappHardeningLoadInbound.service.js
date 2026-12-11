@@ -23,6 +23,13 @@ import {
   withPhotoSaved,
 } from "./hardeningWhatsappLoadParser.service.js";
 import {
+  looksLikeSowingStockLead,
+  parseSowingCountReply,
+  parseSowingStockCommand,
+  prepareSowingStockCommand,
+  runSowingStockCommand,
+} from "./whatsappSowingStock.service.js";
+import {
   applyCrateFollowLoad,
   applyLoadLinePicks,
   applyNumberedSowingPicks,
@@ -481,6 +488,62 @@ export async function handleHardeningLoadInboundMessage(msg) {
 
   // 1) Active sow-close / pick / confirm sessions
   const session = getSession(chatJid);
+  if (text) {
+    const pendingStock = session?.type === "sowing_stock_count" ? session : null;
+    const stockCmd = parseSowingStockCommand(text);
+    if (!stockCmd && looksLikeSowingStockLead(text) && !pendingStock) {
+      await replyChat(
+        msg,
+        "मृत्यू कढा 26/11 500\nजास्त कढा 26/11 1200\nजुने पिंगट 26/11 400\nमृत्यू पुरंदर 1601 500\nजास्त पुरंदर 1601 500\nजुने पुरंदर 1601 400"
+      );
+      return { handled: true, reason: "sowing_stock_help" };
+    }
+    if (pendingStock && !stockCmd) {
+      const count = parseSowingCountReply(text);
+      if (!count || (count.kind !== "same" && count.qty < 1)) {
+        await replyChat(msg, "जास्त 200\nकिंवा कमी 50\nकिंवा बरोबर");
+        return { handled: true, reason: "sowing_stock_count_again" };
+      }
+      const result = await runSowingStockCommand(pendingStock.pending, count);
+      if (result.finished) {
+        if (pendingStock.resume?.transportId) setSession(chatJid, pendingStock.resume);
+        else clearSession(chatJid);
+      }
+      await replyChat(msg, result.reply);
+      return { handled: true, reason: "sowing_stock_counted" };
+    }
+    if (stockCmd) {
+      try {
+        const prepared = await prepareSowingStockCommand(stockCmd);
+        if (!prepared.ok) {
+          await replyChat(msg, prepared.reply);
+          return { handled: true, reason: "sowing_stock_miss" };
+        }
+        if (prepared.low) {
+          const resume =
+            pendingStock?.resume ||
+            (session?.transportId && session.type !== "sowing_stock_count"
+              ? {
+                  type: session.type,
+                  transportId: session.transportId,
+                  dispatchId: session.dispatchId || "",
+                }
+              : null);
+          setSession(chatJid, { type: "sowing_stock_count", pending: stockCmd, resume });
+          await replyChat(msg, prepared.reply);
+          return { handled: true, reason: "sowing_stock_ask" };
+        }
+        if (pendingStock?.resume?.transportId) setSession(chatJid, pendingStock.resume);
+        else if (pendingStock) clearSession(chatJid);
+        const result = await runSowingStockCommand(stockCmd);
+        await replyChat(msg, result.reply);
+        return { handled: true, reason: "sowing_stock" };
+      } catch (err) {
+        await replyChat(msg, `❌ ${err?.message || err}`);
+        return { handled: true, reason: "sowing_stock_error" };
+      }
+    }
+  }
   if (session && text) {
     const handledSession = await handleSessionReply(msg, session, text);
     if (handledSession?.handled) return handledSession;
