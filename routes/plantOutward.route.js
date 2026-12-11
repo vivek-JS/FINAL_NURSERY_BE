@@ -77,6 +77,10 @@ import {
   postLinkUnlinkedShedLoadToInstant,
 } from "../controllers/whatsappUnlinkedShedLoad.controller.js";
 import {
+  getWhatsAppCompletedLoads,
+  postEditWhatsAppCompletedLoad,
+} from "../controllers/whatsappCompletedLoads.controller.js";
+import {
   getActiveWhatsAppReturnNotices,
   postDismissWhatsAppReturnNotice,
 } from "../controllers/whatsappReturnNotice.controller.js";
@@ -181,6 +185,8 @@ router.get("/whatsapp-hardening-pending", getWhatsAppHardeningPending);
 router.post("/whatsapp-hardening-pending/parse-message", parseHardeningMessageToPending);
 router.post("/whatsapp-hardening-pending/:id/approve", approveWhatsAppHardeningPending);
 router.post("/whatsapp-hardening-pending/:id/reject", rejectWhatsAppHardeningPending);
+router.get("/whatsapp-completed-loads", getWhatsAppCompletedLoads);
+router.post("/whatsapp-completed-loads/edit", postEditWhatsAppCompletedLoad);
 router.get("/whatsapp-unlinked-shed-loads", getWhatsAppUnlinkedShedLoads);
 router.get("/whatsapp-unlinked-shed-loads/:id", getWhatsAppUnlinkedShedLoadOne);
 router.post("/whatsapp-unlinked-shed-loads/link-instant", postLinkUnlinkedShedLoadToInstant);
