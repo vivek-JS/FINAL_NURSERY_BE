@@ -36,9 +36,12 @@ import {
   applyNumberedSowingPicks,
   closeSowingFromWhatsapp,
   beginNegativeGapUnload,
+  beginPositiveGapLoad,
   emptyLoadedVehicle,
   findDispatchByDriverNameHint,
   findSoleNegativeGap,
+  findSolePositiveGap,
+  loadGapBatchChoice,
   unloadGapBatchChoice,
   findDispatchByReturnCropQty,
   findDispatchesMatchingBatchQtyExact,
@@ -211,6 +214,43 @@ async function handleNegativeGapOne(msg, transportId, qty = 0) {
   return replyGapReduce(msg, result);
 }
 
+async function replyGapAdd(msg, result) {
+  const chatJid = chatKeyOf(msg);
+  if (result?.plantRowPick) {
+    setSession(chatJid, {
+      type: "hardening_plant_row_pick",
+      transportId: result.transportId,
+      dispatchId: result.dispatchId || "",
+      pendingLine: result.plantRowPick.pendingLine,
+      candidates: result.plantRowPick.candidates || [],
+    });
+  } else if (result?.pick) {
+    setSession(chatJid, {
+      type: "hardening_gap_add_pick",
+      transportId: result.transportId,
+      dispatchId: result.dispatchId || "",
+      qty: result.qty,
+      choices: result.choices || [],
+      row: result.row || {},
+    });
+  } else if (result?.transportId) {
+    setSession(chatJid, {
+      type: "hardening_loaded_menu",
+      transportId: result.transportId,
+      dispatchId: result.dispatchId || "",
+    });
+  }
+  await replyChat(msg, result.reply);
+  return { handled: true, reason: result?.pick ? "gap_add_pick" : "gap_add" };
+}
+
+/** Reply 2 on वाढवा: add that difference from the right batch. */
+async function handlePositiveGapTwo(msg, transportId, qty = 0) {
+  const result = await beginPositiveGapLoad({ transportId, qty });
+  if (!result || result.skip) return null;
+  return replyGapAdd(msg, result);
+}
+
 /** Remember the गाडी भरा slip so a later "1" or "2" from that phone fills or changes sowing. */
 export function rememberSlipChoice(phones, data) {
   for (const raw of phones || []) {
@@ -374,6 +414,10 @@ export async function handleHardeningLoadInboundMessage(msg) {
   if (text === "1" && quotedGap?.gap < 0) {
     const reduced = await handleNegativeGapOne(msg, quotedGap.transportId, Math.abs(quotedGap.gap));
     if (reduced) return reduced;
+  }
+  if (text === "2" && quotedGap?.gap > 0) {
+    const added = await handlePositiveGapTwo(msg, quotedGap.transportId, quotedGap.gap);
+    if (added) return added;
   }
 
   // "1" / "2" on the गाडी भरा slip must keep that choice, even if the slip is quoted.
@@ -588,6 +632,16 @@ export async function handleHardeningLoadInboundMessage(msg) {
     if (handledSession?.handled) return handledSession;
   }
 
+  // Bare "2" after वाढवा, when this chat is not already choosing a line.
+  if (text === "2" && !session) {
+    const remembered = latestPlantGapAlert();
+    const target = remembered?.gap > 0 ? remembered : await findSolePositiveGap();
+    if (target?.transportId) {
+      const added = await handlePositiveGapTwo(msg, target.transportId, Math.abs(target.gap));
+      if (added) return added;
+    }
+  }
+
   // Bare "1" after कमी करा, when this chat is not already choosing a vehicle line.
   if (text === "1" && !session) {
     const remembered = latestPlantGapAlert();
@@ -787,6 +841,8 @@ async function handleLoadedMenuText(msg, session, text) {
     return { handled: true, reason: "loaded_reduce_ask" };
   }
   if (choice === 2) {
+    const added = await handlePositiveGapTwo(msg, session.transportId);
+    if (added) return added;
     setSession(chatJid, {
       type: "hardening_crate_follow",
       transportId: session.transportId,
@@ -1236,6 +1292,47 @@ async function handleSessionReply(msg, session, text) {
       await replyChat(msg, `❌ ${err?.message || err}`);
     }
     return { handled: true, reason: "plant_row_picked" };
+  }
+
+  if (session.type === "hardening_gap_add_pick") {
+    const pick = parseSowingPickReply(text);
+    const index = pick?.mode === "single" ? pick.index : null;
+    if (!index || index < 1) {
+      await replyChat(msg, "बॅच नंबर पाठवा (उदा. 1)");
+      return { handled: true, reason: "gap_add_need_number" };
+    }
+    const choice = (session.choices || [])[index - 1];
+    if (!choice) {
+      await replyChat(msg, "❌ चुकीचा नंबर");
+      return { handled: true, reason: "gap_add_bad_number" };
+    }
+    try {
+      const loaded = await loadGapBatchChoice({
+        transportId: session.transportId,
+        choice,
+        qty: session.qty,
+        row: session.row || {},
+      });
+      if (loaded.plantRowPick) {
+        setSession(chatJid, {
+          type: "hardening_plant_row_pick",
+          transportId: loaded.transportId || session.transportId,
+          dispatchId: loaded.dispatchId || session.dispatchId || "",
+          pendingLine: loaded.plantRowPick.pendingLine,
+          candidates: loaded.plantRowPick.candidates || [],
+        });
+      } else {
+        setSession(chatJid, {
+          type: "hardening_loaded_menu",
+          transportId: loaded.transportId || session.transportId,
+          dispatchId: loaded.dispatchId || session.dispatchId || "",
+        });
+      }
+      await replyChat(msg, loaded.reply);
+    } catch (err) {
+      await replyChat(msg, `❌ ${err?.message || err}`);
+    }
+    return { handled: true, reason: "gap_add_picked" };
   }
 
   if (session.type === "hardening_gap_batch_pick") {
@@ -1856,7 +1953,8 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
     totalQty = line.qty;
     pickTitle = line.batchNumber;
     if (gapMatched?.hits?.length) {
-      matched = gapMatched;
+      const adds = gapMatched.hits.filter((hit) => hit.direction !== "minus");
+      matched = adds.length ? { ...gapMatched, hits: adds } : gapMatched;
     } else {
       // Validate batch + shed stock first so wrong batch/shed shows the exact error + available sheds list.
       try {
@@ -1884,7 +1982,8 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
       .join(" ");
     pickTitle = [line.plant, line.variety, dateLabel].filter(Boolean).join(" ");
     if (gapMatched?.hits?.length) {
-      matched = gapMatched;
+      const adds = gapMatched.hits.filter((hit) => hit.direction !== "minus");
+      matched = adds.length ? { ...gapMatched, hits: adds } : gapMatched;
     } else matched = await findDispatchesMatchingVarietyQtyExact({
       plant: line.plant || "",
       variety: line.variety || "",
@@ -1903,6 +2002,10 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
       variety: line.variety || "",
       qty: totalQty,
     });
+  }
+  if (matched?.hits?.length) {
+    const adds = matched.hits.filter((hit) => hit.direction !== "minus");
+    if (adds.length) matched = { ...matched, hits: adds };
   }
   if (!matched.ok || !matched.hits?.length) return { handled: false };
 

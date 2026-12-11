@@ -1685,6 +1685,199 @@ export async function unloadGapBatchChoice({ transportId, choice, qty }) {
   };
 }
 
+export function formatGapAddPick({ transportId, qty, choices }) {
+  return [
+    `TID ${transportId}`,
+    `वाढवा *${fmt(qty)}*`,
+    "कोणता बॅच?",
+    "",
+    ...(choices || []).map((row, index) => `${index + 1}) ${row.label} — *${fmt(row.plants)}*`),
+  ].join("\n");
+}
+
+function positiveGapQty(dispatchDoc, qty) {
+  const asked = Math.floor(Number(qty) || 0);
+  if (asked > 0) return asked;
+  const gaps = (dispatchDoc?.orderDispatchDetails || [])
+    .map((detail) => openPlantGap(detail))
+    .filter((gap) => gap > 0);
+  return gaps.length ? gaps[0] : 0;
+}
+
+function rowForPositiveGap(dispatchDoc, plantRows, want) {
+  const rows = plantRows || [];
+  const exact = rows.find((row) => openPlantGap(detailOfRow(dispatchDoc, row)) === want);
+  if (exact) return exact;
+  return rows.find((row) => openPlantGap(detailOfRow(dispatchDoc, row)) > 0) || null;
+}
+
+function detailOfRow(dispatchDoc, row) {
+  const details = dispatchDoc?.orderDispatchDetails || [];
+  const orderId = String(row?.orderId || "");
+  return (orderId && details.find((item) => String(item?.orderId || "") === orderId)) || details[row?.plantRowIndex] || null;
+}
+
+async function stockBatchChoices(row, want) {
+  const plantId = row?.plantId;
+  if (!plantId) return [];
+  const subtypeId = row.subTypeId;
+  let batches = await DispatchBatch.find({
+    isActive: { $ne: false },
+    plantCmsId: plantId,
+    ...(subtypeId ? { plantSubtypeId: subtypeId } : {}),
+  })
+    .select("_id batchNumber")
+    .lean();
+  if (!batches.length && subtypeId) {
+    batches = await DispatchBatch.find({ isActive: { $ne: false }, plantCmsId: plantId })
+      .select("_id batchNumber")
+      .lean();
+  }
+  if (!batches.length) return [];
+  const numberOf = new Map(batches.map((batch) => [String(batch._id), String(batch.batchNumber || "")]));
+  const docs = await PlantOutward.find({ batchId: { $in: batches.map((batch) => batch._id) } })
+    .select("batchId secondaryInward.pollyhouse secondaryInward.availableQuantity secondaryInward.isReturn")
+    .lean();
+  const grouped = new Map();
+  for (const doc of docs) {
+    const batchNumber = numberOf.get(String(doc.batchId)) || "";
+    for (const line of doc.secondaryInward || []) {
+      if (line.isReturn) continue;
+      const plants = Math.max(0, Math.floor(Number(line.availableQuantity) || 0));
+      if (plants < 1) continue;
+      const shed = String(line.pollyhouse || "").trim();
+      const key = `${batchNumber}|${shed}`;
+      const choice = grouped.get(key) || { kind: "batch", batchNumber, shed, plants: 0 };
+      choice.plants += plants;
+      grouped.set(key, choice);
+    }
+  }
+  return [...grouped.values()]
+    .filter((choice) => choice.plants >= want)
+    .map((choice) => ({
+      ...choice,
+      label:
+        [choice.shed, String(choice.batchNumber || "").replace(/^RB\s+/i, "")].filter(Boolean).join(" ") ||
+        "बॅच",
+    }));
+}
+
+async function sowingStockChoices(dispatchDoc, row, want) {
+  let options;
+  try {
+    options = await listSowBatchOptionsForDispatch(dispatchDoc._id, row.plantRowIndex);
+  } catch {
+    return [];
+  }
+  const choices = [];
+  for (const batch of options?.batches || []) {
+    const plants = Math.max(0, Math.floor(Number(batch.availablePlants ?? batch.freePlants) || 0));
+    if (plants < want) continue;
+    const raw = String(batch.sowDay || batch.sowingDate || "").trim();
+    const dateIso = /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : parseLooseSowingDate(raw) || "";
+    if (!dateIso) continue;
+    const day = `${Number(dateIso.slice(8))}/${Number(dateIso.slice(5, 7))}`;
+    const name = String(batch.sowingName || row.subtypeName || "").trim();
+    choices.push({
+      kind: "sowing",
+      plant: row.plantName || "",
+      variety: row.subtypeName || "",
+      dateIso,
+      plants,
+      label: `${name} ${day}`.trim(),
+    });
+  }
+  return choices;
+}
+
+function gapAddLine(choice, row, qty) {
+  if (choice.kind === "sowing") {
+    return {
+      plant: choice.plant || row.plantName || "",
+      variety: choice.variety || row.subtypeName || "",
+      qty: 0,
+      picks: [{ kind: "date", dateIso: choice.dateIso, qty }],
+    };
+  }
+  return {
+    shed: choice.shed || "",
+    batchNumber: choice.batchNumber || "",
+    qty,
+    plant: row.plantName || "",
+    variety: row.subtypeName || "",
+  };
+}
+
+/**
+ * वाढवा + reply 2. One batch that can supply the difference is loaded.
+ * Several batches wait for a number, then that difference is added.
+ */
+export async function beginPositiveGapLoad({ transportId, qty = 0 }) {
+  const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
+  if (!dispatchDoc) return { skip: true };
+  const want = positiveGapQty(dispatchDoc, qty);
+  if (want < 1) return { skip: true };
+  const plantRows = await plantRowsForDispatch(dispatchDoc);
+  const row = rowForPositiveGap(dispatchDoc, plantRows, want);
+  if (!row) return { skip: true };
+  const banana =
+    isBananaPlantName(row.plantName) ||
+    isBananaPlantName(row.name) ||
+    isBananaPlantName(row.subtypeName) ||
+    !row.sowingAllowed;
+  const choices = banana ? await stockBatchChoices(row, want) : await sowingStockChoices(dispatchDoc, row, want);
+  const transport = String(dispatchDoc.transportId || transportId);
+  const dispatchId = String(dispatchDoc._id);
+  if (!choices.length) {
+    return {
+      skip: false,
+      reply: `TID ${transport}\nवाढवा *${fmt(want)}*\nएवढे रोपे सापडले नाहीत`,
+      transportId: transport,
+      dispatchId,
+    };
+  }
+  if (choices.length === 1) {
+    const applied = await applyCrateFollowLoad({
+      transportId: transport,
+      lines: [gapAddLine(choices[0], row, want)],
+    });
+    return {
+      skip: false,
+      done: true,
+      reply: applied.reply,
+      transportId: applied.transportId || transport,
+      dispatchId: applied.dispatchId || dispatchId,
+      plantRowPick: applied.plantRowPick || null,
+    };
+  }
+  return {
+    skip: false,
+    pick: true,
+    add: true,
+    qty: want,
+    choices,
+    row: { plantName: row.plantName || "", subtypeName: row.subtypeName || "" },
+    transportId: transport,
+    dispatchId,
+    reply: formatGapAddPick({ transportId: transport, qty: want, choices }),
+  };
+}
+
+export async function loadGapBatchChoice({ transportId, choice, qty, row = {} }) {
+  const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
+  if (!dispatchDoc) return { reply: `❌ TID ${transportId} सापडला नाही` };
+  const applied = await applyCrateFollowLoad({
+    transportId: dispatchDoc.transportId || transportId,
+    lines: [gapAddLine(choice, row, qty)],
+  });
+  return {
+    reply: applied.reply,
+    transportId: applied.transportId || String(dispatchDoc.transportId || transportId),
+    dispatchId: applied.dispatchId || String(dispatchDoc._id),
+    plantRowPick: applied.plantRowPick || null,
+  };
+}
+
 /** The only open vehicle that still has a कमी करा gap. */
 export async function findSoleNegativeGap() {
   const rows = await Dispatch.find({
@@ -1699,6 +1892,24 @@ export async function findSoleNegativeGap() {
     for (const detail of doc.orderDispatchDetails || []) {
       const gap = openPlantGap(detail);
       if (gap < 0) hits.push({ transportId: String(doc.transportId), gap });
+    }
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+
+export async function findSolePositiveGap() {
+  const rows = await Dispatch.find({
+    isDeleted: { $ne: true },
+    transportStatus: { $in: ["PENDING", "LOADED", "IN_TRANSIT"] },
+    "orderDispatchDetails.pendingPlantDelta": { $gt: 0 },
+  })
+    .select("transportId orderDispatchDetails")
+    .limit(8);
+  const hits = [];
+  for (const doc of rows) {
+    for (const detail of doc.orderDispatchDetails || []) {
+      const gap = openPlantGap(detail);
+      if (gap > 0) hits.push({ transportId: String(doc.transportId), gap });
     }
   }
   return hits.length === 1 ? hits[0] : null;
