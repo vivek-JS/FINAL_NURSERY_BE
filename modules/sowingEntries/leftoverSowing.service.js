@@ -348,6 +348,40 @@ export async function addSowingPlants(entryId, plants, by, reason) {
   };
 }
 
+/** Take plants back off a sowing that was increased. */
+export async function removeSowingPlants(entryId, plants, by, reason) {
+  const entry = await loadEntry(entryId);
+  const qty = takeQuantity(entry, plants);
+  const excessBefore = int(entry.excessPlants);
+  const next = withSowed(entry, int(entry.plantsSowed) - qty);
+  next.plantsTransferredOut = int(entry.plantsTransferredOut) + qty;
+  entry.plantsTransferredOut = next.plantsTransferredOut;
+  assignFigures(entry, next);
+  pushLog(entry, logRow({ plants: qty, direction: "out", other: null, by }));
+  await entry.save();
+  await applyLeftoverToSlots(
+    [
+      {
+        entry,
+        availableDelta: -qty,
+        change: {
+          kind: "WHATSAPP_EXCESS",
+          plants: qty,
+          excessBefore,
+          reason: reason || `Removed ${qty} plants`,
+        },
+      },
+    ],
+    by
+  );
+  const stamped = restamp(entry.toObject());
+  return {
+    plants: qty,
+    entryId: String(entry._id),
+    remaining: stamped.remainingPlants,
+  };
+}
+
 async function findOldEntry(source) {
   const base = { oldBatch: true, isIrrelevant: { $ne: true }, plantId: source.plantId };
   let rows = source.subtypeId

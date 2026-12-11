@@ -79,6 +79,7 @@ import {
 import {
   getWhatsAppCompletedLoads,
   postEditWhatsAppCompletedLoad,
+  postEditWhatsAppStockLog,
 } from "../controllers/whatsappCompletedLoads.controller.js";
 import {
   getActiveWhatsAppReturnNotices,
@@ -187,6 +188,7 @@ router.post("/whatsapp-hardening-pending/:id/approve", approveWhatsAppHardeningP
 router.post("/whatsapp-hardening-pending/:id/reject", rejectWhatsAppHardeningPending);
 router.get("/whatsapp-completed-loads", getWhatsAppCompletedLoads);
 router.post("/whatsapp-completed-loads/edit", postEditWhatsAppCompletedLoad);
+router.post("/whatsapp-stock-log/edit", postEditWhatsAppStockLog);
 router.get("/whatsapp-unlinked-shed-loads", getWhatsAppUnlinkedShedLoads);
 router.get("/whatsapp-unlinked-shed-loads/:id", getWhatsAppUnlinkedShedLoadOne);
 router.post("/whatsapp-unlinked-shed-loads/link-instant", postLinkUnlinkedShedLoadToInstant);

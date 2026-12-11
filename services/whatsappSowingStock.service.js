@@ -14,7 +14,11 @@ import PlantOutward from "../models/plantOutward.model.js";
 import PlantSlot from "../models/slots.model.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import { findSowBatchForRequest } from "../controllers/sowingCompleteHelpers.js";
-import { addSowingPlants, moveSowingPlantsToOld } from "../modules/sowingEntries/leftoverSowing.service.js";
+import {
+  addSowingPlants,
+  moveSowingPlantsToOld,
+  removeSowingPlants,
+} from "../modules/sowingEntries/leftoverSowing.service.js";
 import { restamp } from "../modules/sowingEntries/leftoverSowingMath.js";
 import { sowDayFrom } from "../modules/sowingEntries/mapSowingEntry.js";
 import { destroySowBatchPlants } from "./sowBatchDestroy.service.js";
@@ -585,6 +589,7 @@ export async function runSowingStockCommand(cmd, count = null) {
         action: cmd.action,
         qty: cmd.qty,
         label: fresh.label,
+        entryId: fresh.kind === "sowing" ? String(fresh.entry?._id || "") : "",
         stockChange: stock,
         excessChange: cmd.action === "excess" ? cmd.qty : 0,
         note:
@@ -604,4 +609,26 @@ export async function runSowingStockCommand(cmd, count = null) {
       finished: Boolean(countLine),
     };
   }
+}
+
+/** Change a logged mortality or excess quantity. Positive delta means more of that action. */
+export async function correctLoggedSowingQty({ entryId, action, delta }) {
+  const change = Math.floor(Number(delta) || 0);
+  if (!entryId || !change) return { changed: 0 };
+  if (action === "mortality") {
+    if (change > 0) {
+      const entry = await SowingEntry.findById(entryId);
+      if (!entry) throw new AppError("Sowing not found", 404);
+      await destroySowing(entry, change, entryLabel(entry));
+    } else {
+      await addSowingPlants(entryId, -change, undefined, "WhatsApp edit restored plants");
+    }
+    return { changed: change };
+  }
+  if (action === "excess") {
+    if (change > 0) await addSowingPlants(entryId, change, undefined, "WhatsApp edit added plants");
+    else await removeSowingPlants(entryId, -change, undefined, "WhatsApp edit removed plants");
+    return { changed: change };
+  }
+  throw new AppError("This move is corrected from the vehicle load, not from the stock row.", 400);
 }

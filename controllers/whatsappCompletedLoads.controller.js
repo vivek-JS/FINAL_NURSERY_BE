@@ -9,6 +9,8 @@ import {
   executeSecondaryVehicleUnload,
 } from "../services/secondaryVehicleUnload.service.js";
 import { listStockLogs, writeStockLog } from "../services/whatsappStockLog.service.js";
+import { correctLoggedSowingQty } from "../services/whatsappSowingStock.service.js";
+import WhatsAppStockLog from "../models/whatsappStockLog.model.js";
 
 function isWhatsAppLoad(outward) {
   const text = (outward?.transferHistory || [])
@@ -165,5 +167,33 @@ export const postEditWhatsAppCompletedLoad = catchAsync(async (req, res) => {
       plants: nextQty,
       unloaded: unload,
     })
+  );
+});
+
+export const postEditWhatsAppStockLog = catchAsync(async (req, res) => {
+  const id = String(req.body?.id || "").trim();
+  const nextQty = Math.floor(Number(req.body?.nextQty));
+  if (!id) throw new AppError("Log id is required", 400);
+  if (!Number.isFinite(nextQty) || nextQty < 0) throw new AppError("Quantity must be 0 or more", 400);
+  const log = await WhatsAppStockLog.findById(id);
+  if (!log) throw new AppError("That stock move was not found", 404);
+  if (!["mortality", "excess"].includes(log.action) || !log.entryId) {
+    throw new AppError("Edit the vehicle load for this move. This row has no sowing saved on it.", 400);
+  }
+  const prev = Math.floor(Number(log.qty) || 0);
+  if (nextQty === prev) {
+    return res.status(200).json(generateResponse("success", "No change", { qty: prev }));
+  }
+  await correctLoggedSowingQty({ entryId: log.entryId, action: log.action, delta: nextQty - prev });
+  log.qty = nextQty;
+  if (log.action === "mortality") log.stockChange = -nextQty;
+  if (log.action === "excess") {
+    log.stockChange = nextQty;
+    log.excessChange = nextQty;
+  }
+  log.note = `${log.note || ""} Edited to ${nextQty}.`.trim().slice(0, 200);
+  await log.save();
+  return res.status(200).json(
+    generateResponse("success", "Stock move updated", { qty: nextQty, action: log.action })
   );
 });

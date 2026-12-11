@@ -13,6 +13,8 @@ const whatsappStockLogSchema = new Schema(
     /** Plants taken off excess. A vehicle increase is negative, which releases that excess. */
     excessChange: { type: Number, default: 0 },
     note: { type: String, default: "", trim: true },
+    entryId: { type: String, default: "", trim: true },
+    dispatchId: { type: String, default: "", trim: true },
   },
   { collection: "whatsappstocklogs" }
 );
