@@ -153,13 +153,16 @@ function pinQuotedSlip(msg) {
   const quoted = String(msg?.quotedBody || "");
   const transportId = transportIdFromCrateSlip(quoted);
   if (!transportId) return;
+  const sowingList = /सोइंग बदला/.test(quoted);
   setSession(chatKeyOf(msg), {
-    type:
-      /गाडी लोड झाली आहे/.test(quoted) && !/अजून भरायचे बाकी/.test(quoted)
+    type: sowingList
+      ? "hardening_sowing_menu"
+      : /गाडी लोड झाली आहे/.test(quoted) && !/अजून भरायचे बाकी/.test(quoted)
         ? "hardening_loaded_menu"
         : "hardening_crate_follow",
     transportId,
     dispatchId: "",
+    candidates: [],
   });
 }
 
@@ -758,6 +761,16 @@ async function handleCrateFollowText(msg, session, text) {
   }
 
   if (session.type === "hardening_sowing_menu") {
+    if (!(session.candidates || []).length && session.transportId) {
+      const listed = await listDispatchActiveSowings({ transportId: session.transportId });
+      session = {
+        ...session,
+        transportId: listed.transportId || session.transportId,
+        dispatchId: listed.dispatchId || session.dispatchId || "",
+        candidates: listed.candidates || [],
+      };
+      setSession(chatJid, session);
+    }
     const split = splitSowingMenuReply(text, {
       maxIndex: (session.candidates || []).length,
     });
