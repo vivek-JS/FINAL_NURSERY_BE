@@ -21,7 +21,7 @@ import {
   sellablePlantsOf,
 } from "./sowBatchStock.service.js";
 import { attributedCoverPlants } from "../utility/sowingBatchCoverAttribution.js";
-import { packQtyFromOrderDispatchRow } from "../utility/packCratesFromOrder.js";
+import { freePlantsOnDispatchRow, packQtyFromOrderDispatchRow } from "../utility/packCratesFromOrder.js";
 import { packRemainingForOrders } from "./dispatchLoadTarget.service.js";
 import { pushBatchChangeLog } from "../utility/sowingBatchChangeLog.js";
 import { sowingBufferPctByPlantId } from "../utility/plantSowingBuffer.js";
@@ -859,6 +859,7 @@ function viewFromSowingEntry(doc) {
     sowingDate: doc?.sowingDate || doc?.sowDay || "",
     plantReadyDate: ready,
     sowingName: String(doc?.sowingName || "").trim(),
+    oldBatch: Boolean(doc?.oldBatch),
     outDate: doc?.out || ready,
     mixSources: mix ? String(doc?.mixSources || "") : "",
     isMixBatch: mix,
@@ -1763,6 +1764,25 @@ export async function executeSowBatchVehicleLoad({
           loaded.fullyLoaded = plantsLoaded >= room;
         }
         orderLoadedList.push(loaded);
+      }
+      const detail = (freshDispatch.orderDispatchDetails || []).find(
+        (row) => String(row.orderId) === String(oid)
+      );
+      const billed = Math.max(0, Number(detail?.dispatchQuantity) || 0);
+      const freeTaken = Math.floor(Number(detail?.freePlantsLoaded) || 0);
+      if (detail && billed > 0 && Number(detail.shedLoadedQuantity) >= billed && freeTaken < 1) {
+        const bonus = freePlantsOnDispatchRow(detail);
+        const host = results
+          .filter((line) => String(line.orderId) === String(oid))
+          .sort((a, b) => (Number(b.plants) || 0) - (Number(a.plants) || 0))[0];
+        if (bonus > 0 && host?.batchId && mongoose.isValidObjectId(String(host.batchId))) {
+          await recordSowingEntryPlantDispatch({
+            session,
+            lines: [{ batchId: host.batchId, orderId: oid, plants: bonus }],
+          });
+          detail.freePlantsLoaded = bonus;
+          detail.freePlantsBatchId = new mongoose.Types.ObjectId(String(host.batchId));
+        }
       }
       await reduceOrderRemainingOnShedLoad({
         session,

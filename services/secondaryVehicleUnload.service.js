@@ -13,6 +13,7 @@ import {
 import { restoreSecondaryInwardSlotStock } from "./secondaryShedSlotStock.service.js";
 import { restoreSowReadySlotAvailable } from "./secondarySowReadyDispatch.service.js";
 import { restoreSowBatchDispatch } from "./sowDispatchBatches.service.js";
+import { returnPlantsToSowingEntry } from "./sowBatchReturn.service.js";
 import { recordSecondaryUnloadOnLedger } from "./secondaryDispatchAvailability.service.js";
 import {
   recordShedActivity,
@@ -620,12 +621,30 @@ export async function executeSecondaryVehicleUnload({
 
     const orderUnloaded = [];
     for (const [orderId, plants] of plantsByOrder) {
+      const detail = (freshDispatch.orderDispatchDetails || []).find(
+        (row) => String(row.orderId) === String(orderId)
+      );
+      const freeBonus = Math.floor(Number(detail?.freePlantsLoaded) || 0);
+      const freeBatchId = detail?.freePlantsBatchId ? String(detail.freePlantsBatchId) : "";
       const reduced = await reduceDispatchOrderShedLoaded({
         session,
         dispatchDoc: freshDispatch,
         orderId,
         plantsUnloaded: plants,
       });
+      if (reduced && reduced.shedLoadedQuantity < 1 && freeBonus > 0 && freeBatchId) {
+        await returnPlantsToSowingEntry({
+          session,
+          batchId: freeBatchId,
+          qty: freeBonus,
+          orderId,
+        });
+        if (detail) {
+          detail.freePlantsLoaded = 0;
+          detail.freePlantsBatchId = undefined;
+        }
+        await freshDispatch.save({ session, validateBeforeSave: true });
+      }
       await revertOrderAfterUnload({
         session,
         orderId,

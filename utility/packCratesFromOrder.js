@@ -205,6 +205,13 @@ export function crateTotalsMatchBilledQuantity(plantQty, crates) {
   return false;
 }
 
+/** Free plants packed on top of the billed order qty. Impact 18,000 packs to 18,142, so this is 142. */
+export function freePlantsOnDispatchRow(row) {
+  const billed = Math.max(0, Number(row?.dispatchQuantity) || 0);
+  const packed = packQtyFromOrderDispatchRow(row);
+  return Math.max(0, packed - billed);
+}
+
 /** Pack / load target from stored orderDispatchDetails row (crates plantCount preferred). */
 export function packQtyFromOrderDispatchRow(row) {
   const crates = Array.isArray(row?.crates) ? row.crates : [];

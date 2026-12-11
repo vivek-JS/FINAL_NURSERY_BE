@@ -1423,6 +1423,10 @@ export async function emptyLoadedVehicle(transportId) {
   if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}` };
   const { lines, totalPlants } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
   if (!lines.length) return { reply: `TID ${dispatchDoc.transportId}\nगाडीवर रोपे नाहीत` };
+  const freePlants = (dispatchDoc.orderDispatchDetails || []).reduce((sum, row) => {
+    if (Math.floor(Number(row?.shedLoadedQuantity) || 0) < 1) return sum;
+    return sum + Math.floor(Number(row?.freePlantsLoaded) || 0);
+  }, 0);
   await executeSecondaryVehicleUnload({
     dispatchId: dispatchDoc._id,
     outwardSelections: lines.map((line) => ({
@@ -1432,7 +1436,14 @@ export async function emptyLoadedVehicle(transportId) {
     })),
   });
   return {
-    reply: `TID ${dispatchDoc.transportId}\nपूर्ण गाडी खाली केली\n${fmt(totalPlants)} रोपे परत`,
+    reply: [
+      `TID ${dispatchDoc.transportId}`,
+      "पूर्ण गाडी खाली केली",
+      `${fmt(totalPlants + freePlants)} रोपे परत`,
+      freePlants > 0 ? `मोफत ${fmt(freePlants)}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n"),
   };
 }
 

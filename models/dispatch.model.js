@@ -253,6 +253,15 @@ const dispatchSchema = new Schema(
             default: 0,
             min: 0,
           },
+          /** Free plants taken from the sowing once the billed qty is on the vehicle. */
+          freePlantsLoaded: {
+            type: Number,
+            default: 0,
+            min: 0,
+          },
+          freePlantsBatchId: {
+            type: Schema.Types.ObjectId,
+          },
           shedLoadedAt: {
             type: Date,
           },

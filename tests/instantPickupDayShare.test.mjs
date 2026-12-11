@@ -9,6 +9,7 @@ import {
   splitTrayCrates,
   INSTANT_PICKUP_DRIVER,
 } from "../services/instantPickupDispatch.service.js";
+import { freePlantsOnDispatchRow } from "../utility/packCratesFromOrder.js";
 import {
   buildDispatchDayLines,
   istDayRange,
@@ -16,6 +17,23 @@ import {
 } from "../services/dispatchDaySummary.service.js";
 
 const id = () => new mongoose.Types.ObjectId();
+
+test("free plants on a full return are the pack above the billed qty", () => {
+  assert.equal(
+    freePlantsOnDispatchRow({
+      dispatchQuantity: 18000,
+      crates: [{ crateDetails: [{ crateCount: 143, plantCount: 18018 }, { crateCount: 1, plantCount: 124 }] }],
+    }),
+    142
+  );
+  assert.equal(
+    freePlantsOnDispatchRow({
+      dispatchQuantity: 270,
+      crates: [{ crateDetails: [{ crateCount: 1, plantCount: 270 }] }],
+    }),
+    0
+  );
+});
 
 test("isInstantOrderRequest: instant flag without a vehicle only", () => {
   assert.equal(isInstantOrderRequest({ instantDispatch: true }), true);

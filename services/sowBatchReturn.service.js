@@ -117,7 +117,7 @@ export function applySowReturnToBatch({
 }
 
 /** Plants that left a sowing entry come back onto that entry. Cover stays where it was. */
-async function returnPlantsToSowingEntry({ session, batchId, qty, orderId, destShed }) {
+export async function returnPlantsToSowingEntry({ session, batchId, qty, orderId, destShed }) {
   if (!batchId || !mongoose.isValidObjectId(batchId)) return { updated: false };
   const entry = await SowingEntry.findOne({ sourceBatchId: batchId })
     .select(
