@@ -37,7 +37,7 @@ export function formatPlantGapMessage({
     vehicle ? `गाडी: ${vehicle}` : "",
     driver || "",
     crop || "",
-    `फरक *${qty}*`,
+    up ? `*वाढवा ${qty}*` : `*कमी करा ${qty}*`,
     already > 0 ? `आधीच भरले *${already}*` : "",
     "",
     `थेट — देवगिरी 1600 ${qty}`,
@@ -57,8 +57,7 @@ export function formatDispatchGapFooter(deltas, { withMenu = false } = {}) {
   if (!gaps.length) return "";
   const lines = ["------"];
   for (const gap of gaps) {
-    lines.push(gap > 0 ? "*रोप वाढवा*" : "*रोप कमी करा*");
-    lines.push(`फरक *${Math.abs(gap)}*`);
+    lines.push(gap > 0 ? `*वाढवा ${Math.abs(gap)}*` : `*कमी करा ${Math.abs(gap)}*`);
   }
   const sample = gaps.find((gap) => gap !== 0);
   if (sample) {

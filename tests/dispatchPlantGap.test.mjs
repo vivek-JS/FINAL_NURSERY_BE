@@ -21,7 +21,7 @@ test("order gap message tells both ways to apply the difference", () => {
     crop: "Banana · G9",
   });
   assert.match(text, /\*रोप वाढवा\*/);
-  assert.match(text, /फरक \*500\*/);
+  assert.match(text, /\*वाढवा 500\*/);
   assert.match(text, /देवगिरी 1600 500/);
   assert.match(text, /सिंभा 26\/12 500/);
   assert.match(text, /D 1529/);
@@ -29,7 +29,7 @@ test("order gap message tells both ways to apply the difference", () => {
 
   const down = formatPlantGapMessage({ delta: -50, transportId: "1530" });
   assert.match(down, /\*रोप कमी करा\*/);
-  assert.match(down, /फरक \*50\*/);
+  assert.match(down, /\*कमी करा 50\*/);
   assert.match(down, /देवगिरी 1600 50/);
   assert.match(down, /सिंभा 26\/12 50/);
 });
@@ -45,7 +45,7 @@ test("plants already loaded are taken out of the difference", () => {
     vehicle: "MH19CX4048",
     crop: "Banana · G9",
   });
-  assert.match(text, /फरक \*60\*/);
+  assert.match(text, /\*वाढवा 60\*/);
   assert.match(text, /आधीच भरले \*100\*/);
   assert.match(text, /देवगिरी 1600 60/);
   assert.match(text, /सिंभा 26\/12 60/);
@@ -54,7 +54,7 @@ test("plants already loaded are taken out of the difference", () => {
 
 test("D slip footer keeps the 1 2 3 menu for a banana vehicle", () => {
   const text = formatDispatchGapFooter([500], { withMenu: true });
-  assert.match(text, /\*रोप वाढवा\*/);
+  assert.match(text, /\*वाढवा 500\*/);
   assert.match(text, /1\) रोप कमी करणे/);
   assert.match(text, /3\) पूर्ण गाडी खाली करणे/);
 });
