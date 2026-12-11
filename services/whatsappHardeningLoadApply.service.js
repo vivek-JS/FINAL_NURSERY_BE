@@ -23,7 +23,7 @@ import { batchNumbersMatch } from "./lagwadWhatsappSlipParser.service.js";
 import {
   formatCavitySowingList,
   formatSowingChangeLine,
-  SLIP_SOWING_CHOICE_FOOTER,
+  slipChoiceFooter,
 } from "./whatsappSlipChoiceText.js";
 import Dispatch from "../models/dispatch.model.js";
 import DispatchBatch from "../models/dispatchBatch.model.js";
@@ -209,8 +209,8 @@ function slipChoicesFromRows(dispatchDoc, rows, sowingsByKey, loadedByRow) {
     .filter((row) => row.qty > 0);
 }
 
-function appendSlipFooter(reply) {
-  return [reply, SLIP_SOWING_CHOICE_FOOTER].filter(Boolean).join("\n\n");
+function appendSlipFooter(reply, { canEmpty = false } = {}) {
+  return [reply, slipChoiceFooter({ canEmpty })].filter(Boolean).join("\n\n");
 }
 
 function rowCavityName(dispatchDoc, row) {
@@ -282,7 +282,7 @@ export async function replyDispatchVarietyCrates(transportId) {
   if (slip.loaded) {
     const sowingsByKey = await linkedSowingsByVarietyForDispatch(dispatchDoc).catch(() => new Map());
     const slipChoices = slipChoicesFromRows(dispatchDoc, openSowingRows, sowingsByKey, loadedSums.byRow);
-    const reply = appendSlipFooter(slip.reply);
+    const reply = appendSlipFooter(slip.reply, { canEmpty: true });
     return {
       reply,
       dispatchId: String(dispatchDoc._id),

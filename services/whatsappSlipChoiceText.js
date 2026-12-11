@@ -6,6 +6,13 @@ import {
 } from "./hardeningWhatsappLoadParser.service.js";
 
 export const SLIP_SOWING_CHOICE_FOOTER = "1 वरील sowing ने गाडी भरा\n2 sowing बदला\n3 copy paste";
+export const SLIP_EMPTY_VEHICLE_LINE = "4 गाडी खाली करणे";
+
+export function slipChoiceFooter({ canEmpty = false } = {}) {
+  return canEmpty
+    ? `${SLIP_SOWING_CHOICE_FOOTER}\n${SLIP_EMPTY_VEHICLE_LINE}`
+    : SLIP_SOWING_CHOICE_FOOTER;
+}
 
 export const SOWING_CHANGE_FORMAT = "26/11 1000  06/12 4000";
 export const SOWING_PICK_NUMBERS = "1 5 4 13";

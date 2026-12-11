@@ -18,6 +18,7 @@ import {
   parseDispatchCratesQuery,
   transportIdFromCrateSlip,
   parseLoadedMenuChoice,
+  wantsVehicleEmpty,
   parseStockListQuery,
   parseSowingPickReply,
   isCupSowingName,
@@ -351,6 +352,8 @@ test("loaded vehicle slip and menu choices", () => {
   assert.match(formatLoadedVehicleReply({ transportId: "1215", mode: "photo", total: 100, groups: [] }), /फोटो सेव्ह झाला/);
   assert.equal(parseLoadedMenuChoice("2"), 2);
   assert.equal(parseLoadedMenuChoice("1 500"), null);
+  assert.equal(wantsVehicleEmpty("गाडी खाली करा"), true);
+  assert.equal(wantsVehicleEmpty("3"), false);
 });
 
 test("RB मिक्स is the shed batch RB Mix, with the plants in front", () => {

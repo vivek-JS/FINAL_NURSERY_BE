@@ -59,6 +59,29 @@ export async function syncOrderVehicleLoadedFlag({ session, orderId, dispatchDoc
   };
 }
 
+/** A sowing load takes these plants off the order. The return adds the same number back. */
+export async function reduceOrderRemainingOnShedLoad({
+  session,
+  orderId,
+  plants,
+  performedBy,
+}) {
+  const qty = Math.floor(Number(plants) || 0);
+  if (!orderId || qty < 1) return null;
+  const order = await Order.findById(orderId).session(session);
+  if (!order) return null;
+  const next = orderRemainingPlantsValue(order) - qty;
+  await updateOrderWithLedgerSync({
+    orderId,
+    existingDoc: order,
+    session,
+    userId: performedBy,
+    contextLabel: "sow_batch_vehicle_load",
+    updateOperation: { $set: { remainingPlants: next } },
+  });
+  return { remainingPlants: next };
+}
+
 /** Sync the vehicleLoaded flag for every order on a vehicle. */
 export async function syncAllOrdersVehicleLoadedFlag({ session, dispatchDoc }) {
   const ids = [

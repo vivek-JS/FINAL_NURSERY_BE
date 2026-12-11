@@ -8,6 +8,7 @@ import {
   formatSlipFillPaste,
   formatVarietyChangeAsk,
   slipChoiceVarieties,
+  slipChoiceFooter,
   SLIP_SOWING_CHOICE_FOOTER,
 } from "../services/whatsappSlipChoiceText.js";
 
@@ -45,6 +46,7 @@ test("two varieties are asked before the sowing list", () => {
     SLIP_SOWING_CHOICE_FOOTER,
     "1 वरील sowing ने गाडी भरा\n2 sowing बदला\n3 copy paste"
   );
+  assert.match(slipChoiceFooter({ canEmpty: true }), /4 गाडी खाली करणे/);
 });
 
 test("sowing list is cavity-wise, numbered, and a single banana format sits at the bottom", () => {

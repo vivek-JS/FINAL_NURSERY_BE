@@ -868,6 +868,11 @@ export function parseLoadedMenuChoice(text) {
   return match ? Number(match[1]) : null;
 }
 
+/** "गाडी खाली करा" / "खाली करणे" empties whatever is already on the vehicle. */
+export function wantsVehicleEmpty(text) {
+  return /खाली\s*कर/.test(clean(String(text || "")));
+}
+
 const PLANT_WORDS = [
   ["केळी", "केळ", "केली", "केला", "banana", "banan", "keli", "kela"],
   ["टरबूज", "टरबुज", "तरबूज", "तर्बूज", "कलिंगड", "watermelon", "tarbooj", "tarbuj", "tarbuja"],

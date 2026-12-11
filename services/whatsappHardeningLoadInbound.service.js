@@ -18,6 +18,7 @@ import {
   splitSowingMenuReply,
   stripUnlinkedEntryPrefix,
   transportIdFromCrateSlip,
+  wantsVehicleEmpty,
 } from "./hardeningWhatsappLoadParser.service.js";
 import {
   applyCrateFollowLoad,
@@ -325,7 +326,8 @@ export async function handleHardeningLoadInboundMessage(msg) {
 
   // "1" / "2" on the गाडी भरा slip must keep that choice, even if the slip is quoted.
   const keepSlipChoice =
-    (text === "1" || text === "2" || text === "3") && getSession(chatJid)?.type === "hardening_slip_choice";
+    (text === "1" || text === "2" || text === "3" || text === "4" || wantsVehicleEmpty(text)) &&
+    getSession(chatJid)?.type === "hardening_slip_choice";
   if (!keepSlipChoice) {
     // A quoted / tagged dispatch message selects that vehicle only.
     pinQuotedSlip(msg);
@@ -638,7 +640,7 @@ async function handleLoadedMenuText(msg, session, text) {
     return { handled: true, reason: "loaded_reduce" };
   }
 
-  const choice = parseLoadedMenuChoice(text);
+  const choice = wantsVehicleEmpty(text) ? 3 : parseLoadedMenuChoice(text);
   if (choice === 1) {
     const slip = await loadedVehicleSlip(session.transportId, "menu");
     setSession(chatJid, {
@@ -926,6 +928,20 @@ async function handleSessionReply(msg, session, text) {
   }
 
   if (session.type === "hardening_slip_choice") {
+    if (text === "4" || wantsVehicleEmpty(text)) {
+      try {
+        const emptied = await emptyLoadedVehicle(session.transportId);
+        setSession(chatJid, {
+          type: "hardening_crate_follow",
+          transportId: session.transportId,
+          dispatchId: session.dispatchId,
+        });
+        await replyChat(msg, emptied.reply);
+      } catch (err) {
+        await replyChat(msg, `❌ ${err?.message || err}`);
+      }
+      return { handled: true, reason: "slip_choice_empty" };
+    }
     if (text !== "1" && text !== "2" && text !== "3") {
       await replyChat(msg, SLIP_SOWING_CHOICE_FOOTER);
       return { handled: true, reason: "slip_choice_need_number" };

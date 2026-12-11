@@ -42,6 +42,7 @@ import {
 } from "./secondarySowReadyDispatch.service.js";
 import {
   finalizeOrderOnShedLineLoaded,
+  reduceOrderRemainingOnShedLoad,
   schedulePostShedLoadAlerts,
   schedulePendingDispatchWhatsAppForVehicle,
   syncOrderVehicleLoadedFlag,
@@ -1763,6 +1764,12 @@ export async function executeSowBatchVehicleLoad({
         }
         orderLoadedList.push(loaded);
       }
+      await reduceOrderRemainingOnShedLoad({
+        session,
+        orderId: oid,
+        plants: plantsLoaded,
+        performedBy,
+      });
       const fr = await finalizeOrderOnShedLineLoaded({
         session,
         orderId: oid,
