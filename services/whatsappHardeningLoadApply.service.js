@@ -253,23 +253,11 @@ function labelSowing(batch) {
   return date || batch.requestNumber || batch.batchId || "sowing";
 }
 
-async function plantRowsForDispatch(dispatchDoc) {
-  const rows = dispatchDoc.plantsDetails || [];
-  const plantIds = [...new Set(rows.map((r) => String(r.plantId || "")).filter(Boolean))];
-  const plants = plantIds.length
-    ? await PlantCms.find({ _id: { $in: plantIds } })
-        .select("name sowingAllowed subtypes._id subtypes.name")
-        .lean()
-    : [];
-  const byId = new Map(plants.map((p) => [String(p._id), p]));
-  const orderDetails = dispatchDoc.orderDispatchDetails || [];
-  const orderIds = orderDetails.map((o) => o.orderId).filter(Boolean);
-  const orderDocs = orderIds.length
-    ? await Order.find({ _id: { $in: orderIds } }).select("orderId").lean()
-    : [];
-  const orderCodeById = new Map(orderDocs.map((o) => [String(o._id), o.orderId]));
+function plantRowsFromDoc(dispatchDoc, plantsById, orderCodeById) {
+  const rows = dispatchDoc?.plantsDetails || [];
+  const orderDetails = dispatchDoc?.orderDispatchDetails || [];
   return rows.map((p, plantRowIndex) => {
-    const cms = byId.get(String(p.plantId || ""));
+    const cms = plantsById.get(String(p.plantId || ""));
     const st = (cms?.subtypes || []).find((x) => String(x._id) === String(p.subTypeId));
     const linkedOrder =
       orderDetails.find((o) => String(o.plantRowIndex) === String(plantRowIndex)) ||
@@ -290,6 +278,45 @@ async function plantRowsForDispatch(dispatchDoc) {
       publicOrderCode: orderCodeById.get(orderObjectId) || "",
     };
   });
+}
+
+/** One plant lookup and one order lookup for every vehicle in a scan. */
+async function plantRowsForDispatches(dispatchDocs) {
+  const docs = dispatchDocs || [];
+  const plantIds = new Set();
+  const orderIds = new Set();
+  for (const doc of docs) {
+    for (const row of doc?.plantsDetails || []) {
+      const id = String(row?.plantId || "");
+      if (mongoose.isValidObjectId(id)) plantIds.add(id);
+    }
+    for (const detail of doc?.orderDispatchDetails || []) {
+      const id = String(detail?.orderId || "");
+      if (mongoose.isValidObjectId(id)) orderIds.add(id);
+    }
+  }
+  const [plants, orders] = await Promise.all([
+    plantIds.size
+      ? PlantCms.find({ _id: { $in: [...plantIds] } })
+          .select("name sowingAllowed subtypes._id subtypes.name")
+          .lean()
+      : [],
+    orderIds.size
+      ? Order.find({ _id: { $in: [...orderIds] } }).select("orderId").lean()
+      : [],
+  ]);
+  const plantsById = new Map(plants.map((plant) => [String(plant._id), plant]));
+  const orderCodeById = new Map(orders.map((order) => [String(order._id), order.orderId]));
+  const byDispatch = new Map();
+  for (const doc of docs) {
+    byDispatch.set(String(doc?._id || ""), plantRowsFromDoc(doc, plantsById, orderCodeById));
+  }
+  return byDispatch;
+}
+
+async function plantRowsForDispatch(dispatchDoc) {
+  const rows = await plantRowsForDispatches([dispatchDoc]);
+  return rows.get(String(dispatchDoc?._id || "")) || [];
 }
 
 function slipChoicesFromRows(dispatchDoc, rows, sowingsByKey, loadedByRow) {
@@ -356,9 +383,11 @@ export async function replyDispatchVarietyCrates(transportId) {
         .lean()
     : [];
   const byId = new Map(plants.map((p) => [String(p._id), p]));
-  const plantRows = await plantRowsForDispatch(dispatchDoc);
-  const loadedSums = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
-  const slip = await loadedVehicleSlip(String(dispatchDoc.transportId || id), "menu");
+  const [plantRows, loadedSums, slip] = await Promise.all([
+    plantRowsForDispatch(dispatchDoc),
+    sumPlantsLoadedOnDispatch(dispatchDoc._id),
+    loadedVehicleSlip(String(dispatchDoc.transportId || id), "menu"),
+  ]);
   const openSowingRows = plantRows.filter((row) => {
     if (!row.sowingAllowed) return false;
     const need = plantsOnDetail(dispatchDoc, row);
@@ -676,7 +705,7 @@ function fullCratePlantCount(dispatchDoc, row) {
 }
 
 /** "1 19 krate + 106" is variety 1, 19 full crates plus 106 loose plants. */
-async function applyCrateAndLooseLoad({ dispatchDoc, openRows, line }) {
+async function applyCrateAndLooseLoad({ dispatchDoc, openRows, line, sowOptionCache }) {
   const index = Number(line.varietyIndex) || (openRows.length === 1 ? 1 : 0);
   const row = openRows[index - 1];
   if (!row) {
@@ -695,7 +724,10 @@ async function applyCrateAndLooseLoad({ dispatchDoc, openRows, line }) {
   }
   let options;
   try {
-    options = await listSowBatchOptionsForDispatch(dispatchDoc._id, row.plantRowIndex);
+    const cached = sowOptionCache?.get(row.plantRowIndex);
+    if (cached instanceof Error) throw cached;
+    options =
+      cached || (await listSowBatchOptionsForDispatch(dispatchDoc._id, row.plantRowIndex));
   } catch (err) {
     return `❌ ${lineLabel(row, line)} — ${err?.message || err}`;
   }
@@ -719,10 +751,13 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
   const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
   if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}` };
   if (vehicleIsCancelled(dispatchDoc)) return { reply: cancelledFillReply(dispatchDoc) };
-  const plantRows = await plantRowsForDispatch(dispatchDoc);
+  const [plantRows, loadedPack] = await Promise.all([
+    plantRowsForDispatch(dispatchDoc),
+    collectLoadedOutwardLinesForDispatch(dispatchDoc._id),
+  ]);
   const notes = [];
   let plantRowPick = null;
-  const { lines: loadedLines } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
+  const { lines: loadedLines } = loadedPack;
   const loadedByRow = new Map();
   for (const loaded of loadedLines || []) {
     const index = Number(loaded.plantRowIndex);
@@ -733,10 +768,40 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
     const loaded = loadedByRow.get(row.plantRowIndex) || 0;
     return need > 0 && need - loaded > Math.floor(need * 0.02);
   });
+  const needsSowingLookup = (lines || []).some(
+    (line) =>
+      line?.crateCount != null ||
+      line?.loosePlants != null ||
+      line?.picks?.length ||
+      !line?.batchNumber
+  );
+  const sowOptionCache = new Map();
+  if (needsSowingLookup) {
+    await Promise.all(
+      openRows
+        .filter((row) => row.sowingAllowed)
+        .map(async (row) => {
+          try {
+            sowOptionCache.set(
+              row.plantRowIndex,
+              await listSowBatchOptionsForDispatch(dispatchDoc._id, row.plantRowIndex)
+            );
+          } catch (err) {
+            sowOptionCache.set(row.plantRowIndex, err);
+          }
+        })
+    );
+  }
 
   for (const line of lines || []) {
     if (line.crateCount != null || line.loosePlants != null) {
-      const note = await applyCrateAndLooseLoad({ dispatchDoc, plantRows, openRows, line });
+      const note = await applyCrateAndLooseLoad({
+        dispatchDoc,
+        plantRows,
+        openRows,
+        line,
+        sowOptionCache,
+      });
       notes.push(note);
       continue;
     }
@@ -835,7 +900,10 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
 
     let options;
     try {
-      options = await listSowBatchOptionsForDispatch(dispatchDoc._id, row.plantRowIndex);
+      const cached = sowOptionCache.get(row.plantRowIndex);
+      if (cached instanceof Error) throw cached;
+      options =
+        cached || (await listSowBatchOptionsForDispatch(dispatchDoc._id, row.plantRowIndex));
     } catch (err) {
       notes.push(`❌ ${lineLabel(row, line)} — ${err?.message || err}`);
       continue;
@@ -1059,9 +1127,11 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
   const anyOk = notes.some((note) => note.startsWith("✅"));
   let fullyLoaded = false;
   if (anyOk) {
-    await notifyAdminsOfHardeningLoad(dispatchDoc);
     const loadedSums = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
     fullyLoaded = isVehicleLoadCompleteByRows(dispatchDoc, loadedSums);
+    void notifyAdminsOfHardeningLoad(dispatchDoc).catch((err) =>
+      console.error("[WhatsApp] admin load slip failed:", err?.message || err)
+    );
   }
   const batchNotOnVehicle =
     !anyOk && notes.some((note) => /is not on this vehicle/i.test(String(note || "")));
@@ -1113,10 +1183,39 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
   const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
   if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}`, candidates: [] };
   if (vehicleIsCancelled(dispatchDoc)) return { reply: cancelledFillReply(dispatchDoc), candidates: [] };
-  const plantRows = await plantRowsForDispatch(dispatchDoc);
-  const loadedSums = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
+  const [plantRows, loadedSums] = await Promise.all([
+    plantRowsForDispatch(dispatchDoc),
+    sumPlantsLoadedOnDispatch(dispatchDoc._id),
+  ]);
   const candidates = [];
   const shown = [];
+  const optionRows = plantRows.filter((row) => {
+    const banana =
+      isBananaPlantName(row.plantName) ||
+      isBananaPlantName(row.name) ||
+      isBananaPlantName(row.subtypeName);
+    if (banana || !row.sowingAllowed) return false;
+    const need = plantsOnDetail(dispatchDoc, row);
+    const loaded = Number(loadedSums.byRow?.get(row.plantRowIndex) || 0);
+    const plantOk = !plant || namesLooseMatch(row.plantName, plant) || namesLooseMatch(row.subtypeName, plant);
+    const varietyOk = !variety || varietyLooseMatch(row.subtypeName, variety) || varietyLooseMatch(row.plantName, variety);
+    if (!plantOk || !varietyOk) return false;
+    if (need >= 1 && need - loaded <= Math.floor(need * 0.02)) return false;
+    return need >= 1;
+  });
+  const sowOptions = new Map();
+  await Promise.all(
+    optionRows.map(async (row) => {
+      try {
+        sowOptions.set(
+          row.plantRowIndex,
+          await listSowBatchOptionsForDispatch(dispatchDoc._id, row.plantRowIndex)
+        );
+      } catch {
+        sowOptions.set(row.plantRowIndex, null);
+      }
+    })
+  );
 
   for (const row of plantRows) {
     const banana =
@@ -1136,12 +1235,8 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
       continue;
     }
     if (need < 1) continue;
-    let options;
-    try {
-      options = await listSowBatchOptionsForDispatch(dispatchDoc._id, row.plantRowIndex);
-    } catch {
-      continue;
-    }
+    const options = sowOptions.get(row.plantRowIndex);
+    if (!options) continue;
     const eligible = pickSowingsForList(row.plantName, options.batches || []);
     eligible.sort(compareSowingList);
     for (const batch of eligible) {
@@ -1549,9 +1644,11 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
   }
   let fullyLoaded = false;
   if (notes.some((note) => note.startsWith("✅"))) {
-    await notifyAdminsOfHardeningLoad(dispatchDoc);
     const afterSums = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
     fullyLoaded = isVehicleLoadCompleteByRows(dispatchDoc, afterSums);
+    void notifyAdminsOfHardeningLoad(dispatchDoc).catch((err) =>
+      console.error("[WhatsApp] admin load slip failed:", err?.message || err)
+    );
   }
   return {
     reply: loadReplyWithPhotoAsk(dispatchDoc.transportId, notes, {
@@ -1572,10 +1669,20 @@ function loadReplyWithPhotoAsk(transportId, notes, { askPhoto = true } = {}) {
   return lines.join("\n");
 }
 
-async function findBatchDocForNumber(batchNumber) {
-  const batches = await DispatchBatch.find({ isActive: { $ne: false } })
-    .select("_id batchNumber plantCmsId plantSubtypeId")
+let batchCatalog = { at: 0, rows: [] };
+
+/** Batch names rarely change. Reuse them so every shed line does not scan the collection. */
+async function activeBatchCatalog() {
+  if (batchCatalog.rows.length && Date.now() - batchCatalog.at < 15000) return batchCatalog.rows;
+  const rows = await DispatchBatch.find({ isActive: { $ne: false } })
+    .select("_id batchNumber plantCmsId plantSubtypeId secondaryPlantReadyDays")
     .lean();
+  batchCatalog = { at: Date.now(), rows };
+  return rows;
+}
+
+async function findBatchDocForNumber(batchNumber) {
+  const batches = await activeBatchCatalog();
   const matches = batches.filter((batch) => batchNumbersMatch(batch.batchNumber, batchNumber));
   if (!matches.length) return { ok: false, note: `Batch not found: ${batchNumber}` };
   if (matches.length > 1) return { ok: false, note: `Multiple batches match ${batchNumber}` };
@@ -1650,10 +1757,11 @@ export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) 
     .lean();
 
   const hits = [];
+  const rowsByDispatch = await plantRowsForDispatches(dispatches);
   for (const d of dispatches) {
     const hasPlant = (d.plantsDetails || []).some((p) => String(p.plantId || "") === plantId);
     if (!hasPlant) continue;
-    const plantRows = await plantRowsForDispatch(d);
+    const plantRows = rowsByDispatch.get(String(d._id)) || [];
     const rows = plantRowsMatchingBatch(plantRows, batch);
     if (!rows.length) continue;
     const loadedByRow = loadedByRowFromDispatch(d);
@@ -1734,8 +1842,7 @@ export async function findDispatchesMatchingVarietyQtyExact({
   const want = Math.max(0, Math.floor(Number(qty) || 0));
   if ((!variety && !plant) || want < 1) return { ok: false, note: "Need variety + qty", hits: [] };
   const dates = [...new Set((dateIsos || []).map((d) => String(d || "").slice(0, 10)).filter(Boolean))];
-  const dateKeySets = [];
-  for (const dateIso of dates) dateKeySets.push(await sowingKeysOnDate(dateIso));
+  const dateKeySets = await Promise.all(dates.map((dateIso) => sowingKeysOnDate(dateIso)));
   const since = new Date("2026-12-02T00:00:00+05:30");
 
   const dispatches = await Dispatch.find({
@@ -1749,8 +1856,9 @@ export async function findDispatchesMatchingVarietyQtyExact({
   const hits = [];
   let sawVariety = false;
   let dateOnVariety = false;
+  const rowsByDispatch = await plantRowsForDispatches(dispatches);
   for (const d of dispatches) {
-    const plantRows = await plantRowsForDispatch(d);
+    const plantRows = rowsByDispatch.get(String(d._id)) || [];
     if (!plantRows.length) continue;
     const loadedByRow = loadedByRowFromDispatch(d);
     for (const row of plantRows) {
@@ -1810,8 +1918,9 @@ export async function listRemainingDispatchesForDay({ dayIso }) {
     .lean();
 
   const rows = [];
+  const rowsByDispatch = await plantRowsForDispatches(dispatches);
   for (const d of dispatches) {
-    const plantRows = await plantRowsForDispatch(d);
+    const plantRows = rowsByDispatch.get(String(d._id)) || [];
     const loadedByRow = loadedByRowFromDispatch(d);
     const crops = [];
     let totalRemaining = 0;
@@ -2402,10 +2511,7 @@ export function allocateShedInwardQty(inwards, qty) {
  */
 async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
   // Match RB_1601 / RB 1601 / rb-1601 / 1601 (default RB) case-insensitively.
-  const batches = await DispatchBatch.find({ isActive: { $ne: false } })
-    .select("_id batchNumber")
-    .sort({ createdAt: -1 })
-    .lean();
+  const batches = await activeBatchCatalog();
   const matched = batches.filter((b) => batchNumbersMatch(b.batchNumber, line.batchNumber));
   if (!matched.length) {
     return {
@@ -2484,10 +2590,7 @@ async function applyBananaOrShedLoad({ dispatchDoc, row, line }) {
     };
   }
 
-  const batchMeta = await DispatchBatch.findById(batchId)
-    .select("secondaryPlantReadyDays")
-    .lean();
-  const secDays = Number(batchMeta?.secondaryPlantReadyDays) || 0;
+  const secDays = Number(matched[0].secondaryPlantReadyDays) || 0;
   const todayStart = moment().startOf("day");
   const inwards = (po.secondaryInward || [])
     .map((si) => {
