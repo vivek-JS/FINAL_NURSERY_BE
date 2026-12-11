@@ -1514,16 +1514,17 @@ export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) 
 }
 
 /**
- * Undated "Pandurang 270" matches only when the vehicle still needs that exact qty.
- * "impact 26/11 2400" matches any open vehicle that can take 2400, when that sowing date exists.
+ * The typed quantity must be what that vehicle still needs.
+ * A date only keeps the match when that sowing exists. 2,100 does not match 1,270.
  */
 export function varietyQtyMatchesVehicle({ remaining, need, want, dated = false, hasDateSowing = false } = {}) {
   const left = Math.max(0, Math.floor(Number(remaining) || 0));
   const full = Math.max(0, Math.floor(Number(need) || 0));
   const qty = Math.max(0, Math.floor(Number(want) || 0));
   if (full < 1 || qty < 1 || left <= Math.floor(full * 0.02)) return false;
-  if (dated) return hasDateSowing && left >= qty;
-  return left === qty || full === qty;
+  if (left !== qty && full !== qty) return false;
+  if (dated) return hasDateSowing;
+  return true;
 }
 
 async function sowingKeysOnDate(dateIso) {
@@ -1557,8 +1558,8 @@ async function sowingKeysOnDate(dateIso) {
 
 /**
  * Find open dispatches (created on/after 2 Dec 2026) for a variety.
- * No date: remaining or full need must equal `qty`.
- * With dates: any vehicle that still needs at least `qty`, if each sowing date exists.
+ * Remaining or full need must equal `qty`.
+ * With a date, that sowing must also exist. A bigger remaining quantity does not match.
  */
 export async function findDispatchesMatchingVarietyQtyExact({
   plant = "",

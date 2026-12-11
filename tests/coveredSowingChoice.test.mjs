@@ -112,21 +112,17 @@ test("a short sowing still takes the full increase and goes minus", () => {
   ]);
 });
 
-test("impact 26/11 2400 matches any open vehicle that can take it", () => {
+test("W-46 28/11 1270 matches only the vehicle that still needs 1270", () => {
   assert.equal(
-    varietyQtyMatchesVehicle({ remaining: 18142, need: 18142, want: 2400, dated: true, hasDateSowing: true }),
+    varietyQtyMatchesVehicle({ remaining: 1270, need: 1270, want: 1270, dated: true, hasDateSowing: true }),
     true
   );
   assert.equal(
-    varietyQtyMatchesVehicle({ remaining: 18142, need: 18142, want: 2400, dated: true, hasDateSowing: false }),
+    varietyQtyMatchesVehicle({ remaining: 2100, need: 2100, want: 1270, dated: true, hasDateSowing: true }),
     false
   );
   assert.equal(
-    varietyQtyMatchesVehicle({ remaining: 1000, need: 1000, want: 2400, dated: true, hasDateSowing: true }),
-    false
-  );
-  assert.equal(
-    varietyQtyMatchesVehicle({ remaining: 18142, need: 18142, want: 2400, dated: false }),
+    varietyQtyMatchesVehicle({ remaining: 1270, need: 1270, want: 1270, dated: true, hasDateSowing: false }),
     false
   );
   assert.equal(
