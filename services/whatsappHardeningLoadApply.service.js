@@ -34,6 +34,7 @@ import {
   consumeNegativePlantGap,
   consumePositivePlantGap,
   formatDispatchGapFooter,
+  openPlantGap,
   pendingDeltasOnDispatch,
 } from "./dispatchPlantGap.service.js";
 import PlantOutward from "../models/plantOutward.model.js";
@@ -1889,7 +1890,7 @@ function pendingGapForRow(dispatchDoc, row) {
   const linked =
     (orderId && details.find((item) => String(item?.orderId || "") === orderId)) ||
     details[row?.plantRowIndex];
-  return Math.floor(Number(linked?.pendingPlantDelta) || 0);
+  return openPlantGap(linked);
 }
 
 /**
@@ -1914,7 +1915,7 @@ export async function findDispatchesMatchingPendingGap({
   const dispatches = await Dispatch.find({
     isDeleted: { $ne: true },
     transportStatus: { $in: ["PENDING", "IN_TRANSIT", "LOADED"] },
-    "orderDispatchDetails.pendingPlantDelta": want,
+    "orderDispatchDetails.pendingPlantDelta": { $gt: 0 },
     createdAt: { $gte: since },
   })
     .select("transportId transportStatus plantsDetails orderDispatchDetails createdAt")

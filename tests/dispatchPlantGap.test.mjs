@@ -4,6 +4,7 @@ import {
   applyPlantCountDelta,
   formatDispatchGapFooter,
   formatPlantGapMessage,
+  openPlantGap,
 } from "../services/dispatchPlantGap.service.js";
 import { incompleteVarietyLoadError } from "../services/whatsappHardeningLoadApply.service.js";
 
@@ -25,6 +26,24 @@ test("order gap message tells both ways to apply the difference", () => {
   const down = formatPlantGapMessage({ delta: -500, transportId: "1529" });
   assert.match(down, /\*रोप कमी करा\*/);
   assert.match(down, /फरक \*500\*/);
+});
+
+test("plants already loaded are taken out of the difference", () => {
+  assert.equal(openPlantGap({ pendingPlantDelta: 160, shedLoadedQuantity: 100 }), 60);
+  assert.equal(openPlantGap({ pendingPlantDelta: 160, shedLoadedQuantity: 0 }), 160);
+  assert.equal(openPlantGap({ pendingPlantDelta: 160, shedLoadedQuantity: 200 }), 0);
+  const text = formatPlantGapMessage({
+    delta: 60,
+    loaded: 100,
+    transportId: "1530",
+    vehicle: "MH19CX4048",
+    crop: "Banana · G9",
+  });
+  assert.match(text, /फरक \*60\*/);
+  assert.match(text, /आधीच भरले \*100\*/);
+  assert.match(text, /देवगिरी 1600 60/);
+  assert.match(text, /सिंभा 26\/12 60/);
+  assert.doesNotMatch(text, /500/);
 });
 
 test("D slip footer keeps the 1 2 3 menu for a banana vehicle", () => {

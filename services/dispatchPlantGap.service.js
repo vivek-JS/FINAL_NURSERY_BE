@@ -9,8 +9,17 @@ import { alertAdmins } from "./whatsappAlertService.js";
 
 const OPEN_STATUSES = ["PENDING", "LOADED", "IN_TRANSIT"];
 
+/** Plants still to add or remove. Already loaded plants are not part of an increase. */
+export function openPlantGap(detail) {
+  const pending = Math.floor(Number(detail?.pendingPlantDelta) || 0);
+  const loaded = Math.max(0, Math.floor(Number(detail?.shedLoadedQuantity) || 0));
+  if (pending > 0) return Math.max(0, pending - loaded);
+  return pending;
+}
+
 export function formatPlantGapMessage({
   delta,
+  loaded = 0,
   transportId,
   vehicle = "",
   driver = "",
@@ -19,16 +28,19 @@ export function formatPlantGapMessage({
   const gap = Math.floor(Number(delta) || 0);
   if (!gap) return "";
   const up = gap > 0;
+  const qty = Math.abs(gap);
+  const already = Math.max(0, Math.floor(Number(loaded) || 0));
   const lines = [
     up ? "*रोप वाढवा*" : "*रोप कमी करा*",
     transportId ? `TID ${transportId}` : "",
     vehicle ? `गाडी: ${vehicle}` : "",
     driver || "",
     crop || "",
-    `फरक *${Math.abs(gap)}*`,
+    `फरक *${qty}*`,
+    already > 0 ? `आधीच भरले *${already}*` : "",
     "",
-    up ? "थेट — देवगिरी 1600 500" : "D पाठवून 1",
-    up ? "किंवा — सिंभा 26/12 500" : "",
+    up ? `थेट — देवगिरी 1600 ${qty}` : "D पाठवून 1",
+    up ? `किंवा — सिंभा 26/12 ${qty}` : "",
     "",
     `किंवा D ${transportId || ""}`.trim(),
     "1) रोप कमी करणे",
@@ -47,9 +59,10 @@ export function formatDispatchGapFooter(deltas, { withMenu = false } = {}) {
     lines.push(gap > 0 ? "*रोप वाढवा*" : "*रोप कमी करा*");
     lines.push(`फरक *${Math.abs(gap)}*`);
   }
-  if (gaps.some((gap) => gap > 0)) {
-    lines.push("थेट — देवगिरी 1600 500");
-    lines.push("किंवा — सिंभा 26/12 500");
+  const increase = gaps.find((gap) => gap > 0);
+  if (increase) {
+    lines.push(`थेट — देवगिरी 1600 ${increase}`);
+    lines.push(`किंवा — सिंभा 26/12 ${increase}`);
   }
   if (withMenu) {
     lines.push("");
@@ -62,7 +75,7 @@ export function formatDispatchGapFooter(deltas, { withMenu = false } = {}) {
 
 export function pendingDeltasOnDispatch(dispatchDoc) {
   return (dispatchDoc?.orderDispatchDetails || [])
-    .map((row) => Math.floor(Number(row?.pendingPlantDelta) || 0))
+    .map((row) => openPlantGap(row))
     .filter((n) => n !== 0);
 }
 
@@ -183,11 +196,12 @@ export async function consumePositivePlantGap(dispatchDoc, row, line) {
   if (asked < 1 || index < 0) return false;
   const detail = dispatchDoc.orderDispatchDetails[index];
   const pending = Math.floor(Number(detail?.pendingPlantDelta) || 0);
-  if (pending < 1 || pending !== asked) return false;
+  const open = openPlantGap(detail);
+  if (open < 1 || open !== asked) return false;
   const plant = (dispatchDoc.plantsDetails || [])[Number(row.plantRowIndex)];
-  if (plant) applyPlantCountDelta(plant, pending);
-  detail.dispatchQuantity = Math.max(0, (Number(detail.dispatchQuantity) || 0) + pending);
-  detail.pendingPlantDelta = 0;
+  if (plant) applyPlantCountDelta(plant, open);
+  detail.dispatchQuantity = Math.max(0, (Number(detail.dispatchQuantity) || 0) + open);
+  detail.pendingPlantDelta = Math.max(0, pending - open);
   dispatchDoc.markModified?.("plantsDetails");
   dispatchDoc.markModified?.("orderDispatchDetails");
   await dispatchDoc.save();
@@ -237,7 +251,9 @@ export async function notifyOpenDispatchesOfPlantGap({ orderId, delta }) {
     detail.pendingPlantDelta = Math.floor(Number(detail.pendingPlantDelta) || 0) + gap;
     dispatchDoc.markModified("orderDispatchDetails");
     await dispatchDoc.save();
-    if (!detail.pendingPlantDelta) continue;
+    const loaded = Math.max(0, Math.floor(Number(detail.shedLoadedQuantity) || 0));
+    const open = openPlantGap(detail);
+    if (!open) continue;
     const driverName = String(dispatchDoc.driverName || "").trim();
     const driverMobile = String(dispatchDoc.driverMobile || "").trim();
     const driver =
@@ -245,7 +261,8 @@ export async function notifyOpenDispatchesOfPlantGap({ orderId, delta }) {
         ? `${driverName} (${driverMobile})`
         : driverName || driverMobile;
     const message = formatPlantGapMessage({
-      delta: detail.pendingPlantDelta,
+      delta: open,
+      loaded,
       transportId: dispatchDoc.transportId,
       vehicle: dispatchDoc.vehicleNumber || dispatchDoc.vehicleName || "",
       driver,
