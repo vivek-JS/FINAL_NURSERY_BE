@@ -1433,12 +1433,6 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         (d) => String(d.orderId) === oidStr
       );
       const shedLoaded = Math.max(0, Number(existingLine?.shedLoadedQuantity) || 0);
-      if (newQty < shedLoaded) {
-        throw new AppError(
-          `Cannot reduce dispatch quantity below ${shedLoaded} plants already loaded from shed for order ${order.orderId}`,
-          400
-        );
-      }
 
       const newRemaining = currentRemaining - delta;
       let newStatus = orderStatusFromRemaining(order, newRemaining);
