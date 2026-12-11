@@ -1430,33 +1430,97 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       let newRemaining = currentRemaining - delta;
       let nextBooked = null;
       let nextAdditional = null;
+      let droppedDispatchIds = [];
 
       if (requestedTotal != null) {
-        const elsewhere = (order.dispatchHistory || []).reduce((sum, h) => {
-          if (!h?.dispatchId || String(h.dispatchId) === String(dispatchOid)) return sum;
-          return sum + Math.max(0, Number(h.quantity) || 0);
-        }, 0);
-        const target = Math.max(requestedTotal, newQty + elsewhere);
+        if (newQty > requestedTotal) {
+          throw new AppError(
+            `Dispatch quantity ${newQty} is above order total ${requestedTotal} for order ${order.orderId}. Nothing was saved.`,
+            400
+          );
+        }
+        const otherDispatches = await Dispatch.find({
+          _id: { $ne: dispatchOid },
+          orderIds: order._id,
+        }).session(session);
+        let excess = newQty - requestedTotal;
+        const otherLegs = otherDispatches.map((other) => {
+          const row = (other.orderDispatchDetails || []).find(
+            (d) => String(d.orderId) === oidStr
+          );
+          const qty = Math.max(0, Number(row?.dispatchQuantity) || 0);
+          excess += qty;
+          return {
+            other,
+            qty,
+            loaded: Math.max(0, Number(row?.shedLoadedQuantity) || 0),
+          };
+        });
+        otherLegs.sort((a, b) => a.loaded - b.loaded || a.qty - b.qty);
+        for (const leg of otherLegs) {
+          if (excess <= 0) break;
+          const free = leg.qty - leg.loaded;
+          if (free <= 0) continue;
+          const cut = Math.min(free, excess);
+          const nextQty = leg.qty - cut;
+          excess -= cut;
+          if (nextQty <= 0) {
+            const stillThere = (leg.other.orderIds || []).some((id) => String(id) !== oidStr);
+            if (!stillThere) {
+              await Dispatch.deleteOne({ _id: leg.other._id }).session(session);
+            } else {
+              await Dispatch.updateOne(
+                { _id: leg.other._id },
+                {
+                  $pull: {
+                    orderIds: order._id,
+                    orderDispatchDetails: { orderId: order._id },
+                  },
+                },
+                { session }
+              );
+            }
+            droppedDispatchIds.push(String(leg.other._id));
+          } else {
+            const updatedOther = await Dispatch.updateOne(
+              { _id: leg.other._id, "orderDispatchDetails.orderId": order._id },
+              { $set: { "orderDispatchDetails.$.dispatchQuantity": nextQty } },
+              { session }
+            );
+            if (!updatedOther.modifiedCount) {
+              throw new AppError(
+                `Could not reduce order ${order.orderId} on the other vehicle. Nothing was saved.`,
+                500
+              );
+            }
+          }
+        }
+        if (excess > 0) {
+          throw new AppError(
+            `Cannot set order ${order.orderId} total to ${requestedTotal}. ${excess} plants are already loaded on another vehicle.`,
+            400
+          );
+        }
         let booked = Math.max(0, Number(order.numberOfPlants) || 0);
         let extra = Math.max(0, Number(order.additionalPlants) || 0);
         const current = booked + extra;
-        if (target < current) {
-          const cut = current - target;
+        if (requestedTotal < current) {
+          const cut = current - requestedTotal;
           const fromExtra = Math.min(extra, cut);
           extra -= fromExtra;
           booked = Math.max(0, booked - (cut - fromExtra));
-        } else if (target > current) {
-          extra += target - current;
+        } else if (requestedTotal > current) {
+          extra += requestedTotal - current;
         }
         if (booked + extra !== requestedTotal) {
           throw new AppError(
-            `Cannot set order ${order.orderId} total to ${requestedTotal} while ${elsewhere} plants are still on other vehicles`,
-            400
+            `Order total did not reach ${requestedTotal} for order ${order.orderId}. Nothing was saved.`,
+            500
           );
         }
         nextBooked = booked;
         nextAdditional = extra;
-        newRemaining = booked + extra - (newQty + elsewhere);
+        newRemaining = requestedTotal - newQty;
       } else {
         const maxNewQty = oldQty + currentRemaining + dispatchExtraQtyForRequest(req);
         if (newQty > maxNewQty) {
@@ -1492,7 +1556,10 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       });
       newStatus = agriDcGuard.orderStatus;
 
-      const nextHist = (order.dispatchHistory || []).map((h) => {
+      const nextHist = (order.dispatchHistory || []).filter((h) => {
+        const id = String(h?.dispatchId || "");
+        return !id || !droppedDispatchIds.includes(id);
+      }).map((h) => {
         const plain = h?.toObject ? h.toObject() : { ...h };
         if (String(plain.dispatchId) !== String(dispatchOid)) return plain;
         const inv =
