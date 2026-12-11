@@ -6,6 +6,7 @@ import { BufferJSON, initAuthCreds, proto } from "baileys";
 import WhatsAppSessionKey from "../../models/whatsappSessionKey.model.js";
 
 const CREDS_KEY = "creds";
+const CURSOR_KEY = "inbound-cursor";
 
 const docId = (sessionId, key) => `${sessionId}:${key}`;
 const encode = (value) => JSON.stringify(value, BufferJSON.replacer);
@@ -25,6 +26,32 @@ async function readCreds(sessionId) {
 export async function hasStoredWhatsAppSession(sessionId) {
   const creds = await readCreds(sessionId);
   return Boolean(creds?.me?.id);
+}
+
+/** Last inbound message we already handled, so a reconnect does not replay the chat. */
+export async function readInboundCursor(sessionId) {
+  const doc = await WhatsAppSessionKey.findById(docId(sessionId, CURSOR_KEY)).select("data").lean();
+  if (!doc?.data) return null;
+  try {
+    const parsed = JSON.parse(doc.data);
+    const ts = Number(parsed?.ts);
+    const ids = Array.isArray(parsed?.ids) ? parsed.ids.map(String).filter(Boolean).slice(-200) : [];
+    if (!Number.isFinite(ts) || ts <= 0) return null;
+    return { ts, ids };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveInboundCursor(sessionId, cursor) {
+  const ts = Number(cursor?.ts) || 0;
+  if (!sessionId || ts <= 0) return;
+  const ids = (Array.isArray(cursor?.ids) ? cursor.ids : []).map(String).filter(Boolean).slice(-200);
+  await WhatsAppSessionKey.updateOne(
+    { _id: docId(sessionId, CURSOR_KEY) },
+    { $set: { sessionId, data: JSON.stringify({ ts, ids }) } },
+    { upsert: true }
+  );
 }
 
 export async function clearWhatsAppSession(sessionId) {

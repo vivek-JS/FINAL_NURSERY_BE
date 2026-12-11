@@ -16,9 +16,12 @@ import makeWASocket, {
   jidDecode,
   makeCacheableSignalKeyStore,
 } from "baileys";
+import { messageTimestampMs, selectCatchUpMessages } from "./catchUpMessages.js";
 import {
   clearWhatsAppSession,
   hasStoredWhatsAppSession,
+  readInboundCursor,
+  saveInboundCursor,
   useMongoAuthState,
 } from "./mongoAuthState.js";
 /** Group JIDs whose messages we decrypt & route (sowing group + approved load groups). */
@@ -161,6 +164,42 @@ function printQrToTerminal(qr) {
     .catch(() => {});
 }
 
+/** Last message already read. Append after a disconnect starts from here. */
+let inboundCursor = { ts: 0, ids: [] };
+let seenInboundIds = new Set();
+let cursorWrite = Promise.resolve();
+
+function rememberInbound(message) {
+  const id = String(message?.key?.id || "");
+  const ts = messageTimestampMs(message);
+  if (ts > inboundCursor.ts) inboundCursor.ts = ts;
+  if (id && !seenInboundIds.has(id)) {
+    seenInboundIds.add(id);
+    inboundCursor.ids.push(id);
+    if (inboundCursor.ids.length > 200) {
+      const dropped = inboundCursor.ids.splice(0, inboundCursor.ids.length - 200);
+      for (const old of dropped) seenInboundIds.delete(old);
+    }
+  }
+  const snapshot = { ts: inboundCursor.ts, ids: inboundCursor.ids.slice() };
+  const sessionId = getWhatsAppSessionId();
+  cursorWrite = cursorWrite
+    .then(() => saveInboundCursor(sessionId, snapshot))
+    .catch((err) => console.error("[WhatsApp] Saving read cursor failed:", err?.message || err));
+}
+
+async function loadInboundCursor(sessionId) {
+  if (inboundCursor.ts) return;
+  const stored = await readInboundCursor(sessionId).catch(() => null);
+  if (stored?.ts) {
+    inboundCursor = { ts: stored.ts, ids: stored.ids };
+  } else {
+    inboundCursor = { ts: Date.now(), ids: [] };
+    await saveInboundCursor(sessionId, inboundCursor).catch(() => {});
+  }
+  seenInboundIds = new Set(inboundCursor.ids);
+}
+
 function markLinked(socket) {
   const user = socket.user || {};
   state.linkedPhone = jidDecode(user.id)?.user || null;
@@ -172,6 +211,7 @@ function markLinked(socket) {
 }
 
 async function onConnectionClosed(lastDisconnect) {
+  await cursorWrite.catch(() => {});
   const code = lastDisconnect?.error?.output?.statusCode ?? null;
   const reason = lastDisconnect?.error?.message || "unknown";
   state.lastDisconnect = { code, reason, at: new Date() };
@@ -183,6 +223,8 @@ async function onConnectionClosed(lastDisconnect) {
   if (code === DisconnectReason.loggedOut || code === DisconnectReason.forbidden) {
     console.warn(`🔴 [WhatsApp] Linked device removed (${code}) — new scan required`);
     await clearWhatsAppSession(getWhatsAppSessionId()).catch(() => {});
+    inboundCursor = { ts: 0, ids: [] };
+    seenInboundIds = new Set();
     state.sessionSaved = false;
     state.linkedPhone = null;
     state.linkedName = null;
@@ -215,6 +257,7 @@ async function onConnectionClosed(lastDisconnect) {
 
 async function openSocket() {
   const sessionId = getWhatsAppSessionId();
+  await loadInboundCursor(sessionId);
   await pendingCredsSave;
   const { state: auth, saveCreds } = await useMongoAuthState(sessionId);
   state.sessionSaved = Boolean(auth.creds?.me?.id);
@@ -283,8 +326,20 @@ async function openSocket() {
         console.log(`[WhatsApp upsert] type=${type} jid=${rj} fromMe=${Boolean(m?.key?.fromMe)} hasMsg=${Boolean(m?.message)} sameSock=${socket === sock}`);
       }
     }
-    if (socket !== sock || type !== "notify") return;
-    for (const message of messages) waEvents.emit("message", message);
+    if (socket !== sock) return;
+    const picked = selectCatchUpMessages({
+      messages,
+      type,
+      cursorTs: inboundCursor.ts,
+      seenIds: seenInboundIds,
+    });
+    if (type === "append" && picked.length) {
+      console.log(`[WhatsApp] Reading ${picked.length} message(s) from where the connection left off`);
+    }
+    for (const message of picked) {
+      rememberInbound(message);
+      waEvents.emit("message", message);
+    }
   });
 
   socket.ev.on("messages.update", (updates) => {
