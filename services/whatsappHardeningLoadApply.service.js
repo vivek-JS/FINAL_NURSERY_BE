@@ -1303,25 +1303,67 @@ function piecesForRemainingPlants(pieces, leftPlants) {
 async function notifyAdminsOfHardeningLoad(dispatchDoc) {
   const { lines, totalPlants } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
   const plantRows = await plantRowsForDispatch(dispatchDoc);
+  const entries = await sowingEntriesByBatch(lines);
   scheduleAdminLoadWhatsApp(dispatchDoc, {
     plants: totalPlants,
-    detail: adminLoadDetail(lines, plantRows),
+    detail: adminLoadDetail(lines, plantRows, entries),
     adminsOnly: true,
   });
 }
 
-function adminLoadDetail(lines, plantRows) {
+function isGenericReadyShed(shed) {
+  const text = String(shed || "").trim();
+  return /^sow\s*ready$/i.test(text) || /^office$/i.test(text);
+}
+
+function readyPlaceLabel(line, entry) {
+  const subtype = String(entry?.subtypeName || "")
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+  const date = shortLoadedDate(line?.sowingDate || entry?.sowingDate || "");
+  if (subtype === "gh15" || subtype === "ghtaiwan") return date ? `GH-${date}` : "GH";
+  const rawName = String(entry?.sowingName || "").trim();
+  const name = /^(fresh|free|ready|sow\s*ready)$/i.test(rawName) ? "" : rawName;
+  return [name, date].filter(Boolean).join(" ") || date || "SowReady";
+}
+
+async function sowingEntriesByBatch(lines) {
+  const ids = [
+    ...new Set(
+      (lines || [])
+        .map((line) => String(line?.sowingBatchId || ""))
+        .filter((id) => mongoose.isValidObjectId(id))
+    ),
+  ];
+  if (!ids.length) return new Map();
+  const docs = await SowingEntry.find({ sourceBatchId: { $in: ids } })
+    .select("sourceBatchId sowingName sowingDate subtypeName")
+    .lean();
+  return new Map(docs.map((doc) => [String(doc.sourceBatchId), doc]));
+}
+
+function adminLoadDetail(lines, plantRows, entriesByBatch = new Map()) {
   return (lines || [])
     .map((line) => {
       const row = plantRows[Number(line.plantRowIndex)] || {};
       const plant = row.plantName || "रोपे";
       const variety = row.subtypeName || "";
-      const shed = line.pollyhouse || "Kondhana";
-      const batch = line.batchNumber || loadedSourceLabel(line);
+      const entry = entriesByBatch.get(String(line.sowingBatchId || ""));
+      const shed = isGenericReadyShed(line.pollyhouse)
+        ? readyPlaceLabel(line, entry)
+        : line.pollyhouse || "Kondhana";
+      const batch =
+        isGenericReadyShed(line.pollyhouse) || isInternalReadyBatchNumber(line.batchNumber)
+          ? "SOWREADY-x"
+          : line.batchNumber || loadedSourceLabel(line);
       const head = [plant, variety].filter(Boolean).join(" · ");
       return `${head} · ${shed}/${batch}:${line.plants}`;
     })
     .join("\n");
+}
+
+function isInternalReadyBatchNumber(raw) {
+  return /^SOWREADY-/i.test(String(raw || "").trim());
 }
 
 export async function saveDispatchLoadPhoto({ transportId, buffer }) {
@@ -1337,9 +1379,10 @@ export async function saveDispatchLoadPhoto({ transportId, buffer }) {
   const slip = await loadedVehicleSlip(dispatchDoc.transportId, "photo");
   const { lines, totalPlants } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
   const plantRows = await plantRowsForDispatch(dispatchDoc);
+  const entries = await sowingEntriesByBatch(lines);
   scheduleAdminLoadWhatsApp(dispatchDoc, {
     plants: totalPlants,
-    detail: adminLoadDetail(lines, plantRows),
+    detail: adminLoadDetail(lines, plantRows, entries),
     photos: [{ buffer, mimetype: "image/jpeg", originalname: "load.jpg" }],
     adminsOnly: true,
   });

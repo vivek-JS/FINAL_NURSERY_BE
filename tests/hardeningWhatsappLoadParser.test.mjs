@@ -431,6 +431,16 @@ test("partial load names what is still left", async () => {
   assert.doesNotMatch(sowing, /Office/);
   assert.doesNotMatch(sowing, /SOWREADY/);
   assert.doesNotMatch(sowing, /मधून/);
+  const dated = buildLoadSlipMessage(
+    { transportId: "1524" },
+    {
+      plants: 180,
+      detail:
+        "Papaya · Vikram 77 · 1/9/SOWREADY-abc:100\nPapaya · Vikram 77 · Mini Jumbo 7/9/SOWREADY-abc:80",
+    }
+  );
+  assert.match(dated, /1\/9 मधून 100 रोपे पपई Vikram 77\n------\nMini Jumbo 7\/9 मधून 80 रोपे पपई Vikram 77/);
+  assert.doesNotMatch(dated, /SowReady/);
 });
 
 test("variety date qty is a sowing load without the plant name", () => {

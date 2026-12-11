@@ -89,7 +89,7 @@ export function parseLoadDetail(detail) {
       continue;
     }
     for (const bit of bits) {
-      const match = bit.match(/^(.*?)\/([^:]+):(\d+)/);
+      const match = bit.match(/^(.*)\/([^/:]+):(\d+)/);
       if (!match) {
         lines.push(bit.trim());
         continue;
@@ -115,7 +115,7 @@ export function buildLoadSlipMessage(
   const mobile = String(dispatch?.driverMobile || "").trim();
   const driver = mobile && name && !name.includes(mobile) ? `${name} (${mobile})` : name || mobile;
   const places = [...new Set(villages.map((v) => String(v || "").trim()).filter(Boolean))];
-  const loadLine = parsed.lines.join(", ");
+  const loadLine = parsed.lines.join("\n------\n");
   const left = String(remaining || "").trim();
   const heading = left ? "अजून भरायचे बाकी" : parsed.updated || updated ? "अपडेटेड गाडी" : "गाडी भरली";
   return [
