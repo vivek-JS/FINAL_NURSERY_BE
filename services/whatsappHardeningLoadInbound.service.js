@@ -32,6 +32,7 @@ import {
   findDispatchByReturnCropQty,
   findDispatchesMatchingBatchQtyExact,
   findDispatchesMatchingVarietyQtyExact,
+  findDispatchesMatchingPendingGap,
   listRemainingDispatchesForDay,
   formatRemainingDispatchesReply,
   findSowingsNeedingClose,
@@ -451,7 +452,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
         return { handled: true, reason: "dispatch_cancelled", transportId: crateQuery.transportId };
       }
       if (opened.dispatchId) {
-        if (opened.loadState === "full") {
+        if (opened.gapMenu || opened.loadState === "full") {
           setSession(chatJid, {
             type: "hardening_loaded_menu",
             transportId: opened.transportId,
@@ -1712,6 +1713,14 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
       await replyChat(msg, `❌ *${dateLabel || "sowing"}* sowing सापडली नाही.`);
       return { handled: true, reason: "sowing_date_missing" };
     }
+  }
+  if (!matched?.hits?.length) {
+    matched = await findDispatchesMatchingPendingGap({
+      batchNumber: batchLine?.batchNumber || "",
+      plant: line.plant || "",
+      variety: line.variety || "",
+      qty: totalQty,
+    });
   }
   if (!matched.ok || !matched.hits?.length) return { handled: false };
 

@@ -30,6 +30,12 @@ import {
 import Dispatch from "../models/dispatch.model.js";
 import DispatchBatch from "../models/dispatchBatch.model.js";
 import { cratePiecesForSlip, trayMapForCrateRows } from "./instantPickupDispatch.service.js";
+import {
+  consumeNegativePlantGap,
+  consumePositivePlantGap,
+  formatDispatchGapFooter,
+  pendingDeltasOnDispatch,
+} from "./dispatchPlantGap.service.js";
 import PlantOutward from "../models/plantOutward.model.js";
 import {
   computeSecondaryDispatchEligibility,
@@ -395,9 +401,13 @@ export async function replyDispatchVarietyCrates(transportId) {
     return need > 0 && need - loaded > Math.floor(need * 0.02);
   });
 
+  const gaps = pendingDeltasOnDispatch(dispatchDoc);
+  const gapMenu = gaps.length > 0 && !slip.fullyLoaded && openSowingRows.length < 1;
+  const gapFooter = formatDispatchGapFooter(gaps, { withMenu: gapMenu });
+
   if (slip.fullyLoaded) {
     return {
-      reply: slip.reply,
+      reply: gapFooter ? `${slip.reply}\n\n${gapFooter}` : slip.reply,
       dispatchId: String(dispatchDoc._id),
       transportId: String(dispatchDoc.transportId || id),
       transportStatus: String(dispatchDoc.transportStatus || ""),
@@ -407,13 +417,15 @@ export async function replyDispatchVarietyCrates(transportId) {
       lines: slip.lines,
       loaded: true,
       fullyLoaded: true,
+      gapMenu: false,
     };
   }
 
   if (slip.loaded) {
     const sowingsByKey = await linkedSowingsByVarietyForDispatch(dispatchDoc).catch(() => new Map());
     const slipChoices = slipChoicesFromRows(dispatchDoc, openSowingRows, sowingsByKey, loadedSums.byRow);
-    const reply = appendSlipFooter(slip.reply, { canEmpty: true });
+    let reply = gapMenu ? slip.reply : appendSlipFooter(slip.reply, { canEmpty: true });
+    if (gapFooter) reply = `${reply}\n\n${gapFooter}`;
     return {
       reply,
       dispatchId: String(dispatchDoc._id),
@@ -426,6 +438,7 @@ export async function replyDispatchVarietyCrates(transportId) {
       lines: slip.lines,
       loaded: true,
       fullyLoaded: false,
+      gapMenu,
     };
   }
 
@@ -469,7 +482,8 @@ export async function replyDispatchVarietyCrates(transportId) {
   });
   const sowingAllowed = openSowingRows.length > 0;
   const slipChoices = slipChoicesFromRows(dispatchDoc, openSowingRows, sowingsByKey, loadedSums.byRow);
-  if (sowingAllowed) reply = appendSlipFooter(reply);
+  if (sowingAllowed && !gapMenu) reply = appendSlipFooter(reply);
+  if (gapFooter) reply = `${reply}\n\n${gapFooter}`;
 
   return {
     reply,
@@ -482,6 +496,7 @@ export async function replyDispatchVarietyCrates(transportId) {
     loadState: "empty",
     loaded: false,
     fullyLoaded: false,
+    gapMenu,
   };
 }
 
@@ -846,6 +861,8 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
       );
       continue;
     }
+
+    await consumePositivePlantGap(dispatchDoc, row, loadLine);
 
     const banana =
       isBananaPlantName(row.plantName) ||
@@ -1517,6 +1534,8 @@ export async function reduceLoadedPlants({ transportId, lines, picks }) {
     dispatchId: dispatchDoc._id,
     outwardSelections: selections,
   });
+  const unloaded = selections.reduce((sum, item) => sum + (Number(item.plants) || 0), 0);
+  await consumeNegativePlantGap(dispatchDoc, unloaded);
   const slip = await loadedVehicleSlip(dispatchDoc.transportId, "menu");
   const done = selections.map((item) => `${fmt(item.plants)} कमी`).join("\n");
   if (!slip.loaded) {
@@ -1783,6 +1802,77 @@ export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) 
     }
   }
   return { ok: true, batch, hits };
+}
+
+function pendingGapForRow(dispatchDoc, row) {
+  const details = dispatchDoc?.orderDispatchDetails || [];
+  const orderId = String(row?.orderId || "");
+  const linked =
+    (orderId && details.find((item) => String(item?.orderId || "") === orderId)) ||
+    details[row?.plantRowIndex];
+  return Math.floor(Number(linked?.pendingPlantDelta) || 0);
+}
+
+/**
+ * Open vehicles whose order was edited by exactly `qty` and not yet applied.
+ * Batch lines match the batch crop. Sowing lines match the variety name.
+ */
+export async function findDispatchesMatchingPendingGap({
+  batchNumber = "",
+  plant = "",
+  variety = "",
+  qty,
+}) {
+  const want = Math.max(0, Math.floor(Number(qty) || 0));
+  if (want < 1) return { ok: false, hits: [] };
+  let batch = null;
+  if (batchNumber) {
+    const found = await findBatchDocForNumber(batchNumber);
+    if (!found.ok) return { ok: false, note: found.note, hits: [] };
+    batch = found.batch;
+  }
+  const since = new Date("2026-12-02T00:00:00+05:30");
+  const dispatches = await Dispatch.find({
+    isDeleted: { $ne: true },
+    transportStatus: { $in: ["PENDING", "IN_TRANSIT", "LOADED"] },
+    "orderDispatchDetails.pendingPlantDelta": want,
+    createdAt: { $gte: since },
+  })
+    .select("transportId transportStatus plantsDetails orderDispatchDetails createdAt")
+    .lean();
+
+  const hits = [];
+  const rowsByDispatch = await plantRowsForDispatches(dispatches);
+  for (const dispatchDoc of dispatches) {
+    const plantRows = rowsByDispatch.get(String(dispatchDoc._id)) || [];
+    const rows = batch ? plantRowsMatchingBatch(plantRows, batch) : plantRows;
+    for (const row of rows) {
+      if (pendingGapForRow(dispatchDoc, row) !== want) continue;
+      if (!batch) {
+        if (plant && !namesLooseMatch(row.plantName, plant) && !namesLooseMatch(row.name, plant)) continue;
+        if (
+          variety &&
+          !varietyLooseMatch(row.subtypeName, variety) &&
+          !varietyLooseMatch(row.name, variety) &&
+          !varietyLooseMatch(row.plantName, variety)
+        ) {
+          continue;
+        }
+        if (!plant && !variety) continue;
+      }
+      hits.push({
+        transportId: dispatchDoc.transportId,
+        dispatchId: String(dispatchDoc._id),
+        plantRowIndex: row.plantRowIndex,
+        plantName: row.plantName || "",
+        subtypeName: row.subtypeName || "",
+        remaining: want,
+        need: want,
+        publicOrderCode: row.publicOrderCode || "",
+      });
+    }
+  }
+  return { ok: true, hits };
 }
 
 /**

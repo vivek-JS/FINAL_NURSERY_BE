@@ -199,6 +199,11 @@ const dispatchSchema = new Schema(
             default: 0,
             min: 0,
           },
+          // Order qty edit not yet loaded or unloaded. Positive = रोप वाढवा, negative = रोप कमी करा.
+          pendingPlantDelta: {
+            type: Number,
+            default: 0,
+          },
           totalPlantsAfterAdjustments: {
             type: Number,
             default: 0,

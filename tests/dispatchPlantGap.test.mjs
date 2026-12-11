@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  applyPlantCountDelta,
+  formatDispatchGapFooter,
+  formatPlantGapMessage,
+} from "../services/dispatchPlantGap.service.js";
+
+test("order gap message tells both ways to apply the difference", () => {
+  const text = formatPlantGapMessage({
+    delta: 500,
+    transportId: "1529",
+    vehicle: "MH19CX1836",
+    driver: "Amol Patil (7507692423)",
+    crop: "Banana · G9",
+  });
+  assert.match(text, /\*रोप वाढवा\*/);
+  assert.match(text, /फरक \*500\*/);
+  assert.match(text, /देवगिरी 1600 500/);
+  assert.match(text, /सिंभा 26\/12 500/);
+  assert.match(text, /D 1529/);
+  assert.match(text, /2\) रोप वाढवणे/);
+
+  const down = formatPlantGapMessage({ delta: -500, transportId: "1529" });
+  assert.match(down, /\*रोप कमी करा\*/);
+  assert.match(down, /फरक \*500\*/);
+});
+
+test("D slip footer keeps the 1 2 3 menu for a banana vehicle", () => {
+  const text = formatDispatchGapFooter([500], { withMenu: true });
+  assert.match(text, /\*रोप वाढवा\*/);
+  assert.match(text, /1\) रोप कमी करणे/);
+  assert.match(text, /3\) पूर्ण गाडी खाली करणे/);
+});
+
+test("adding the gap keeps the crate size and the new plant total", () => {
+  const plant = {
+    quantity: 100,
+    totalPlants: 100,
+    crates: [
+      {
+        cavityName: "8",
+        crateCount: 4,
+        plantCount: 96,
+        crateDetails: [{ crateCount: 4, plantCount: 96 }],
+      },
+      {
+        cavityName: "8",
+        crateCount: 1,
+        plantCount: 4,
+        crateDetails: [{ crateCount: 1, plantCount: 4 }],
+      },
+    ],
+  };
+  applyPlantCountDelta(plant, 500);
+  const plants = plant.crates.reduce((sum, crate) => {
+    const detail = crate.crateDetails?.[0];
+    return sum + (Number(detail?.plantCount) || 0);
+  }, 0);
+  assert.equal(plants, 600);
+  assert.equal(plant.quantity, 600);
+  assert.equal(plant.totalPlants, 600);
+});
