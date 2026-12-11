@@ -1637,6 +1637,13 @@ orderSchema.pre("save", function (next) {
 
   const qtyChanged =
     this.isModified("numberOfPlants") || this.isModified("additionalPlants");
+  if (!this.isNew && qtyChanged) {
+    const prevPlants =
+      (Number(this._oldNumberOfPlants) || 0) + (Number(this._oldAdditionalPlants) || 0);
+    const nextPlants = (Number(this.numberOfPlants) || 0) + (Number(this.additionalPlants) || 0);
+    const delta = nextPlants - prevPlants;
+    if (delta) this._plantQtyGap = { orderId: this._id, delta };
+  }
 
   if (!returnedOnlyChange) {
     if (typeof this.remainingPlants === "undefined") {
@@ -1815,7 +1822,7 @@ orderSchema.pre("findOneAndUpdate", async function (next) {
   try {
     doc = await this.model
       .findOne(this.getQuery())
-      .select("numberOfPlants additionalPlants returnedPlants remainingPlants")
+      .select("_id numberOfPlants additionalPlants returnedPlants remainingPlants")
       .lean();
   } catch (error) {
     return next(error);
@@ -1949,6 +1956,19 @@ orderSchema.pre("findOneAndUpdate", async function (next) {
     }
   }
 
+  const nextPlants =
+    (Object.prototype.hasOwnProperty.call($set, "numberOfPlants")
+      ? Number($set.numberOfPlants)
+      : Number(previous.numberOfPlants)) +
+    (Object.prototype.hasOwnProperty.call($set, "additionalPlants")
+      ? Number($set.additionalPlants)
+      : Number(previous.additionalPlants));
+  const prevPlants = Number(previous.numberOfPlants) + Number(previous.additionalPlants);
+  const plantDelta = nextPlants - prevPlants;
+  if (plantDelta && doc?._id) {
+    this._plantQtyGap = { orderId: doc._id, delta: plantDelta };
+  }
+
   update.$set = $set;
 
   if ($unset) {
@@ -2072,8 +2092,23 @@ orderSchema.pre("save", function (next) {
 });
 
 // Post-save: Send notification after status change is committed
+function queuePlantQtyGap(gap) {
+  if (!gap?.orderId || !gap.delta) return;
+  setImmediate(async () => {
+    try {
+      const { notifyOpenDispatchesOfPlantGap } = await import(
+        "../services/dispatchPlantGap.service.js"
+      );
+      await notifyOpenDispatchesOfPlantGap(gap);
+    } catch (error) {
+      console.error("[plant gap] order edit notify failed:", error?.message || error);
+    }
+  });
+}
+
 orderSchema.post("save", async function (doc) {
   queueTelecallerCropPlanSync(doc?._id);
+  queuePlantQtyGap(doc?._plantQtyGap);
   if (doc._statusChanged) {
     // Use setImmediate to avoid blocking the response
     setImmediate(async () => {
@@ -2091,6 +2126,7 @@ orderSchema.post("save", async function (doc) {
 
 // Also handle findOneAndUpdate which is used by the controller
 orderSchema.post("findOneAndUpdate", async function(doc) {
+  queuePlantQtyGap(this._plantQtyGap);
   if (doc?._id) queueTelecallerCropPlanSync(doc._id);
   if (doc) {
     // Get the update operation

@@ -581,14 +581,6 @@ export async function sendOrderEditedAlert(order, changedBy = "Unknown", editHis
     );
 
     await alertAdmins(message, `order update #${orderNo}`);
-    const qtyEdit = alertableHistory.find((entry) => entry?.field === "numberOfPlants");
-    const prevQty = Number(qtyEdit?.previousValue);
-    const nextQty = Number(qtyEdit?.newValue);
-    const delta = nextQty - prevQty;
-    if (qtyEdit && Number.isFinite(delta) && delta !== 0 && order?._id) {
-      const { notifyOpenDispatchesOfPlantGap } = await import("./dispatchPlantGap.service.js");
-      await notifyOpenDispatchesOfPlantGap({ orderId: order._id, delta });
-    }
   } catch (err) {
     console.error("[WhatsApp Alert] sendOrderEditedAlert error:", err?.message || err);
   }

@@ -459,7 +459,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
             dispatchId: opened.dispatchId,
             lines: opened.lines || [],
           });
-        } else if (opened.sowingAllowed) {
+        } else if (opened.sowingAllowed || opened.loadState === "partial") {
           setSession(chatJid, {
             type: "hardening_slip_choice",
             transportId: opened.transportId,
@@ -754,6 +754,23 @@ async function handleDirectDispatchLoad(msg, direct) {
 
 async function handleCrateFollowText(msg, session, text) {
   const chatJid = chatKeyOf(msg);
+  if (
+    session.type !== "hardening_sowing_menu" &&
+    (text === "4" || wantsVehicleEmpty(text))
+  ) {
+    try {
+      const emptied = await emptyLoadedVehicle(session.transportId);
+      setSession(chatJid, {
+        type: "hardening_crate_follow",
+        transportId: session.transportId,
+        dispatchId: session.dispatchId,
+      });
+      await replyChat(msg, emptied.reply);
+    } catch (err) {
+      await replyChat(msg, `❌ ${err?.message || err}`);
+    }
+    return { handled: true, reason: "crate_follow_empty" };
+  }
   const parsed = parseCrateFollowMessage(text);
 
   if (parsed?.kind === "sowing_list") {
