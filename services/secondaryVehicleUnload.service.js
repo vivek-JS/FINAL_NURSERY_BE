@@ -460,6 +460,7 @@ export async function reduceDispatchOrderShedLoaded({
   dispatchDoc.orderDispatchDetails[idx].shedLoadedQuantity = next;
   if (next < 1) {
     dispatchDoc.orderDispatchDetails[idx].shedLoadedFromSecondary = false;
+    dispatchDoc.orderDispatchDetails[idx].shedLoadedBatches = [];
   }
 
   await dispatchDoc.save({ session, validateBeforeSave: true });
