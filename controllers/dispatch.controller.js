@@ -1754,16 +1754,21 @@ const updateDispatch = catchAsync(async (req, res, next) => {
 
     await session.commitTransaction();
     committed = true;
-    fireQueuedDispatchedOrderAlerts(dispatchedAlertQueue);
-    fireOrderEditWhatsAppAlerts(
-      req._orderEditAlertQueue,
-      req.user?.name || req.user?.email || "Unknown"
-    );
-    delete req._orderEditAlertQueue;
 
-    schedulePendingDispatchWhatsAppForVehicle(updated._id, {
-      changedBy: req.user?.name || req.user?.email || "Unknown",
-    });
+    const removedOrderCount = oldOrderIds.filter((oid) => !newIdSet.has(String(oid))).length;
+    const plantQtyChanged =
+      officeQtyDeltas.length > 0 || addedLineGaps.length > 0 || removedOrderCount > 0;
+    if (plantQtyChanged) {
+      fireQueuedDispatchedOrderAlerts(dispatchedAlertQueue);
+      fireOrderEditWhatsAppAlerts(
+        req._orderEditAlertQueue,
+        req.user?.name || req.user?.email || "Unknown"
+      );
+      schedulePendingDispatchWhatsAppForVehicle(updated._id, {
+        changedBy: req.user?.name || req.user?.email || "Unknown",
+      });
+    }
+    delete req._orderEditAlertQueue;
 
     if (officeQtyDeltas.length > 0) {
       try {
