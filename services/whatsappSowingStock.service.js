@@ -25,6 +25,7 @@ import { parseLooseSowingDate } from "./hardeningWhatsappLoadParser.service.js";
 import { devanagariToAsciiDigits } from "../utility/devanagariNumerals.js";
 import { applyStockFieldUpdates } from "../utility/slotStockTrail.js";
 import AppError from "../utility/appError.js";
+import { writeStockLog } from "./whatsappStockLog.service.js";
 
 const int = (value) => Math.max(0, Math.floor(Number(value) || 0));
 
@@ -577,6 +578,23 @@ export async function runSowingStockCommand(cmd, count = null) {
       fresh.kind === "batch"
         ? await applyBatchAction(cmd, fresh)
         : await applySowingAction(cmd, fresh.entry, fresh.label);
+    if (!String(body).includes("❌")) {
+      const stock =
+        cmd.action === "mortality" ? -cmd.qty : cmd.action === "excess" ? cmd.qty : 0;
+      await writeStockLog({
+        action: cmd.action,
+        qty: cmd.qty,
+        label: fresh.label,
+        stockChange: stock,
+        excessChange: cmd.action === "excess" ? cmd.qty : 0,
+        note:
+          cmd.action === "mortality"
+            ? "Mortality. Stock decreased."
+            : cmd.action === "excess"
+              ? "Excess added into the sowing."
+              : "Moved to Old. Removed from this sowing.",
+      });
+    }
     return { reply: countLine ? `${countLine}\n${body}` : body, finished: true };
   } catch (err) {
     const want = countLine || !count || count.kind === "same" ? cmd.qty : count.qty;

@@ -8,6 +8,7 @@ import {
   collectLoadedOutwardLinesForDispatch,
   executeSecondaryVehicleUnload,
 } from "../services/secondaryVehicleUnload.service.js";
+import { listStockLogs, writeStockLog } from "../services/whatsappStockLog.service.js";
 
 function isWhatsAppLoad(outward) {
   const text = (outward?.transferHistory || [])
@@ -103,9 +104,11 @@ export const getWhatsAppCompletedLoads = catchAsync(async (req, res) => {
     .sort((a, b) => String(b.loadedAt).localeCompare(String(a.loadedAt)))
     .slice(0, 300);
 
+  const logs = await listStockLogs(days);
   return res.status(200).json(
     generateResponse("success", "Completed vehicle loads", {
       rows,
+      logs,
       days,
       source: source === "all" ? "all" : "whatsapp",
     })
@@ -147,6 +150,14 @@ export const postEditWhatsAppCompletedLoad = catchAsync(async (req, res) => {
       },
     ],
     performedBy: req.user?._id || req.user?.id,
+  });
+  await writeStockLog({
+    action: "edit",
+    qty: unload,
+    label: [line.pollyhouse, line.batchNumber].filter(Boolean).join(" "),
+    transportId: "",
+    stockChange: unload,
+    note: nextQty === 0 ? "Load removed. Stock increased." : "Quantity lowered. Stock increased by the difference.",
   });
 
   return res.status(200).json(

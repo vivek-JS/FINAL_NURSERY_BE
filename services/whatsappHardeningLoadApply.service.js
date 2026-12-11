@@ -52,6 +52,7 @@ import {
   listSowBatchOptionsForDispatch,
 } from "./sowDispatchBatches.service.js";
 import { collectLoadedOutwardLinesForDispatch } from "./secondaryVehicleUnload.service.js";
+import { writeStockLog } from "./whatsappStockLog.service.js";
 import { executeSecondaryVehicleUnload } from "./secondaryVehicleUnload.service.js";
 import { returnPlantsFromVehicle } from "./secondaryVehicleReturn.service.js";
 import { closeSowingStock } from "../modules/sowingEntries/closeSowingStock.service.js";
@@ -1636,7 +1637,15 @@ async function unloadGapBatch(dispatchDoc, choice, qty) {
   const unloaded = picked.selections.reduce((sum, item) => sum + (Number(item.plants) || 0), 0);
   const fresh = await Dispatch.findById(dispatchDoc._id);
   if (fresh) await consumeNegativePlantGap(fresh, unloaded);
-  return [`✅ *${fmt(unloaded)}* कमी`, `*${choice.label}*`, "बॅच मध्ये परत"].join("\n");
+  await writeStockLog({
+    action: "gap_minus",
+    qty: unloaded,
+    label: choice.label,
+    transportId: dispatchDoc.transportId,
+    stockChange: unloaded,
+    note: "Vehicle decrease. Stock increased by the same quantity.",
+  });
+  return [`✅ *${fmt(unloaded)}* कमी`, `*${choice.label}*`, `स्टॉक +*${fmt(unloaded)}*`].join("\n");
 }
 
 /**
@@ -1841,10 +1850,22 @@ export async function beginPositiveGapLoad({ transportId, qty = 0 }) {
       transportId: transport,
       lines: [gapAddLine(choices[0], row, want)],
     });
+    if (!String(applied.reply || "").includes("❌")) {
+      await writeStockLog({
+        action: "gap_add",
+        qty: want,
+        label: choices[0].label,
+        transportId: transport,
+        excessChange: -want,
+        stockChange: -want,
+        note: "Vehicle increase. Taken from excess and released onto the vehicle.",
+      });
+    }
     return {
       skip: false,
       done: true,
-      reply: applied.reply,
+      qty: want,
+      reply: `${applied.reply}\nexcess -*${fmt(want)}* released`,
       transportId: applied.transportId || transport,
       dispatchId: applied.dispatchId || dispatchId,
       plantRowPick: applied.plantRowPick || null,
@@ -1870,8 +1891,20 @@ export async function loadGapBatchChoice({ transportId, choice, qty, row = {} })
     transportId: dispatchDoc.transportId || transportId,
     lines: [gapAddLine(choice, row, qty)],
   });
+  const taken = Math.floor(Number(qty) || 0);
+  if (!String(applied.reply || "").includes("❌")) {
+    await writeStockLog({
+      action: "gap_add",
+      qty: taken,
+      label: choice.label,
+      transportId: dispatchDoc.transportId,
+      excessChange: -taken,
+      stockChange: -taken,
+      note: "Vehicle increase. Taken from excess and released onto the vehicle.",
+    });
+  }
   return {
-    reply: applied.reply,
+    reply: `${applied.reply}\nexcess -*${fmt(taken)}* released`,
     transportId: applied.transportId || String(dispatchDoc.transportId || transportId),
     dispatchId: applied.dispatchId || String(dispatchDoc._id),
     plantRowPick: applied.plantRowPick || null,
