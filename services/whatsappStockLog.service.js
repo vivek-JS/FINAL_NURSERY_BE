@@ -12,7 +12,13 @@ export async function writeStockLog(row) {
       excessChange: Math.floor(Number(row?.excessChange) || 0),
       note: String(row?.note || "").slice(0, 200),
       entryId: String(row?.entryId || "").slice(0, 40),
+      targetEntryId: String(row?.targetEntryId || "").slice(0, 40),
       dispatchId: String(row?.dispatchId || "").slice(0, 40),
+      batchId: String(row?.batchId || "").slice(0, 40),
+      shed: String(row?.shed || "").slice(0, 80),
+      batchNumber: String(row?.batchNumber || "").slice(0, 40),
+      sowingDate: String(row?.sowingDate || "").slice(0, 20),
+      kind: String(row?.kind || "").slice(0, 20),
     });
   } catch (err) {
     console.error("[stock log]", err?.message || err);
@@ -37,7 +43,23 @@ export async function listStockLogs(days = 14) {
     excessChange: row.excessChange || 0,
     note: row.note || "",
     entryId: row.entryId || "",
+    targetEntryId: row.targetEntryId || "",
     dispatchId: row.dispatchId || "",
-    editable: Boolean(row.entryId) && ["mortality", "excess"].includes(row.action),
+    batchId: row.batchId || "",
+    shed: row.shed || "",
+    batchNumber: row.batchNumber || "",
+    sowingDate: row.sowingDate || "",
+    kind: row.kind || "",
+    editable: activityCanChange(row),
   }));
+}
+
+function activityCanChange(row) {
+  const action = row.action;
+  if (["mortality", "excess"].includes(action)) return Boolean(row.entryId || row.batchId);
+  if (action === "old") return Boolean(row.targetEntryId && (row.entryId || row.batchId));
+  if (["gap_minus", "gap_add", "edit"].includes(action)) {
+    return Boolean(row.dispatchId && (row.batchNumber || row.sowingDate));
+  }
+  return false;
 }

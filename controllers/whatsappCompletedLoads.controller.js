@@ -9,7 +9,7 @@ import {
   executeSecondaryVehicleUnload,
 } from "../services/secondaryVehicleUnload.service.js";
 import { listStockLogs, writeStockLog } from "../services/whatsappStockLog.service.js";
-import { correctLoggedSowingQty } from "../services/whatsappSowingStock.service.js";
+import { changeLoggedActivity } from "../services/whatsappActivityEdit.service.js";
 import WhatsAppStockLog from "../models/whatsappStockLog.model.js";
 
 function isWhatsAppLoad(outward) {
@@ -153,11 +153,18 @@ export const postEditWhatsAppCompletedLoad = catchAsync(async (req, res) => {
     ],
     performedBy: req.user?._id || req.user?.id,
   });
+  const dispatch = await Dispatch.findById(dispatchId).select("transportId").lean();
   await writeStockLog({
     action: "edit",
     qty: unload,
-    label: [line.pollyhouse, line.batchNumber].filter(Boolean).join(" "),
-    transportId: "",
+    label: [line.pollyhouse, line.batchNumber, line.sowingDate].filter(Boolean).join(" "),
+    transportId: dispatch?.transportId || "",
+    dispatchId,
+    batchId: line.batchId || "",
+    batchNumber: line.batchNumber || "",
+    shed: line.pollyhouse || "",
+    sowingDate: line.sowingDate ? String(line.sowingDate).slice(0, 10) : "",
+    kind: line.sowingDate ? "sowing" : "batch",
     stockChange: unload,
     note: nextQty === 0 ? "Load removed. Stock increased." : "Quantity lowered. Stock increased by the difference.",
   });
@@ -170,6 +177,19 @@ export const postEditWhatsAppCompletedLoad = catchAsync(async (req, res) => {
   );
 });
 
+async function applyStockLogQty(log, nextQty) {
+  const nextEffects = await changeLoggedActivity(log, nextQty);
+  if (nextQty === 0) {
+    await log.deleteOne();
+    return;
+  }
+  log.qty = nextQty;
+  log.stockChange = nextEffects.stockChange;
+  log.excessChange = nextEffects.excessChange;
+  log.note = `${log.note || ""} Edited to ${nextQty}.`.trim().slice(0, 200);
+  await log.save();
+}
+
 export const postEditWhatsAppStockLog = catchAsync(async (req, res) => {
   const id = String(req.body?.id || "").trim();
   const nextQty = Math.floor(Number(req.body?.nextQty));
@@ -177,23 +197,24 @@ export const postEditWhatsAppStockLog = catchAsync(async (req, res) => {
   if (!Number.isFinite(nextQty) || nextQty < 0) throw new AppError("Quantity must be 0 or more", 400);
   const log = await WhatsAppStockLog.findById(id);
   if (!log) throw new AppError("That stock move was not found", 404);
-  if (!["mortality", "excess"].includes(log.action) || !log.entryId) {
-    throw new AppError("Edit the vehicle load for this move. This row has no sowing saved on it.", 400);
-  }
   const prev = Math.floor(Number(log.qty) || 0);
   if (nextQty === prev) {
     return res.status(200).json(generateResponse("success", "No change", { qty: prev }));
   }
-  await correctLoggedSowingQty({ entryId: log.entryId, action: log.action, delta: nextQty - prev });
-  log.qty = nextQty;
-  if (log.action === "mortality") log.stockChange = -nextQty;
-  if (log.action === "excess") {
-    log.stockChange = nextQty;
-    log.excessChange = nextQty;
-  }
-  log.note = `${log.note || ""} Edited to ${nextQty}.`.trim().slice(0, 200);
-  await log.save();
+  await applyStockLogQty(log, nextQty);
   return res.status(200).json(
-    generateResponse("success", "Stock move updated", { qty: nextQty, action: log.action })
+    generateResponse("success", nextQty === 0 ? "Move reversed and removed" : "Stock move updated", {
+      qty: nextQty,
+      action: log.action,
+    })
   );
+});
+
+export const postDeleteWhatsAppStockLog = catchAsync(async (req, res) => {
+  const id = String(req.body?.id || "").trim();
+  if (!id) throw new AppError("Log id is required", 400);
+  const log = await WhatsAppStockLog.findById(id);
+  if (!log) throw new AppError("That stock move was not found", 404);
+  await applyStockLogQty(log, 0);
+  return res.status(200).json(generateResponse("success", "Move reversed and removed", { id }));
 });

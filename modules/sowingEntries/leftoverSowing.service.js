@@ -446,5 +446,37 @@ export async function moveSowingPlantsToOld(entryId, plants, by) {
     sourceRemaining: restamp(source.toObject()).remainingPlants,
     targetRemaining: restamp(old.toObject()).remainingPlants,
     targetName: old.sowingName || "Old/June",
+    targetEntryId: String(old._id),
   };
+}
+
+/** Put dead plants back. Mortality goes down and stock goes up by the same number. */
+export async function restoreSowingMortality(entryId, plants, by, reason) {
+  const entry = await loadEntry(entryId);
+  const have = int(entry.destroyedPlants);
+  const qty = int(plants);
+  if (qty < 1) throw new AppError("Enter how many plants to restore", 400);
+  if (qty > have) throw new AppError(`Only ${have} dead plants can be restored`, 400);
+  entry.destroyedPlants = have - qty;
+  const stamped = restamp(entry.toObject());
+  entry.excessPlants = stamped.excessPlants;
+  entry.remainingPlants = stamped.remainingPlants;
+  entry.bufferPlants = stamped.bufferPlants;
+  await entry.save();
+  await applyLeftoverToSlots(
+    [
+      {
+        entry,
+        availableDelta: qty,
+        change: {
+          kind: "WHATSAPP_EXCESS",
+          plants: qty,
+          excessBefore: int(entry.excessPlants),
+          reason: reason || `Restored ${qty} plants`,
+        },
+      },
+    ],
+    by
+  );
+  return { plants: qty, remaining: restamp(entry.toObject()).remainingPlants };
 }

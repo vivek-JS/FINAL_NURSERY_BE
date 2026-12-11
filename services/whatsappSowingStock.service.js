@@ -18,6 +18,7 @@ import {
   addSowingPlants,
   moveSowingPlantsToOld,
   removeSowingPlants,
+  restoreSowingMortality,
 } from "../modules/sowingEntries/leftoverSowing.service.js";
 import { restamp } from "../modules/sowingEntries/leftoverSowingMath.js";
 import { sowDayFrom } from "../modules/sowingEntries/mapSowingEntry.js";
@@ -407,21 +408,35 @@ async function destroySowing(entry, qty, label) {
   return int(stamped.remainingPlants);
 }
 
+function actionText(result) {
+  return typeof result === "string" ? result : result?.text || "";
+}
+
 async function applySowingAction(cmd, entry, label) {
+  const entryId = String(entry._id);
   if (cmd.action === "mortality") {
     const remaining = await destroySowing(entry, cmd.qty, label);
-    return [`✅ मृत्यू *${fmt(cmd.qty)}*`, `*${label}*`, `उरले *${fmt(remaining)}*`].join("\n");
+    return {
+      text: [`✅ मृत्यू *${fmt(cmd.qty)}*`, `*${label}*`, `उरले *${fmt(remaining)}*`].join("\n"),
+      meta: { kind: "sowing", entryId },
+    };
   }
   if (cmd.action === "excess") {
     const added = await addSowingPlants(entry._id, cmd.qty, undefined, "WhatsApp जास्त");
-    return [`✅ जास्त *${fmt(cmd.qty)}* sowing मध्ये घातले`, `*${label}*`, `उरले *${fmt(added.remaining)}*`].join("\n");
+    return {
+      text: [`✅ जास्त *${fmt(cmd.qty)}* sowing मध्ये घातले`, `*${label}*`, `उरले *${fmt(added.remaining)}*`].join("\n"),
+      meta: { kind: "sowing", entryId },
+    };
   }
   const moved = await moveSowingPlantsToOld(entry._id, cmd.qty, undefined);
-  return [
-    `✅ *${fmt(cmd.qty)}* जुने मध्ये हलवले`,
-    `*${label}* मधून काढले`,
-    `जुने उरले *${fmt(moved.targetRemaining)}*`,
-  ].join("\n");
+  return {
+    text: [
+      `✅ *${fmt(cmd.qty)}* जुने मध्ये हलवले`,
+      `*${label}* मधून काढले`,
+      `जुने उरले *${fmt(moved.targetRemaining)}*`,
+    ].join("\n"),
+    meta: { kind: "sowing", entryId, targetEntryId: moved.targetEntryId || "" },
+  };
 }
 
 async function bumpSlotActual(slotId, delta, reason) {
@@ -518,12 +533,18 @@ async function applyBatchAction(cmd, located) {
       rest -= take;
     }
     if (rest > 0) throw new AppError(`Only ${cmd.qty - rest} plants are left on this entry`, 400);
-    return [`✅ मृत्यू *${fmt(cmd.qty)}*`, `*${label}*`, `उरले *${fmt(have - cmd.qty)}*`].join("\n");
+    return {
+      text: [`✅ मृत्यू *${fmt(cmd.qty)}*`, `*${label}*`, `उरले *${fmt(have - cmd.qty)}*`].join("\n"),
+      meta: { kind: "batch", batchId: String(batch._id), shed: cmd.shed || "", batchNumber: cmd.batchNumber || "" },
+    };
   }
 
   if (cmd.action === "excess") {
     await changeBatchLines(lines, cmd.qty, "add");
-    return [`✅ जास्त *${fmt(cmd.qty)}* बॅच मध्ये घातले`, `*${label}*`, `उरले *${fmt(have + cmd.qty)}*`].join("\n");
+    return {
+      text: [`✅ जास्त *${fmt(cmd.qty)}* बॅच मध्ये घातले`, `*${label}*`, `उरले *${fmt(have + cmd.qty)}*`].join("\n"),
+      meta: { kind: "batch", batchId: String(batch._id), shed: cmd.shed || "", batchNumber: cmd.batchNumber || "" },
+    };
   }
 
   const old = await SowingEntry.findOne({
@@ -544,11 +565,20 @@ async function applyBatchAction(cmd, located) {
   await changeBatchLines(lines, cmd.qty, "remove");
   try {
     const added = await addSowingPlants(target._id, cmd.qty, undefined, `WhatsApp जुने ${label}`);
-    return [
-      `✅ *${fmt(cmd.qty)}* जुने मध्ये हलवले`,
-      `*${label}* मधून काढले`,
-      `जुने उरले *${fmt(added.remaining)}*`,
-    ].join("\n");
+    return {
+      text: [
+        `✅ *${fmt(cmd.qty)}* जुने मध्ये हलवले`,
+        `*${label}* मधून काढले`,
+        `जुने उरले *${fmt(added.remaining)}*`,
+      ].join("\n"),
+      meta: {
+        kind: "batch",
+        batchId: String(batch._id),
+        shed: cmd.shed || "",
+        batchNumber: cmd.batchNumber || "",
+        targetEntryId: String(target._id),
+      },
+    };
   } catch (err) {
     await changeBatchLines(lines, cmd.qty, "add");
     throw err;
@@ -559,10 +589,10 @@ async function applyCountFirst(cmd, located, count) {
   if (!count || count.kind === "same" || int(count.qty) < 1) return "";
   const adjust = { ...cmd, action: count.kind, qty: int(count.qty) };
   if (located.kind === "batch") {
-    const text = await applyBatchAction(adjust, located);
+    const text = actionText(await applyBatchAction(adjust, located));
     return text.split("\n")[0];
   }
-  const text = await applySowingAction(adjust, located.entry, located.label);
+  const text = actionText(await applySowingAction(adjust, located.entry, located.label));
   return text.split("\n")[0];
 }
 
@@ -578,10 +608,12 @@ export async function runSowingStockCommand(cmd, count = null) {
         : await locateSowing(cmd)
       : located;
     if (!fresh.ok) return { reply: countLine ? `${countLine}\n${fresh.reply}` : fresh.reply, finished: true };
-    const body =
+    const applied =
       fresh.kind === "batch"
         ? await applyBatchAction(cmd, fresh)
         : await applySowingAction(cmd, fresh.entry, fresh.label);
+    const body = actionText(applied);
+    const meta = applied?.meta || {};
     if (!String(body).includes("❌")) {
       const stock =
         cmd.action === "mortality" ? -cmd.qty : cmd.action === "excess" ? cmd.qty : 0;
@@ -589,7 +621,12 @@ export async function runSowingStockCommand(cmd, count = null) {
         action: cmd.action,
         qty: cmd.qty,
         label: fresh.label,
-        entryId: fresh.kind === "sowing" ? String(fresh.entry?._id || "") : "",
+        entryId: meta.entryId || (fresh.kind === "sowing" ? String(fresh.entry?._id || "") : ""),
+        targetEntryId: meta.targetEntryId || "",
+        batchId: meta.batchId || "",
+        shed: meta.shed || cmd.shed || "",
+        batchNumber: meta.batchNumber || cmd.batchNumber || "",
+        kind: meta.kind || fresh.kind || "",
         stockChange: stock,
         excessChange: cmd.action === "excess" ? cmd.qty : 0,
         note:
@@ -611,24 +648,126 @@ export async function runSowingStockCommand(cmd, count = null) {
   }
 }
 
-/** Change a logged mortality or excess quantity. Positive delta means more of that action. */
-export async function correctLoggedSowingQty({ entryId, action, delta }) {
+async function linesForLoggedBatch(batchId, shed) {
+  const docs = await PlantOutward.find({ batchId });
+  const lines = [];
+  for (const doc of docs) {
+    for (const si of doc.secondaryInward || []) {
+      if (shed && !pollyhouseMatchesFilter(si.pollyhouse, shed)) continue;
+      lines.push({ doc, si, available: lineAvailable(si), total: int(si.totalQuantity) });
+    }
+  }
+  return lines;
+}
+
+async function restoreBatchMortality(batchId, shed, qty) {
+  const lines = await linesForLoggedBatch(batchId, shed);
+  const ordered = [...lines].sort(
+    (a, b) => new Date(b.si.secondaryInwardDate || 0) - new Date(a.si.secondaryInwardDate || 0)
+  );
+  let rest = qty;
+  const touched = new Map();
+  const slotDeltas = [];
+  for (const line of ordered) {
+    if (rest <= 0) break;
+    const destroyed = int(line.si.destroyedQuantity);
+    const take = Math.min(rest, destroyed);
+    if (take < 1) continue;
+    line.si.destroyedQuantity = destroyed - take;
+    line.si.availableQuantity = lineAvailable(line.si) + take;
+    refreshLineStatus(line.si);
+    if (line.si.linkedBookingSlotId) {
+      slotDeltas.push({ slotId: line.si.linkedBookingSlotId, delta: take });
+    }
+    touched.set(line.doc, true);
+    rest -= take;
+  }
+  if (rest > 0) throw new AppError(`Only ${qty - rest} dead plants can be restored on this batch`, 400);
+  for (const doc of touched.keys()) await doc.save({ validateBeforeSave: true });
+  for (const slot of slotDeltas) await bumpSlotActual(slot.slotId, slot.delta, "WhatsApp edit restored plants");
+}
+
+/** Positive delta does more of the original move. Negative delta reverses that many plants. */
+export async function changeSowingActivity(log, delta) {
   const change = Math.floor(Number(delta) || 0);
-  if (!entryId || !change) return { changed: 0 };
+  if (!change) return { changed: 0 };
+  const qty = Math.abs(change);
+  const action = log.action;
+  const batch = Boolean(log.batchId) && log.kind !== "sowing";
+
+  if (batch) {
+    const lines = await linesForLoggedBatch(log.batchId, log.shed);
+    if (!lines.length) throw new AppError("That batch line was not found", 404);
+    if (action === "mortality") {
+      if (change > 0) {
+        let rest = qty;
+        const ordered = [...lines].sort(
+          (a, b) => new Date(a.si.secondaryInwardDate || 0) - new Date(b.si.secondaryInwardDate || 0)
+        );
+        for (const line of ordered) {
+          if (rest <= 0) break;
+          const take = Math.min(rest, line.available);
+          if (take < 1) continue;
+          await destroySecondaryInwardPlants({
+            batchId: log.batchId,
+            secondaryInwardId: line.si._id,
+            quantity: take,
+            reason: "WhatsApp edit मृत्यू",
+          });
+          rest -= take;
+        }
+        if (rest > 0) throw new AppError(`Only ${qty - rest} plants are left on this entry`, 400);
+      } else {
+        await restoreBatchMortality(log.batchId, log.shed, qty);
+      }
+      return { changed: change };
+    }
+    if (action === "excess") {
+      await changeBatchLines(lines, qty, change > 0 ? "add" : "remove");
+      return { changed: change };
+    }
+    if (action === "old") {
+      if (!log.targetEntryId) throw new AppError("This older move has no Old sowing saved, so it cannot be changed.", 400);
+      if (change > 0) {
+        await changeBatchLines(lines, qty, "remove");
+        try {
+          await addSowingPlants(log.targetEntryId, qty, undefined, "WhatsApp edit moved to Old");
+        } catch (err) {
+          await changeBatchLines(await linesForLoggedBatch(log.batchId, log.shed), qty, "add");
+          throw err;
+        }
+      } else {
+        await removeSowingPlants(log.targetEntryId, qty, undefined, "WhatsApp edit moved back from Old");
+        await changeBatchLines(await linesForLoggedBatch(log.batchId, log.shed), qty, "add");
+      }
+      return { changed: change };
+    }
+  }
+
+  if (!log.entryId) throw new AppError("This move has no sowing saved, so it cannot be changed.", 400);
   if (action === "mortality") {
     if (change > 0) {
-      const entry = await SowingEntry.findById(entryId);
+      const entry = await SowingEntry.findById(log.entryId);
       if (!entry) throw new AppError("Sowing not found", 404);
-      await destroySowing(entry, change, entryLabel(entry));
+      await destroySowing(entry, qty, entryLabel(entry));
     } else {
-      await addSowingPlants(entryId, -change, undefined, "WhatsApp edit restored plants");
+      await restoreSowingMortality(log.entryId, qty, undefined, "WhatsApp edit restored plants");
     }
     return { changed: change };
   }
   if (action === "excess") {
-    if (change > 0) await addSowingPlants(entryId, change, undefined, "WhatsApp edit added plants");
-    else await removeSowingPlants(entryId, -change, undefined, "WhatsApp edit removed plants");
+    if (change > 0) await addSowingPlants(log.entryId, qty, undefined, "WhatsApp edit added plants");
+    else await removeSowingPlants(log.entryId, qty, undefined, "WhatsApp edit removed plants");
     return { changed: change };
   }
-  throw new AppError("This move is corrected from the vehicle load, not from the stock row.", 400);
+  if (action === "old") {
+    if (!log.targetEntryId) throw new AppError("This older move has no Old sowing saved, so it cannot be changed.", 400);
+    if (change > 0) await moveSowingPlantsToOld(log.entryId, qty, undefined);
+    else {
+      await removeSowingPlants(log.targetEntryId, qty, undefined, "WhatsApp edit moved back from Old");
+      await addSowingPlants(log.entryId, qty, undefined, "WhatsApp edit returned plants");
+    }
+    return { changed: change };
+  }
+  throw new AppError("This move is changed from the vehicle, not from the sowing.", 400);
 }

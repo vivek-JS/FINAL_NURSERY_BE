@@ -14,7 +14,13 @@ const whatsappStockLogSchema = new Schema(
     excessChange: { type: Number, default: 0 },
     note: { type: String, default: "", trim: true },
     entryId: { type: String, default: "", trim: true },
+    targetEntryId: { type: String, default: "", trim: true },
     dispatchId: { type: String, default: "", trim: true },
+    batchId: { type: String, default: "", trim: true },
+    shed: { type: String, default: "", trim: true },
+    batchNumber: { type: String, default: "", trim: true },
+    sowingDate: { type: String, default: "", trim: true },
+    kind: { type: String, default: "", trim: true },
   },
   { collection: "whatsappstocklogs" }
 );
