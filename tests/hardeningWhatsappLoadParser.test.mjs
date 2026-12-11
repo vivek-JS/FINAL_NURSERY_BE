@@ -406,7 +406,8 @@ test("partial load names what is still left", async () => {
   );
   assert.match(partial, /^अजून भरायचे बाकी/);
   assert.match(partial, /एकूण 3300 रोपे/);
-  assert.match(partial, /\*Watermelon · Navkiran\*/);
+  assert.match(partial, /------\n\*Watermelon · Navkiran\*/);
+  assert.match(partial, /1 वरील sowing ने गाडी भरा\n2 sowing बदला\n3 copy paste/);
   assert.doesNotMatch(partial, /गाडी भरली/);
   const full = buildLoadSlipMessage(
     { transportId: "1485" },

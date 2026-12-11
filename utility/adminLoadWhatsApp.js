@@ -126,7 +126,9 @@ export function buildLoadSlipMessage(
     places.length ? `गाव: ${places.join(", ")}` : "",
     loadLine,
     qty > 0 ? `एकूण ${qty} रोपे` : "",
+    left ? "------" : "",
     left,
+    left ? `\n${SLIP_SOWING_CHOICE_FOOTER}` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -161,7 +163,7 @@ function piecesForRemainingPlants(pieces, leftPlants) {
 export async function remainingVarietyCrates(dispatch) {
   const rows = Array.isArray(dispatch?.plantsDetails) ? dispatch.plantsDetails : [];
   const details = Array.isArray(dispatch?.orderDispatchDetails) ? dispatch.orderDispatchDetails : [];
-  if (!rows.length) return "";
+  if (!rows.length) return { text: "", varieties: [] };
   const orderIds = details.map((row) => row?.orderId).filter(Boolean);
   const orders = orderIds.length
     ? await Order.find({ _id: { $in: orderIds } }).select("plantName plantSubtype").lean()
@@ -172,7 +174,14 @@ export async function remainingVarietyCrates(dispatch) {
       { plantId: String(order.plantName || ""), subTypeId: String(order.plantSubtype || "") },
     ])
   );
+  let sowingsByKey = new Map();
+  try {
+    sowingsByKey = await linkedSowingsByVarietyForDispatch(dispatch);
+  } catch {
+    sowingsByKey = new Map();
+  }
   const blocks = [];
+  const shortRows = [];
   rows.forEach((row, index) => {
     const plantId = String(row.plantId || "");
     const subTypeId = String(row.subTypeId || "");
@@ -194,15 +203,27 @@ export async function remainingVarietyCrates(dispatch) {
     if (need > 0 && left <= Math.floor(need * 0.02)) return;
     if (left <= 0) return;
     const pieces = piecesFromCrates(row.crates);
+    const shown = loaded > 0 ? piecesForRemainingPlants(pieces, left) : pieces;
     const split = splitDispatchPlantLabel(row.name);
-    const block = formatVarietyBlock(
-      split.plant || "",
-      split.variety || "",
-      loaded > 0 ? piecesForRemainingPlants(pieces, left) : pieces
-    );
-    if (block) blocks.push(block);
+    const sowings = sowingsByKey.get(`${plantId}\0${subTypeId}`) || [];
+    const block = formatVarietyBlock(split.plant || "", split.variety || "", shown, sowings);
+    if (!block) return;
+    blocks.push(block);
+    shortRows.push({
+      ...row,
+      quantity: left,
+      totalPlants: left,
+      crates: shown.map((piece) => ({
+        cavityName: piece.cavityName || "",
+        crateCount: piece.crates,
+        plantCount: piece.plants,
+      })),
+    });
   });
-  return blocks.join("\n\n");
+  return {
+    text: blocks.join("\n------\n"),
+    varieties: slipChoiceVarieties(shortRows, sowingsByKey),
+  };
 }
 
 async function villagesOf(dispatch) {
@@ -469,15 +490,27 @@ export function scheduleAdminLoadWhatsApp(
       let villages = [];
       let source = dispatch;
       let remaining = "";
+      let varieties = [];
       try {
         const fresh = dispatch?._id ? await Dispatch.findById(dispatch._id).lean() : null;
         if (fresh) source = fresh;
         villages = await villagesOf(source);
-        remaining = await remainingVarietyCrates(source);
+        const left = await remainingVarietyCrates(source);
+        remaining = left?.text || "";
+        varieties = left?.varieties || [];
       } catch (err) {
         console.error("[adminLoadWhatsApp] village", err?.message || err);
       }
       const body = buildLoadSlipMessage(source, { plants, detail, villages, remaining });
+      if (remaining && varieties.length) {
+        const { rememberSlipChoice } = await import("../services/whatsappHardeningLoadInbound.service.js");
+        rememberSlipChoice(targets, {
+          type: "hardening_slip_choice",
+          transportId: String(source?.transportId || ""),
+          dispatchId: String(source?._id || ""),
+          varieties,
+        });
+      }
       await Promise.all(targets.map((target) => sendSlip(target, body, images)));
     })().catch((err) => {
       reportWhatsAppTransportFailure(err, "admin-load");
