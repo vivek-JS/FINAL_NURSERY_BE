@@ -792,10 +792,15 @@ async function handleCrateFollowText(msg, session, text) {
       if (loadedOk) {
         if (fullyLoaded) clearSession(chatJid);
         else {
-          setSession(chatJid, {
-            type: "hardening_crate_follow",
+          const listed = await listDispatchActiveSowings({
             transportId: session.transportId,
-            dispatchId: session.dispatchId,
+          });
+          if (listed?.reply) parts.push(listed.reply);
+          setSession(chatJid, {
+            type: "hardening_sowing_menu",
+            transportId: listed?.transportId || session.transportId,
+            dispatchId: listed?.dispatchId || session.dispatchId,
+            candidates: listed?.candidates || [],
           });
         }
       }

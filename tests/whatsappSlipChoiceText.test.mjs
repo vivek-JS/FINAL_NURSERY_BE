@@ -146,6 +146,21 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
     /Papaya · W-46\n\*21 crates\*\n10 loose plants\n\*Total 22 crates\*\n1\) \*28\/11\* —> \*6,960\*\n2\) \*28\/11\* —> \*9,180\*/
   );
   assert.doesNotMatch(w46, /6,960\*\n\*/);
+  const done = formatCavitySowingList("1524", [
+    { cavity: "60 Cavity", crop: "Papaya · W-46", label: "1) *28/11* —> *6,960*" },
+    { filled: true, cavity: "126 Cavity", crop: "Watermelon · Impact" },
+  ]);
+  assert.match(done, /Papaya · W-46\n1\) \*28\/11\* —> \*6,960\*/);
+  assert.match(done, /Watermelon · Impact\nभरले/);
+  const partialImpact = formatCavitySowingList("1524", [
+    {
+      cavity: "126 Cavity",
+      crop: "Watermelon · Impact",
+      label: "3) *27/11* —> *91,530*",
+      loaded: 2400,
+    },
+  ]);
+  assert.match(partialImpact, /Watermelon · Impact\nभरले \*2,400\*\n3\) \*27\/11\*/);
   const plain = formatCavitySowingList("1524", [{ cavity: "45 Cavity", crop: "Papaya · W-46", label: "1) *28/11* — बाकी *1,270*" }]);
   assert.match(plain, /2-3000 4-500/);
   assert.match(plain, /2 3 4-5000/);

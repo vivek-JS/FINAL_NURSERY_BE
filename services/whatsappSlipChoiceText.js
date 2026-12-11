@@ -110,7 +110,15 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0 
         cavityPrinted = true;
       }
       const pandurang = isPandurangCrop(crop);
-      if (crop && crop !== "Sowing") lines.push(pandurang ? "Pandurang" : crop);
+      const name = pandurang ? "Pandurang" : crop;
+      if (labels.every((item) => item?.filled)) {
+        if (name && name !== "Sowing") lines.push(name);
+        lines.push("भरले");
+        continue;
+      }
+      if (name && name !== "Sowing") lines.push(name);
+      const loaded = labels.reduce((max, item) => Math.max(max, Number(item?.loaded) || 0), 0);
+      if (loaded > 0) lines.push(`भरले *${fmt(loaded)}*`);
       const pieces = labels.find((item) => Array.isArray(item?.pieces) && item.pieces.length)?.pieces;
       for (const line of formatVarietyLoadLines(pieces)) lines.push(line);
       for (const item of labels) {

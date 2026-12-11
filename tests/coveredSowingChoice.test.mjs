@@ -158,4 +158,10 @@ test("a hyphen quantity that misses the variety is a Marathi error", () => {
     1270
   );
   assert.equal(full, "");
+
+  const partial = sowingVarietyQtyError(
+    [{ index: 4, qty: 2400, explicit: true, crop: "Watermelon · Impact" }],
+    18142
+  );
+  assert.equal(partial, "");
 });

@@ -1010,6 +1010,7 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
   const plantRows = await plantRowsForDispatch(dispatchDoc);
   const loadedSums = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
   const candidates = [];
+  const shown = [];
 
   for (const row of plantRows) {
     const banana =
@@ -1019,10 +1020,16 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
     if (banana || !row.sowingAllowed) continue;
     const need = plantsOnDetail(dispatchDoc, row);
     const loaded = Number(loadedSums.byRow?.get(row.plantRowIndex) || 0);
-    if (need < 1 || need - loaded <= Math.floor(need * 0.02)) continue;
+    const crop = [row.plantName, row.subtypeName].filter(Boolean).join(" · ");
+    const cavity = rowCavityName(dispatchDoc, row);
     const plantOk = !plant || namesLooseMatch(row.plantName, plant) || namesLooseMatch(row.subtypeName, plant);
     const varietyOk = !variety || varietyLooseMatch(row.subtypeName, variety) || varietyLooseMatch(row.plantName, variety);
     if (!plantOk || !varietyOk) continue;
+    if (need >= 1 && need - loaded <= Math.floor(need * 0.02)) {
+      shown.push({ filled: true, cavity, crop });
+      continue;
+    }
+    if (need < 1) continue;
     let options;
     try {
       options = await listSowBatchOptionsForDispatch(dispatchDoc._id, row.plantRowIndex);
@@ -1037,10 +1044,10 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
         ? String(batch.sowingName || "").replace(/^fresh\b/i, "Fresh").trim() || "Fresh"
         : String(batch.sowingName || "").trim();
       const detail = (dispatchDoc.plantsDetails || [])[row.plantRowIndex];
-      candidates.push({
+      const item = {
         index: candidates.length + 1,
-        cavity: rowCavityName(dispatchDoc, row),
-        crop: [row.plantName, row.subtypeName].filter(Boolean).join(" · "),
+        cavity,
+        crop,
         label: formatSowingChangeLine(candidates.length + 1, {
           name: displayName,
           date: displayDate,
@@ -1054,7 +1061,10 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
         plantRowIndex: row.plantRowIndex,
         orderId: pickOrderId(options, available),
         available,
-      });
+        loaded,
+      };
+      candidates.push(item);
+      shown.push(item);
     }
   }
 
@@ -1066,7 +1076,7 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
     };
   }
   return {
-    reply: formatCavitySowingList(dispatchDoc.transportId, candidates, { bananaQty }),
+    reply: formatCavitySowingList(dispatchDoc.transportId, shown, { bananaQty }),
     candidates,
     dispatchId: String(dispatchDoc._id),
     transportId: String(dispatchDoc.transportId || transportId),
@@ -1285,12 +1295,12 @@ export async function emptyLoadedVehicle(transportId) {
   };
 }
 
-/** Hyphen qty must add up to that variety on the vehicle. Bare numbers already take the full need. */
+/** A short hyphen qty is a partial load. More than the vehicle still needs is an error. */
 export function sowingVarietyQtyError(items, need) {
   if (!items?.some((item) => item.explicit)) return "";
   const total = items.reduce((sum, item) => sum + (Math.floor(Number(item.qty)) || 0), 0);
   const want = Math.max(0, Math.floor(Number(need) || 0));
-  if (total === want) return "";
+  if (total <= want) return "";
   const crop = String(items[0].crop || "variety").trim() || "variety";
   const wrote = items.map((item) => `${item.index}-${Math.floor(Number(item.qty)) || 0}`).join(" ");
   return [
