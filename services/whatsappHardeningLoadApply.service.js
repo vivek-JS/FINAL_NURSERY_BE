@@ -132,6 +132,34 @@ export function sowingReadyForList(plantName, sowingDate, now = new Date()) {
   return days >= minDays;
 }
 
+function isOldSowingName(batch) {
+  const name = String(batch?.sowingName || "");
+  return Boolean(batch?.oldBatch) || /\bold\b|old\/|june|जुन|जुने/i.test(name);
+}
+
+/** Mini Jumbo, Regular RB, Pingat, Old — a name, not a calendar sowing. */
+function isNamedStockSowing(batch) {
+  const name = String(batch?.sowingName || "").trim();
+  if (!name || /^fresh\b/i.test(name)) return false;
+  return true;
+}
+
+/** Dated Fresh rows wait for the crop days. Named rows and rows with no date stay. */
+export function sowingShownOnList(plantName, batch, now = new Date()) {
+  if (isOldSowingName(batch) || isNamedStockSowing(batch)) return true;
+  return sowingReadyForList(plantName, batch?.sowingDate || "", now);
+}
+
+/** Old is 1, then the sowing date ascending. A missing date goes last. */
+export function compareSowingList(a, b) {
+  const oldA = isOldSowingName(a) ? 0 : 1;
+  const oldB = isOldSowingName(b) ? 0 : 1;
+  if (oldA !== oldB) return oldA - oldB;
+  const dayA = sowingDateUtcDay(a?.sowingDate || "") ?? Number.MAX_SAFE_INTEGER;
+  const dayB = sowingDateUtcDay(b?.sowingDate || "") ?? Number.MAX_SAFE_INTEGER;
+  return dayA - dayB;
+}
+
 function namesLooseMatch(a, b) {
   const na = norm(a);
   const nb = norm(b);
@@ -1092,10 +1120,16 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
     } catch {
       continue;
     }
+    const eligible = [];
     for (const batch of options.batches || []) {
       const available = Number(batch.availablePlants ?? batch.freePlants) || 0;
       if (available === 0) continue;
-      if (!sowingReadyForList(row.plantName, batch.sowingDate || "")) continue;
+      if (!sowingShownOnList(row.plantName, batch)) continue;
+      eligible.push(batch);
+    }
+    eligible.sort(compareSowingList);
+    for (const batch of eligible) {
+      const available = Number(batch.availablePlants ?? batch.freePlants) || 0;
       const displayDate = shortLoadedDate(batch.sowingDate || batch.outDate || batch.plantReadyDate || "");
       const displayName = /^fresh\b/i.test(String(batch.sowingName || ""))
         ? String(batch.sowingName || "").replace(/^fresh\b/i, "Fresh").trim() || "Fresh"

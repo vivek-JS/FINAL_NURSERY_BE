@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import {
   coveredSowingDateDecision,
   formatCoverSowingChoiceReply,
+  compareSowingList,
   sowingDaysComplete,
   sowingReadyForList,
+  sowingShownOnList,
   sowingVarietyQtyError,
   takeFromBatches,
   varietyQtyMatchesVehicle,
@@ -178,4 +180,24 @@ test("sowing list waits 30 days for papaya, 15 for watermelon, 10 for muskmelon"
   assert.equal(sowingReadyForList("Banana", "04-12-2026", now), true);
   const justAfterMidnightIst = new Date("2026-12-10T20:00:00.000Z");
   assert.equal(sowingDaysComplete("04-12-2026", justAfterMidnightIst), 7);
+});
+
+test("named sowings stay on the list and old is first, then dates ascend", () => {
+  const now = new Date("2026-12-11T04:00:00.000Z");
+  const mini = { sowingName: "Mini Jumbo", sowingDate: "24-11-2026" };
+  const regular = { sowingName: "Regular RB", sowingDate: "24-11-2026" };
+  const young = { sowingName: "", sowingDate: "04-12-2026" };
+  const older = { sowingName: "", sowingDate: "03-11-2026" };
+  const old = { sowingName: "Old/June", sowingDate: "09-12-2026", oldBatch: true };
+  const blank = { sowingName: "", sowingDate: "" };
+  assert.equal(sowingShownOnList("Papaya", mini, now), true);
+  assert.equal(sowingShownOnList("Papaya", regular, now), true);
+  assert.equal(sowingShownOnList("Papaya", young, now), false);
+  assert.equal(sowingShownOnList("Papaya", older, now), true);
+  assert.equal(sowingShownOnList("Watermelon", blank, now), true);
+  const ordered = [regular, young, older, mini, old, blank].sort(compareSowingList);
+  assert.deepEqual(
+    ordered.map((row) => row.sowingName || row.sowingDate),
+    ["Old/June", "03-11-2026", "Regular RB", "Mini Jumbo", "04-12-2026", ""]
+  );
 });
