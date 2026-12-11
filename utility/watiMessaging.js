@@ -151,6 +151,7 @@ export async function sendWatiTemplateMessage(mobileNumber, templateName, parame
       broadcast_name: `Order_${Date.now()}`,
       parameters: parameters,
       channel_number: channelNumber,
+      language: process.env.WATI_TEMPLATE_LANGUAGE || "mr",
     };
 
     const waQuery = `91${phoneNumber}`;
