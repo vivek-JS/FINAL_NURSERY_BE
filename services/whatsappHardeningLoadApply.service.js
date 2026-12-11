@@ -33,9 +33,7 @@ import { cratePiecesForSlip, trayMapForCrateRows } from "./instantPickupDispatch
 import {
   consumeNegativePlantGap,
   consumePositivePlantGap,
-  formatDispatchGapFooter,
   openPlantGap,
-  pendingDeltasOnDispatch,
 } from "./dispatchPlantGap.service.js";
 import PlantOutward from "../models/plantOutward.model.js";
 import {
@@ -403,13 +401,10 @@ export async function replyDispatchVarietyCrates(transportId) {
     return need > 0 && need - loaded > Math.floor(need * 0.02);
   });
 
-  const gaps = pendingDeltasOnDispatch(dispatchDoc);
-  const gapMenu = gaps.length > 0 && openSowingRows.length < 1;
-  const gapFooter = formatDispatchGapFooter(gaps, { withMenu: gapMenu });
-
-  if (slip.fullyLoaded && gaps.every((gap) => gap <= 0)) {
+  // वाढवा / कमी करा is a separate order-edit WhatsApp alert — never append to the D slip.
+  if (slip.fullyLoaded) {
     return {
-      reply: gapFooter ? `${slip.reply}\n\n${gapFooter}` : slip.reply,
+      reply: slip.reply,
       dispatchId: String(dispatchDoc._id),
       transportId: String(dispatchDoc.transportId || id),
       transportStatus: String(dispatchDoc.transportStatus || ""),
@@ -426,10 +421,8 @@ export async function replyDispatchVarietyCrates(transportId) {
   if (slip.loaded) {
     const sowingsByKey = await linkedSowingsByVarietyForDispatch(dispatchDoc).catch(() => new Map());
     const slipChoices = slipChoicesFromRows(dispatchDoc, openSowingRows, sowingsByKey, loadedSums.byRow);
-    let reply = gapMenu ? slip.reply : appendSlipFooter(slip.reply, { canEmpty: true });
-    if (gapFooter) reply = `${reply}\n\n${gapFooter}`;
     return {
-      reply,
+      reply: appendSlipFooter(slip.reply, { canEmpty: true }),
       dispatchId: String(dispatchDoc._id),
       transportId: String(dispatchDoc.transportId || id),
       transportStatus: String(dispatchDoc.transportStatus || ""),
@@ -440,7 +433,7 @@ export async function replyDispatchVarietyCrates(transportId) {
       lines: slip.lines,
       loaded: true,
       fullyLoaded: false,
-      gapMenu,
+      gapMenu: false,
     };
   }
 
@@ -484,8 +477,7 @@ export async function replyDispatchVarietyCrates(transportId) {
   });
   const sowingAllowed = openSowingRows.length > 0;
   const slipChoices = slipChoicesFromRows(dispatchDoc, openSowingRows, sowingsByKey, loadedSums.byRow);
-  if (sowingAllowed && !gapMenu) reply = appendSlipFooter(reply);
-  if (gapFooter) reply = `${reply}\n\n${gapFooter}`;
+  if (sowingAllowed) reply = appendSlipFooter(reply);
 
   return {
     reply,
@@ -498,7 +490,7 @@ export async function replyDispatchVarietyCrates(transportId) {
     loadState: "empty",
     loaded: false,
     fullyLoaded: false,
-    gapMenu,
+    gapMenu: false,
   };
 }
 

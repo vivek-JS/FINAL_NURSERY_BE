@@ -68,9 +68,10 @@ Banana
   assert.match(add, /1\) देवगिरी 1600 — \*100\*/);
 });
 
-test("open gap is only the office pendingPlantDelta, not empty-vehicle need", () => {
+test("open gap is only office pending after shed load, not empty-vehicle need", () => {
   assert.equal(openPlantGap({ pendingPlantDelta: -50, shedLoadedQuantity: 100 }), -50);
-  assert.equal(openPlantGap({ pendingPlantDelta: 160, shedLoadedQuantity: 0 }), 160);
+  assert.equal(openPlantGap({ pendingPlantDelta: 160, shedLoadedQuantity: 9000 }), 160);
+  assert.equal(openPlantGap({ pendingPlantDelta: 9000, shedLoadedQuantity: 0 }), 0);
   assert.equal(openPlantGap({ pendingPlantDelta: 0, dispatchQuantity: 9000, shedLoadedQuantity: 0 }), 0);
   assert.equal(openPlantGap({ pendingPlantDelta: 0, dispatchQuantity: 160, shedLoadedQuantity: 100 }), 0);
   const text = formatPlantGapMessage({
@@ -87,13 +88,12 @@ test("open gap is only the office pendingPlantDelta, not empty-vehicle need", ()
   assert.doesNotMatch(text, /500/);
 });
 
-test("D slip has no वाढवा footer when nothing was order-edited", () => {
+test("empty vehicle pending is ignored; loaded vehicle keeps edit delta only", () => {
   assert.equal(formatDispatchGapFooter([0, 0], { withMenu: true }), "");
-  assert.equal(formatDispatchGapFooter([], { withMenu: true }), "");
   assert.deepEqual(
     pendingDeltasOnDispatch({
       orderDispatchDetails: [
-        { dispatchQuantity: 9000, shedLoadedQuantity: 0, pendingPlantDelta: 0 },
+        { dispatchQuantity: 9000, shedLoadedQuantity: 0, pendingPlantDelta: 9000 },
       ],
     }),
     []
@@ -101,10 +101,10 @@ test("D slip has no वाढवा footer when nothing was order-edited", () =>
   assert.deepEqual(
     pendingDeltasOnDispatch({
       orderDispatchDetails: [
-        { dispatchQuantity: 9000, shedLoadedQuantity: 0, pendingPlantDelta: 500 },
+        { dispatchQuantity: 10000, shedLoadedQuantity: 9000, pendingPlantDelta: 1000 },
       ],
     }),
-    [500]
+    [1000]
   );
 });
 

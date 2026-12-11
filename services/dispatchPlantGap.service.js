@@ -11,9 +11,11 @@ const OPEN_STATUSES = ["PENDING", "LOADED", "IN_TRANSIT"];
 
 /**
  * Office order-edit gap still open on this line.
- * Empty / not-yet-loaded vehicles are NOT a वाढवा gap — that is normal गाडी भरा.
+ * Only when the shed already put plants on the vehicle — empty गाडी भरा is not a gap.
  */
 export function openPlantGap(detail) {
+  const loaded = Math.max(0, Math.floor(Number(detail?.shedLoadedQuantity) || 0));
+  if (loaded < 1) return 0;
   return Math.floor(Number(detail?.pendingPlantDelta) || 0);
 }
 
@@ -302,7 +304,11 @@ async function sendGapAlert(dispatchDoc, index, open, loaded) {
 
 const recentGapSends = new Map();
 
-/** Dispatch qty edit or a newly added order. The line already has the plants, so a later load must not add them again. */
+/**
+ * Dispatch qty edit or a newly added order on a vehicle that already has shed load.
+ * Uses the office edit delta only — never need−loaded (that doubles empty / full loads).
+ * plantsDetails already match the new total, so plantGapOnLine skips a second bump on load.
+ */
 export async function notifyDispatchLineGap({ dispatchId, orderId, delta }) {
   const gap = Math.floor(Number(delta) || 0);
   if (!dispatchId || !orderId || !gap) return { sent: 0 };
@@ -316,14 +322,19 @@ export async function notifyDispatchLineGap({ dispatchId, orderId, delta }) {
   if (index < 0) return { sent: 0 };
   const detail = dispatchDoc.orderDispatchDetails[index];
   const loaded = Math.max(0, Math.floor(Number(detail.shedLoadedQuantity) || 0));
-  const need = Math.max(0, Math.floor(Number(detail.dispatchQuantity) || 0));
-  const absoluteGap = need - loaded;
-  detail.pendingPlantDelta = absoluteGap;
-  detail.plantGapOnLine = absoluteGap !== 0;
+  // Empty vehicle: office edit only updates the D slip — no वाढवा / कमी करा.
+  if (loaded < 1) {
+    detail.pendingPlantDelta = 0;
+    detail.plantGapOnLine = false;
+    dispatchDoc.markModified("orderDispatchDetails");
+    await dispatchDoc.save();
+    return { sent: 0 };
+  }
+  detail.pendingPlantDelta = gap;
+  detail.plantGapOnLine = true;
   dispatchDoc.markModified("orderDispatchDetails");
   await dispatchDoc.save();
-  if (!absoluteGap) return { sent: 0 };
-  const sent = await sendGapAlert(dispatchDoc, index, absoluteGap, loaded);
+  const sent = await sendGapAlert(dispatchDoc, index, gap, loaded);
   return { sent: sent ? 1 : 0 };
 }
 
@@ -364,10 +375,12 @@ export async function notifyOpenDispatchesOfPlantGap({ orderId, delta }) {
     );
     if (index < 0) continue;
     const detail = dispatchDoc.orderDispatchDetails[index];
+    const loaded = Math.max(0, Math.floor(Number(detail.shedLoadedQuantity) || 0));
+    if (loaded < 1) continue;
     detail.pendingPlantDelta = Math.floor(Number(detail.pendingPlantDelta) || 0) + gap;
+    detail.plantGapOnLine = false;
     dispatchDoc.markModified("orderDispatchDetails");
     await dispatchDoc.save();
-    const loaded = Math.max(0, Math.floor(Number(detail.shedLoadedQuantity) || 0));
     const open = openPlantGap(detail);
     if (!open) continue;
     const sentOne = await sendGapAlert(dispatchDoc, index, open, loaded);

@@ -1683,7 +1683,21 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       }
 
       const shedLoadedQuantity = Math.max(0, Number(oldRow?.shedLoadedQuantity) || 0);
-      const plantGap = newQty - shedLoadedQuantity;
+      // वाढवा / कमी करा only when shed already loaded and office changed qty.
+      // Never need−loaded (that stamped empty D slips with the full plant count).
+      const qtyChanged = !isNewOnDispatch && newQty !== oldQty;
+      let pendingPlantDelta = 0;
+      let plantGapOnLine = false;
+      if (shedLoadedQuantity > 0 && qtyChanged) {
+        pendingPlantDelta = newQty - oldQty;
+        plantGapOnLine = true;
+      } else if (shedLoadedQuantity > 0 && isNewOnDispatch && newQty > 0) {
+        pendingPlantDelta = newQty;
+        plantGapOnLine = true;
+      } else if (shedLoadedQuantity > 0 && !qtyChanged && !isNewOnDispatch) {
+        pendingPlantDelta = Math.floor(Number(oldRow?.pendingPlantDelta) || 0);
+        plantGapOnLine = Boolean(oldRow?.plantGapOnLine) && pendingPlantDelta !== 0;
+      }
       return {
         ...row,
         orderId: row.orderId,
@@ -1691,8 +1705,8 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         lastOfficeQtyDelta,
         ...(lastOfficeEditedAt ? { lastOfficeEditedAt } : {}),
         shedLoadedQuantity,
-        pendingPlantDelta: plantGap,
-        plantGapOnLine: plantGap !== 0,
+        pendingPlantDelta,
+        plantGapOnLine,
         ...(oldRow?.shedLoadedFromSecondary != null
           ? { shedLoadedFromSecondary: oldRow.shedLoadedFromSecondary }
           : {}),
@@ -1927,10 +1941,12 @@ const updateDispatch = catchAsync(async (req, res, next) => {
       }
     }
 
-    const plantGapRows = [
-      ...addedLineGaps,
-      ...officeQtyDeltas.map((row) => ({ orderId: row.orderId, delta: row.delta })),
-    ];
+    const plantGapRows = hasShedLoad
+      ? [
+          ...addedLineGaps,
+          ...officeQtyDeltas.map((row) => ({ orderId: row.orderId, delta: row.delta })),
+        ]
+      : [];
     if (plantGapRows.length) {
       try {
         const { scheduleDispatchPlantGapAlerts } = await import(
@@ -2578,13 +2594,18 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
     );
     delete req._orderEditAlertQueue;
 
-    try {
-      const { scheduleDispatchPlantGapAlerts } = await import(
-        "../services/dispatchPlantGap.service.js"
-      );
-      scheduleDispatchPlantGapAlerts(dispatchOid, [{ orderId, delta: qty }]);
-    } catch (e) {
-      console.error("scheduleDispatchPlantGapAlerts:", e?.message || e);
+    const quickAddHasShedLoad = (existingDispatch.orderDispatchDetails || []).some(
+      (r) => (Number(r?.shedLoadedQuantity) || 0) > 0
+    );
+    if (quickAddHasShedLoad) {
+      try {
+        const { scheduleDispatchPlantGapAlerts } = await import(
+          "../services/dispatchPlantGap.service.js"
+        );
+        scheduleDispatchPlantGapAlerts(dispatchOid, [{ orderId, delta: qty }]);
+      } catch (e) {
+        console.error("scheduleDispatchPlantGapAlerts:", e?.message || e);
+      }
     }
 
     if (newStatus === "DISPATCHED") {
