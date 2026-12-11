@@ -147,6 +147,32 @@ test("a dispatch quantity change is not added again when the gap is loaded", asy
   assert.equal(doc.plantsDetails[0].quantity, 150);
 });
 
+test("a normal full load does not double the vehicle qty", async () => {
+  const doc = {
+    orderDispatchDetails: [
+      {
+        orderId: "order-1",
+        dispatchQuantity: 3700,
+        originalDispatchQuantity: 3700,
+        pendingPlantDelta: 0,
+        plantGapOnLine: false,
+        shedLoadedQuantity: 0,
+      },
+    ],
+    plantsDetails: [{ quantity: 3700, totalPlants: 3700, crates: [] }],
+    markModified() {},
+    async save() {},
+  };
+  const applied = await consumePositivePlantGap(
+    doc,
+    { orderId: "order-1", plantRowIndex: 0 },
+    { batchNumber: "RB Mix", qty: 3700 }
+  );
+  assert.equal(applied, false);
+  assert.equal(doc.orderDispatchDetails[0].dispatchQuantity, 3700);
+  assert.equal(doc.plantsDetails[0].quantity, 3700);
+});
+
 test("a named batch minus takes only that batch off the vehicle", () => {
   const lines = [
     { batchNumber: "RB 1601", batchId: "a", secondaryOutwardId: "o1", plants: 80, pollyhouse: "Purandar" },

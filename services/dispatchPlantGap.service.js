@@ -220,7 +220,11 @@ function explicitLineQty(line) {
 }
 
 /**
- * Load qty equals the pending increase → raise crates and the dispatch qty, then clear the gap.
+ * Load qty equals the pending office increase (वाढवा) → raise crates and the
+ * dispatch qty when the line does not already include them, then clear the gap.
+ *
+ * Only pendingPlantDelta counts. need−loaded must not be treated as a gap, or a
+ * normal full load (e.g. 3700 on an empty 3700 vehicle) doubles the vehicle.
  * Returns true when the in-memory dispatch was updated.
  */
 export async function consumePositivePlantGap(dispatchDoc, row, line) {
@@ -229,14 +233,13 @@ export async function consumePositivePlantGap(dispatchDoc, row, line) {
   if (asked < 1 || index < 0) return false;
   const detail = dispatchDoc.orderDispatchDetails[index];
   const pending = Math.floor(Number(detail?.pendingPlantDelta) || 0);
-  const open = openPlantGap(detail);
-  if (open < 1 || open !== asked) return false;
+  if (pending < 1 || pending !== asked) return false;
   if (!detail.plantGapOnLine) {
     const plant = (dispatchDoc.plantsDetails || [])[Number(row.plantRowIndex)];
-    if (plant) applyPlantCountDelta(plant, open);
-    detail.dispatchQuantity = Math.max(0, (Number(detail.dispatchQuantity) || 0) + open);
+    if (plant) applyPlantCountDelta(plant, pending);
+    detail.dispatchQuantity = Math.max(0, (Number(detail.dispatchQuantity) || 0) + pending);
   }
-  detail.pendingPlantDelta = Math.max(0, pending - open);
+  detail.pendingPlantDelta = Math.max(0, pending - asked);
   if (!detail.pendingPlantDelta) detail.plantGapOnLine = false;
   dispatchDoc.markModified?.("plantsDetails");
   dispatchDoc.markModified?.("orderDispatchDetails");
