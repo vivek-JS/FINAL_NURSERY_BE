@@ -198,10 +198,13 @@ export async function consumePositivePlantGap(dispatchDoc, row, line) {
   const pending = Math.floor(Number(detail?.pendingPlantDelta) || 0);
   const open = openPlantGap(detail);
   if (open < 1 || open !== asked) return false;
-  const plant = (dispatchDoc.plantsDetails || [])[Number(row.plantRowIndex)];
-  if (plant) applyPlantCountDelta(plant, open);
-  detail.dispatchQuantity = Math.max(0, (Number(detail.dispatchQuantity) || 0) + open);
+  if (!detail.plantGapOnLine) {
+    const plant = (dispatchDoc.plantsDetails || [])[Number(row.plantRowIndex)];
+    if (plant) applyPlantCountDelta(plant, open);
+    detail.dispatchQuantity = Math.max(0, (Number(detail.dispatchQuantity) || 0) + open);
+  }
   detail.pendingPlantDelta = Math.max(0, pending - open);
+  if (!detail.pendingPlantDelta) detail.plantGapOnLine = false;
   dispatchDoc.markModified?.("plantsDetails");
   dispatchDoc.markModified?.("orderDispatchDetails");
   await dispatchDoc.save();
@@ -218,10 +221,13 @@ export async function consumeNegativePlantGap(dispatchDoc, unloadedQty) {
     .filter((hit) => hit.gap < 0 && -hit.gap === qty);
   if (hits.length !== 1) return false;
   const hit = hits[0];
-  const plant = (dispatchDoc.plantsDetails || [])[hit.index];
-  if (plant) applyPlantCountDelta(plant, hit.gap);
-  hit.detail.dispatchQuantity = Math.max(0, (Number(hit.detail.dispatchQuantity) || 0) + hit.gap);
+  if (!hit.detail.plantGapOnLine) {
+    const plant = (dispatchDoc.plantsDetails || [])[hit.index];
+    if (plant) applyPlantCountDelta(plant, hit.gap);
+    hit.detail.dispatchQuantity = Math.max(0, (Number(hit.detail.dispatchQuantity) || 0) + hit.gap);
+  }
   hit.detail.pendingPlantDelta = 0;
+  hit.detail.plantGapOnLine = false;
   dispatchDoc.markModified?.("plantsDetails");
   dispatchDoc.markModified?.("orderDispatchDetails");
   await dispatchDoc.save();
@@ -231,6 +237,72 @@ export async function consumeNegativePlantGap(dispatchDoc, unloadedQty) {
 function cropLabel(dispatchDoc, detailIndex) {
   const plant = (dispatchDoc?.plantsDetails || [])[detailIndex];
   return String(plant?.name || "").replace(/\s*->\s*/g, " · ").trim();
+}
+
+async function sendGapAlert(dispatchDoc, index, open, loaded) {
+  const driverName = String(dispatchDoc.driverName || "").trim();
+  const driverMobile = String(dispatchDoc.driverMobile || "").trim();
+  const driver =
+    driverName && driverMobile && !driverName.includes(driverMobile)
+      ? `${driverName} (${driverMobile})`
+      : driverName || driverMobile;
+  const message = formatPlantGapMessage({
+    delta: open,
+    loaded,
+    transportId: dispatchDoc.transportId,
+    vehicle: dispatchDoc.vehicleNumber || dispatchDoc.vehicleName || "",
+    driver,
+    crop: cropLabel(dispatchDoc, index),
+  });
+  if (!message) return false;
+  await alertAdmins(message, `plant gap TID ${dispatchDoc.transportId}`);
+  return true;
+}
+
+/** Dispatch qty edit or a newly added order. The line already has the plants, so a later load must not add them again. */
+export async function notifyDispatchLineGap({ dispatchId, orderId, delta }) {
+  const gap = Math.floor(Number(delta) || 0);
+  if (!dispatchId || !orderId || !gap) return { sent: 0 };
+  const dispatchDoc = await Dispatch.findById(dispatchId);
+  if (!dispatchDoc || !OPEN_STATUSES.includes(String(dispatchDoc.transportStatus || ""))) {
+    return { sent: 0 };
+  }
+  const index = (dispatchDoc.orderDispatchDetails || []).findIndex(
+    (row) => String(row?.orderId || "") === String(orderId)
+  );
+  if (index < 0) return { sent: 0 };
+  const detail = dispatchDoc.orderDispatchDetails[index];
+  detail.pendingPlantDelta = Math.floor(Number(detail.pendingPlantDelta) || 0) + gap;
+  detail.plantGapOnLine = true;
+  dispatchDoc.markModified("orderDispatchDetails");
+  await dispatchDoc.save();
+  const loaded = Math.max(0, Math.floor(Number(detail.shedLoadedQuantity) || 0));
+  const open = openPlantGap(detail);
+  if (!open) return { sent: 0 };
+  const sent = await sendGapAlert(dispatchDoc, index, open, loaded);
+  return { sent: sent ? 1 : 0 };
+}
+
+export function scheduleDispatchPlantGapAlerts(dispatchId, rows) {
+  const list = (rows || []).filter(
+    (row) => row?.orderId && Math.floor(Number(row.delta) || 0) !== 0
+  );
+  if (!dispatchId || !list.length) return;
+  setImmediate(() => {
+    (async () => {
+      for (const row of list) {
+        try {
+          await notifyDispatchLineGap({
+            dispatchId,
+            orderId: row.orderId,
+            delta: row.delta,
+          });
+        } catch (error) {
+          console.error("[plant gap] dispatch line notify failed:", error?.message || error);
+        }
+      }
+    })();
+  });
 }
 
 export async function notifyOpenDispatchesOfPlantGap({ orderId, delta }) {
@@ -254,23 +326,8 @@ export async function notifyOpenDispatchesOfPlantGap({ orderId, delta }) {
     const loaded = Math.max(0, Math.floor(Number(detail.shedLoadedQuantity) || 0));
     const open = openPlantGap(detail);
     if (!open) continue;
-    const driverName = String(dispatchDoc.driverName || "").trim();
-    const driverMobile = String(dispatchDoc.driverMobile || "").trim();
-    const driver =
-      driverName && driverMobile && !driverName.includes(driverMobile)
-        ? `${driverName} (${driverMobile})`
-        : driverName || driverMobile;
-    const message = formatPlantGapMessage({
-      delta: open,
-      loaded,
-      transportId: dispatchDoc.transportId,
-      vehicle: dispatchDoc.vehicleNumber || dispatchDoc.vehicleName || "",
-      driver,
-      crop: cropLabel(dispatchDoc, index),
-    });
-    if (!message) continue;
-    await alertAdmins(message, `plant gap TID ${dispatchDoc.transportId}`);
-    sent += 1;
+    const sentOne = await sendGapAlert(dispatchDoc, index, open, loaded);
+    if (sentOne) sent += 1;
   }
   return { sent };
 }

@@ -113,6 +113,7 @@ export const updateOrderWithLedgerSync = async ({
   /** Collect { previousOrder, updatedOrder, entries } for post-commit WhatsApp alerts */
   editAlertQueue = null,
   req = null,
+  skipPlantGap = false,
 }) => {
   const resolvedEditAlertQueue =
     editAlertQueue ?? req?._orderEditAlertQueue ?? null;
@@ -165,6 +166,7 @@ export const updateOrderWithLedgerSync = async ({
     new: true,
     runValidators: true,
     session,
+    ...(skipPlantGap ? { skipPlantGap: true } : {}),
     ...mongooseUpdateOptions,
   });
 
@@ -1360,6 +1362,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         userId: req.user?._id,
           req,
         contextLabel: "update_dispatch_add_order",
+        skipPlantGap: true,
         updateOperation: {
           $set: setUpdateDispatchAdd,
           $push: { dispatchHistory: dispatchHistoryEntry },
@@ -1477,6 +1480,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         userId: req.user?._id,
           req,
         contextLabel: "update_dispatch_qty_change",
+        skipPlantGap: true,
         updateOperation: {
           $set: setPayload,
         },
@@ -1501,6 +1505,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
     const officeEditNow = new Date();
     let dispatchLastOfficeEditedAt = existing.lastOfficeEditedAt || null;
     const officeQtyDeltas = [];
+    const addedLineGaps = [];
 
     nextOrderDispatchDetails = nextOrderDispatchDetails.map((row) => {
       const oid = String(row.orderId);
@@ -1539,6 +1544,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         }
       } else if (isNewOnDispatch) {
         lastOfficeQtyDelta = 0;
+        if (newQty > 0) addedLineGaps.push({ orderId: oid, delta: newQty });
       }
 
       return {
@@ -1744,6 +1750,21 @@ const updateDispatch = catchAsync(async (req, res, next) => {
         scheduleDispatchQtyChangeWhatsApp(officeQtyDeltas);
       } catch (e) {
         console.error("scheduleDispatchQtyChangeWhatsApp:", e?.message || e);
+      }
+    }
+
+    const plantGapRows = [
+      ...addedLineGaps,
+      ...officeQtyDeltas.map((row) => ({ orderId: row.orderId, delta: row.delta })),
+    ];
+    if (plantGapRows.length) {
+      try {
+        const { scheduleDispatchPlantGapAlerts } = await import(
+          "../services/dispatchPlantGap.service.js"
+        );
+        scheduleDispatchPlantGapAlerts(updated._id, plantGapRows);
+      } catch (e) {
+        console.error("scheduleDispatchPlantGapAlerts:", e?.message || e);
       }
     }
 
@@ -2376,6 +2397,15 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
       req.user?.name || req.user?.email || "Unknown"
     );
     delete req._orderEditAlertQueue;
+
+    try {
+      const { scheduleDispatchPlantGapAlerts } = await import(
+        "../services/dispatchPlantGap.service.js"
+      );
+      scheduleDispatchPlantGapAlerts(dispatchOid, [{ orderId, delta: qty }]);
+    } catch (e) {
+      console.error("scheduleDispatchPlantGapAlerts:", e?.message || e);
+    }
 
     if (newStatus === "DISPATCHED") {
       (async () => {

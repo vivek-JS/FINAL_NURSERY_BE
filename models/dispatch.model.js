@@ -204,6 +204,11 @@ const dispatchSchema = new Schema(
             type: Number,
             default: 0,
           },
+          // The vehicle line already includes this gap. A matching load must not add it again.
+          plantGapOnLine: {
+            type: Boolean,
+            default: false,
+          },
           totalPlantsAfterAdjustments: {
             type: Number,
             default: 0,

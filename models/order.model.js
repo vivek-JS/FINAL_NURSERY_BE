@@ -1965,7 +1965,7 @@ orderSchema.pre("findOneAndUpdate", async function (next) {
       : Number(previous.additionalPlants));
   const prevPlants = Number(previous.numberOfPlants) + Number(previous.additionalPlants);
   const plantDelta = nextPlants - prevPlants;
-  if (plantDelta && doc?._id) {
+  if (plantDelta && doc?._id && !this.getOptions()?.skipPlantGap) {
     this._plantQtyGap = { orderId: doc._id, delta: plantDelta };
   }
 

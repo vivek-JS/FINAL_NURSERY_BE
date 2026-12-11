@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   applyPlantCountDelta,
+  consumePositivePlantGap,
   formatDispatchGapFooter,
   formatPlantGapMessage,
   openPlantGap,
@@ -80,6 +81,32 @@ test("adding the gap keeps the crate size and the new plant total", () => {
   assert.equal(plants, 600);
   assert.equal(plant.quantity, 600);
   assert.equal(plant.totalPlants, 600);
+});
+
+test("a dispatch quantity change is not added again when the gap is loaded", async () => {
+  const doc = {
+    orderDispatchDetails: [
+      {
+        orderId: "order-1",
+        dispatchQuantity: 150,
+        pendingPlantDelta: 50,
+        plantGapOnLine: true,
+        shedLoadedQuantity: 0,
+      },
+    ],
+    plantsDetails: [{ quantity: 150, totalPlants: 150, crates: [] }],
+    markModified() {},
+    async save() {},
+  };
+  const applied = await consumePositivePlantGap(
+    doc,
+    { orderId: "order-1", plantRowIndex: 0 },
+    { batchNumber: "1600", qty: 50 }
+  );
+  assert.equal(applied, true);
+  assert.equal(doc.orderDispatchDetails[0].dispatchQuantity, 150);
+  assert.equal(doc.orderDispatchDetails[0].pendingPlantDelta, 0);
+  assert.equal(doc.plantsDetails[0].quantity, 150);
 });
 
 test("a short variety load is rejected and a full one is kept", () => {
