@@ -94,7 +94,7 @@ test("buildInstantPickupDispatch: one row per plant with crate target from the t
   assert.equal(doc.isInstantPickup, true);
   assert.equal(doc.transportStatus, "PENDING");
   assert.equal(doc.driverName, INSTANT_PICKUP_DRIVER);
-  assert.equal(doc.plantsDetails[0].name, "Papaya -> Taiwan");
+  assert.equal(doc.plantsDetails[0].name, "Papaya · Taiwan");
   assert.equal(doc.plantsDetails[0].crates[0].crateCount, 3);
   assert.equal(doc.orderDispatchDetails[0].dispatchQuantity, 300);
   assert.equal(doc.orderDispatchDetails[0].remainingAfterDispatch, 0);

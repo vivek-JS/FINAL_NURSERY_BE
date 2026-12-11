@@ -11,6 +11,7 @@ import {
   extractBatchFromBlob,
   formatLoadedVehicleReply,
   formatPartialVehicleStatusReply,
+  formatVarietyBlock,
   formatVarietyCratesReply,
   parseCancelDispatchCommand,
   parseCrateFollowMessage,
@@ -432,6 +433,15 @@ test("variety date qty is a sowing load without the plant name", () => {
   assert.equal(line.picks[0].kind, "date");
   assert.equal(line.picks[0].dateIso, "2026-11-26");
   assert.equal(line.picks[0].qty, 2400);
+});
+
+test("variety label does not keep the arrow", () => {
+  const block = formatVarietyBlock("Papaya -> W-46", "", [
+    { crates: 21, plants: 1260 },
+    { crates: 1, plants: 10 },
+  ]);
+  assert.match(block, /\*Papaya · W-46\*/);
+  assert.doesNotMatch(block, /->/);
 });
 
 test("crates plus loose plants is a variety load", () => {

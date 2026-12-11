@@ -172,7 +172,7 @@ export function buildInstantPickupDispatch(order, { lines, trayById, fallbackTra
       Number(tray?.cavity) || DEFAULT_TRAY_CAVITY,
       Number(tray?.numberPerCrate) || 1
     );
-    const name = [l.plantName, l.subtypeName].filter(Boolean).join(" -> ") || "Plant";
+    const name = [l.plantName, l.subtypeName].filter(Boolean).join(" · ") || "Plant";
     return {
       name,
       id: l.plantId,

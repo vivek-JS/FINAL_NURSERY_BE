@@ -583,10 +583,12 @@ function fmtCount(n) {
   return (Number(n) || 0).toLocaleString("en-IN");
 }
 
+const CROP_ARROW_RE = /\s*(?:-+>|–>|—>|−>|→|=>)\s*/;
+
 /** "Watermelon -> Prachand" → { plant, variety } */
 export function splitDispatchPlantLabel(name) {
   const parts = String(name || "")
-    .split(/\s*(?:->|→)\s*/)
+    .split(CROP_ARROW_RE)
     .map((s) => s.trim())
     .filter(Boolean);
   if (parts.length >= 2) return { plant: parts[0], variety: parts.slice(1).join(" ") };
@@ -719,7 +721,12 @@ function formatLinkedSowingsLines(sowings) {
 export function formatVarietyBlock(plant, variety, pieces, sowings = [], freeBonus = 0) {
   const summary = summarizeVarietyCrates(pieces);
   if (summary.totalCrates < 1 && summary.loosePlants < 1) return "";
-  const label = [plant, variety].filter(Boolean).join(" · ") || "Variety";
+  const label =
+    [plant, variety]
+      .flatMap((part) => String(part || "").split(CROP_ARROW_RE))
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(" · ") || "Variety";
   const gift = Math.max(0, Math.floor(Number(freeBonus) || Number(pieces?.freeBonus) || 0));
   return [
     waBold(label),
