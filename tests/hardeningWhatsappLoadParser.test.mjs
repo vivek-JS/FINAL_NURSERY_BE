@@ -10,6 +10,7 @@ import {
   parseLoadEditReply,
   extractBatchFromBlob,
   formatLoadedVehicleReply,
+  withPhotoSaved,
   formatPartialVehicleStatusReply,
   formatVarietyBlock,
   formatVarietyCratesReply,
@@ -359,6 +360,7 @@ test("loaded vehicle slip and menu choices", () => {
   assert.match(text, /2\) रोप वाढवणे/);
   assert.match(text, /3\) पूर्ण गाडी खाली करणे/);
   assert.match(formatLoadedVehicleReply({ transportId: "1215", mode: "photo", total: 100, groups: [] }), /फोटो सेव्ह झाला/);
+  assert.equal(withPhotoSaved("TID 1524\n✅ W-46 — 1,270\nफोटो पाठवा"), "TID 1524\n✅ W-46 — 1,270\nफोटो सेव्ह झाला");
   assert.equal(parseLoadedMenuChoice("2"), 2);
   assert.equal(parseLoadedMenuChoice("1 500"), null);
   assert.equal(wantsVehicleEmpty("गाडी खाली करा"), true);

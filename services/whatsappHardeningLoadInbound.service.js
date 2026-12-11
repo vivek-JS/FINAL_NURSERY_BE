@@ -20,6 +20,7 @@ import {
   stripUnlinkedEntryPrefix,
   transportIdFromCrateSlip,
   wantsVehicleEmpty,
+  withPhotoSaved,
 } from "./hardeningWhatsappLoadParser.service.js";
 import {
   applyCrateFollowLoad,
@@ -367,20 +368,26 @@ export async function handleHardeningLoadInboundMessage(msg) {
   }
 
   const sessionEarly = getSession(chatJid);
-  if (
-    msg.type === "image" &&
-    (sessionEarly?.type === "hardening_crate_follow" ||
-      sessionEarly?.type === "hardening_sowing_menu" ||
-      sessionEarly?.type === "hardening_loaded_menu" ||
-      sessionEarly?.type === "hardening_loaded_reduce" ||
-      (sessionEarly?.type === "hardening_photo_only" && !text))
-  ) {
-    if (text) await handleCrateFollowText(msg, sessionEarly, text);
+  const photoSession =
+    sessionEarly?.transportId &&
+    [
+      "hardening_crate_follow",
+      "hardening_sowing_menu",
+      "hardening_loaded_menu",
+      "hardening_loaded_reduce",
+      "hardening_slip_choice",
+      "hardening_slip_variety_pick",
+      "hardening_photo_only",
+    ].includes(sessionEarly.type);
+  if (msg.type === "image" && photoSession && (sessionEarly.type !== "hardening_photo_only" || !text)) {
+    if (text && sessionEarly.type !== "hardening_photo_only") {
+      await handleCrateFollowText(msg, sessionEarly, text);
+    }
     try {
       const media = typeof msg.downloadMedia === "function" ? await msg.downloadMedia() : null;
       const saved = await saveDispatchLoadPhoto({
         transportId: sessionEarly.transportId,
-        buffer: media?.buffer,
+        buffer: coercePhotoBuffer(media),
       });
       if (sessionEarly?.type === "hardening_photo_only") clearSession(chatJid);
       await replyChat(msg, saved.reply);
@@ -388,6 +395,10 @@ export async function handleHardeningLoadInboundMessage(msg) {
       await replyChat(msg, `❌ Photo not saved. ${err?.message || err}`);
     }
     return { handled: true, reason: "load_photo", transportId: sessionEarly.transportId };
+  }
+  if (msg.type === "image" && !text && !sessionEarly?.transportId) {
+    await replyChat(msg, "फोटो कोणत्या गाडीची?\nD पाठवा, मग फोटो.");
+    return { handled: true, reason: "photo_needs_vehicle" };
   }
 
   // "cancel D" / "cancel D 1215" — cancel that vehicle and stop anyone filling it.
@@ -725,9 +736,9 @@ async function handleDirectDispatchLoad(msg, direct) {
         const media = typeof msg.downloadMedia === "function" ? await msg.downloadMedia() : null;
         const saved = await saveDispatchLoadPhoto({
           transportId: direct.transportId,
-          buffer: media?.buffer,
+          buffer: coercePhotoBuffer(media),
         });
-        reply = saved.reply;
+        reply = saved.saved ? withPhotoSaved(reply) : `${reply}\n${saved.reply}`;
       } catch (err) {
         reply = `${reply}\n❌ Photo not saved. ${err?.message || err}`;
       }
@@ -1740,7 +1751,7 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
           transportId: hit.transportId,
           buffer: coercePhotoBuffer(media),
         });
-        reply = saved.reply;
+        reply = saved.saved ? withPhotoSaved(reply) : `${reply}\n${saved.reply}`;
       } catch (err) {
         reply = `${reply}\n❌ Photo not saved. ${err?.message || err}`;
       }

@@ -825,6 +825,15 @@ export function formatLoadedVehicleReply({ transportId, groups, total, mode = "m
   return lines.join("\n");
 }
 
+/** Photo already came with this reply, so confirm it instead of asking again. */
+export function withPhotoSaved(reply) {
+  const body = String(reply || "")
+    .replace(/\n*फोटो पाठवा\s*$/g, "")
+    .trim();
+  if (/फोटो सेव्ह झाला/.test(body)) return body;
+  return [body, "फोटो सेव्ह झाला"].filter(Boolean).join("\n");
+}
+
 /**
  * One variety already filled: the reply lists only what is still left.
  * remainingRows: [{ plant, variety, pieces }]

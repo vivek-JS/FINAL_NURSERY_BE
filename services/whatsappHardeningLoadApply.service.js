@@ -13,6 +13,7 @@ import {
   formatPartialVehicleStatusReply,
   formatReducePlantList,
   formatVarietyCratesReply,
+  withPhotoSaved,
   isBananaPlantName,
   isCupSowingName,
   parseLooseSowingDate,
@@ -1385,8 +1386,8 @@ export async function saveDispatchLoadPhoto({ transportId, buffer }) {
     files: [buffer],
     remarks: "WhatsApp load photo",
   });
-  if (!urls.length) return { reply: `❌ Photo not saved for TID ${dispatchDoc.transportId}` };
-  const slip = await loadedVehicleSlip(dispatchDoc.transportId, "photo");
+  if (!urls.length) return { reply: `❌ Photo not saved for TID ${dispatchDoc.transportId}`, saved: false };
+  const slip = await loadedVehicleSlip(dispatchDoc.transportId, "menu");
   const { lines, totalPlants } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
   const plantRows = await plantRowsForDispatch(dispatchDoc);
   const entries = await sowingEntriesByBatch(lines);
@@ -1396,7 +1397,8 @@ export async function saveDispatchLoadPhoto({ transportId, buffer }) {
     photos: [{ buffer, mimetype: "image/jpeg", originalname: "load.jpg" }],
     adminsOnly: true,
   });
-  return { reply: slip.loaded ? slip.reply : `✅ Photo saved on TID ${dispatchDoc.transportId}` };
+  const base = slip.reply || `TID ${dispatchDoc.transportId}`;
+  return { reply: withPhotoSaved(base), saved: true };
 }
 
 export async function reduceLoadedPlants({ transportId, lines, picks }) {
