@@ -15,6 +15,7 @@ import {
   parseShortReturnCommand,
   parseStockListQuery,
   parseSowingPickReply,
+  isSowingListPickReply,
   splitSowingMenuReply,
   stripUnlinkedEntryPrefix,
   transportIdFromCrateSlip,
@@ -756,12 +757,16 @@ async function handleCrateFollowText(msg, session, text) {
     return { handled: true, reason: "sowing_list" };
   }
 
-  if (session.type === "hardening_sowing_menu" && !/\d{1,2}[./-]\d{1,2}/.test(text)) {
+  if (session.type === "hardening_sowing_menu") {
     const split = splitSowingMenuReply(text, {
       maxIndex: (session.candidates || []).length,
     });
     const pick = split.pick;
-    if (pick?.mode === "error") {
+    const numbered = pick && (pick.mode === "single" || pick.mode === "multi");
+    // 3-100 used to look like a date (3/10) and skipped the list. A pick is only digits.
+    if (!(numbered || (pick?.mode === "error" && isSowingListPickReply(text)) || split.loadLines.length)) {
+      // fall through to variety + date, e.g. impact 26/11 2400
+    } else if (pick?.mode === "error") {
       await replyChat(msg, pick.message);
       return { handled: true, reason: "sowing_pick_error" };
     }

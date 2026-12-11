@@ -21,6 +21,7 @@ import {
   parseLoadedMenuChoice,
   wantsVehicleEmpty,
   parseStockListQuery,
+  isSowingListPickReply,
   parseSowingPickReply,
   isCupSowingName,
   splitPlantVariety,
@@ -104,6 +105,13 @@ test("sowing pick reply single and multi", () => {
     { index: 5, qty: null },
     { index: 4, qty: null },
     { index: 13, qty: null },
+  ]);
+  assert.equal(isSowingListPickReply("3-100 4-80"), true);
+  assert.equal(isSowingListPickReply("impact 26/11 2400"), false);
+  const vikram = parseSowingPickReply("3-100 4-80", { maxIndex: 20 });
+  assert.deepEqual(vikram.picks, [
+    { index: 3, qty: 100 },
+    { index: 4, qty: 80 },
   ]);
   const split = parseSowingPickReply("2-3000 4-500", { maxIndex: 20 });
   assert.deepEqual(split.picks, [

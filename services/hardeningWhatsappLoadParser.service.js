@@ -391,6 +391,14 @@ function sowingPickError(message) {
   return { mode: "error", message };
 }
 
+/** "3-100 4-80" and "2 3 4-5000" are sowing-list picks. "impact 26/11 2400" is not. */
+export function isSowingListPickReply(text) {
+  const ascii = clean(devanagariToAsciiDigits(text));
+  if (!ascii) return false;
+  const tokens = ascii.replace(/\s*[-–—:]\s*/g, "-").split(/\s+/).filter(Boolean);
+  return tokens.length > 0 && tokens.every((token) => /^\d+(?:-\d+)?$/.test(token));
+}
+
 /**
  * Parse sow-pick reply.
  * Space starts the next sowing: "1 5 4 13" or "2 3 4-5000".
