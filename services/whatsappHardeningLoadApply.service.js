@@ -210,7 +210,7 @@ const VARIETY_ALIASES = [
   ["अनमोल", "anmol"],
   ["जी9", "g9", "जी 9", "g 9", "grand naine"],
   ["रेग्युलर rb", "regular rb", "रेग्युलर आरबी"],
-  ["मिनी जम्बो", "mini jumbo", "minijumbo"],
+  ["मिनी जम्बो", "mini jumbo", "minijumbo", "mj"],
   ["maxx", "max", "मैक्स"],
   ["rb15", "rb 15", "१५", "15"],
 ];
@@ -4218,7 +4218,7 @@ function stockNameHintMatches(doc, hint) {
   if (/^(?:old|june|जुने|जुना)$/i.test(raw)) {
     return Boolean(doc?.oldBatch) || /old|june|जुन/i.test(sowing);
   }
-  if (/^(?:mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो)$/i.test(raw)) {
+  if (/^(?:mj|mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो)$/i.test(raw)) {
     return /mini\s*jumbo/i.test(sowing);
   }
   if (/^(?:jumbo|जम्बो)$/i.test(raw)) {
@@ -4238,7 +4238,7 @@ function stockNameHintMongo(hint) {
       $or: [{ oldBatch: true }, { sowingName: /old|june|जुन/i }],
     };
   }
-  if (/^(?:mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो)$/i.test(raw)) {
+  if (/^(?:mj|mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो)$/i.test(raw)) {
     return { sowingName: /mini\s*jumbo/i };
   }
   if (/^(?:jumbo|जम्बो)$/i.test(raw)) {

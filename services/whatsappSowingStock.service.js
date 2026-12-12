@@ -231,7 +231,7 @@ function splitNameHint(rawName) {
 }
 
 const NAME_HINT_WORD_RE =
-  /^(?:fresh|old|june|जुने|जुना|cup|कप|gh15|15no|gh|jumbo|जम्बो|mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो)$/i;
+  /^(?:fresh|old|june|जुने|जुना|cup|कप|gh15|15no|gh|jumbo|जम्बो|mj|mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो)$/i;
 
 function parseDatedSowingTail(rest) {
   const body = clean(rest);
@@ -248,7 +248,7 @@ function parseDatedSowingTail(rest) {
 }
 
 const LEADING_HINT_RE =
-  /^(mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो|fresh|old|june|जुने|जुना|cup|कप|gh15|15no|gh|jumbo|जम्बो)(?=\s)/i;
+  /^(mini[\s\-]*jumbo|minijumbo|mj|मिनि[\s\-]*जम्बो|fresh|old|june|जुने|जुना|cup|कप|gh15|15no|gh|jumbo|जम्बो)(?=\s)/i;
 
 /** "impact fresh" / "fresh impact" / "pandurang/15no" — named sowing, no date. */
 function parseNamedSowingTail(rest) {

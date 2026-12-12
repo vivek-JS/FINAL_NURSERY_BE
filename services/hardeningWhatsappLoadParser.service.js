@@ -1037,7 +1037,7 @@ function parseOneCrateFollowSegment(ascii) {
     // Variety + sowing name (ghregular / gh regular / regular / regular rb / mini jumbo / fresh / old) + qty without plant word:
     // "pandurang regular 123", "pandurang ghregular 50", "pandurang gh regular 50"
     if (
-      /(?:gh\s*regular|ghregular|regular|reglar|रेग्युलर|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old|जुने|chh?ota\s*cup|छोटा\s*कप|\bcup\b|कप|\bgh\b)/i.test(ascii) &&
+      /(?:gh\s*regular|ghregular|regular|reglar|रेग्युलर|mini\s*jumbo|minijumbo|\bmj\b|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old|जुने|chh?ota\s*cup|छोटा\s*कप|\bcup\b|कप|\bgh\b)/i.test(ascii) &&
       /\d+\s*(?:रोपे|रोपं|plants?)?$/i.test(ascii)
     ) {
       const hintLine = parseFollowChunk("", ascii, 0, {});
@@ -1271,13 +1271,16 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
   rest = stripped.text;
   // "GH Regular" / "GH" / "Regular RB" / "Regular" / "Mini Jumbo" stays a sowing-name hint; strip it from variety if another word precedes it.
   if (!nameHint) {
-    const hintRe = /\b((?:gh\s*)?(?:regular|reglar|रेग्युलर)(?:\s+rb)?|ghregular|gh|mini\s*jumbo|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old)\b|(?:^|\s)(chh?ota\s*cup|छोटा\s*कप|cup|कप)(?=\s|$)/i;
+    const hintRe =
+      /\b((?:gh\s*)?(?:regular|reglar|रेग्युलर)(?:\s+rb)?|ghregular|gh|mini\s*jumbo|minijumbo|\bmj\b|मिन[ीि]\s*जम्बो|pingat|पिंगट|fresh|old)\b|(?:^|\s)(chh?ota\s*cup|छोटा\s*कप|cup|कप)(?=\s|$)/i;
     const hm = rest.match(hintRe);
     if (hm) {
       const word = clean(hm[1] || hm[2]);
       nameHint = /cup|कप/i.test(word)
         ? "cup"
-        : word.replace(/\breglar\b/i, "regular").replace(/\bghregular\b/i, "gh regular");
+        : /^(?:mj|minijumbo|mini\s*jumbo|मिन[ीि]\s*जम्बो)$/i.test(word)
+          ? "mini jumbo"
+          : word.replace(/\breglar\b/i, "regular").replace(/\bghregular\b/i, "gh regular");
       const withoutHint = clean(rest.replace(hintRe, " "));
       if (withoutHint) rest = withoutHint;
     }
@@ -1301,7 +1304,7 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
 }
 
 const STOCK_NAME_HINT_RE =
-  /(?:^|\s)(mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो|fresh|old|june|जुने|जुना|cup|कप|gh15|15no|gh|jumbo|जम्बो)(?=\s|$)/i;
+  /(?:^|\s)(mini[\s\-]*jumbo|minijumbo|\bmj\b|मिनि[\s\-]*जम्बो|fresh|old|june|जुने|जुना|cup|कप|gh15|15no|gh|jumbo|जम्बो)(?=\s|$)/i;
 
 /** Pull Fresh/Old/Jumbo + optional date out of a stock/sowing list query. */
 function splitStockVarietyFilters(raw) {

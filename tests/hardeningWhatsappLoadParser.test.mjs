@@ -452,6 +452,18 @@ test("RB मिक्स is the shed batch RB Mix, with the plants in front", ()
   assert.equal(papaya.variety, "RB15");
 });
 
+test("pandurang Mj / MJ means Mini Jumbo sowing hint", () => {
+  for (const text of ["pandurang Mj 2300", "pandurang MJ 2300", "पांडुरंग mj 2300"]) {
+    const line = parseCrateFollowMessage(text).lines[0];
+    assert.match(String(line.variety || ""), /pandurang|पांडुरंग/i);
+    assert.equal(String(line.nameHint || "").toLowerCase(), "mini jumbo");
+    assert.equal(line.picks?.[0]?.qty, 2300);
+  }
+  const full = parseCrateFollowMessage("pandurang mini jumbo 2300").lines[0];
+  assert.equal(full.variety, "pandurang");
+  assert.equal(String(full.nameHint || "").toLowerCase(), "mini jumbo");
+});
+
 test("a bare batch number is RB, while CB and SB must be written", () => {
   const bare = parseCrateFollowMessage("3000 रोपे केळी 1600").lines[0];
   assert.equal(bare.qty, 3000);

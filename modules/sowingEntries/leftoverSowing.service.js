@@ -464,6 +464,7 @@ export function canonicalNamedBucket(name) {
   const key = foldBucketKey(name);
   if (!key) return "";
   if (
+    key === "mj" ||
     key === "mini jumbo" ||
     key === "minijumbo" ||
     key === "मिनि जम्बो" ||
