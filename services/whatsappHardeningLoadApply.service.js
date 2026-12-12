@@ -2643,7 +2643,7 @@ export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) 
     createdAt: { $gte: since },
     transportId: { $not: /^INSTANT[-_]/i },
   })
-    .select("transportId transportStatus plantsDetails orderDispatchDetails createdAt")
+    .select("transportId vehicleNumber transportStatus plantsDetails orderDispatchDetails createdAt")
     .lean();
 
   const hits = [];
@@ -2662,6 +2662,7 @@ export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) 
       if (remaining !== want && need !== want) continue;
       hits.push({
         transportId: d.transportId,
+        vehicleNumber: d.vehicleNumber || "",
         dispatchId: String(d._id),
         plantRowIndex: row.plantRowIndex,
         plantName: row.plantName || "",
@@ -2709,7 +2710,7 @@ export async function findDispatchesMatchingPendingGap({
     createdAt: { $gte: since },
     transportId: { $not: /^INSTANT[-_]/i },
   })
-    .select("transportId transportStatus plantsDetails orderDispatchDetails createdAt")
+    .select("transportId vehicleNumber transportStatus plantsDetails orderDispatchDetails createdAt")
     .lean();
 
   const hits = [];
@@ -2734,6 +2735,7 @@ export async function findDispatchesMatchingPendingGap({
       }
       hits.push({
         transportId: dispatchDoc.transportId,
+        vehicleNumber: dispatchDoc.vehicleNumber || "",
         dispatchId: String(dispatchDoc._id),
         plantRowIndex: row.plantRowIndex,
         plantName: row.plantName || "",
@@ -2814,7 +2816,7 @@ export async function findDispatchesMatchingVarietyQtyExact({
     createdAt: { $gte: since },
     transportId: { $not: /^INSTANT[-_]/i },
   })
-    .select("transportId transportStatus plantsDetails orderDispatchDetails createdAt")
+    .select("transportId vehicleNumber transportStatus plantsDetails orderDispatchDetails createdAt")
     .lean();
 
   const hits = [];
@@ -2851,6 +2853,7 @@ export async function findDispatchesMatchingVarietyQtyExact({
       }
       hits.push({
         transportId: d.transportId,
+        vehicleNumber: d.vehicleNumber || "",
         dispatchId: String(d._id),
         plantRowIndex: row.plantRowIndex,
         plantName: row.plantName || "",
@@ -2940,8 +2943,10 @@ export function formatDispatchQtyPickList(title, shed, qty, hits) {
   (hits || []).forEach((h, i) => {
     const crop = [h.plantName, h.subtypeName].filter(Boolean).join(" · ");
     const ord = h.publicOrderCode ? ` #${h.publicOrderCode}` : "";
+    const vehicle = String(h.vehicleNumber || "").trim();
+    const vehicleBit = vehicle ? ` *${vehicle}*` : "";
     lines.push(
-      `${i + 1}) TID ${h.transportId}${ord} — ${crop || "Order"} — बाकी *${fmt(h.remaining)}*`
+      `${i + 1}) TID ${h.transportId}${ord}${vehicleBit} — ${crop || "Order"} — बाकी *${fmt(h.remaining)}*`
     );
   });
   lines.push("");

@@ -413,13 +413,20 @@ test("bare SB on a shed line stays the prefix for a batch pick list", async () =
   assert.equal(apply.resolveBatchPrefixPick("nope", choices, "SB"), null);
 
   const vehicles = [
-    { transportId: "1536", plantName: "Papaya", subtypeName: "Pandurang", remaining: 4300 },
+    {
+      transportId: "1536",
+      vehicleNumber: "MH12AB1234",
+      plantName: "Papaya",
+      subtypeName: "Pandurang",
+      remaining: 4300,
+    },
     { transportId: "1540", plantName: "Papaya", subtypeName: "Pandurang", remaining: 4300 },
   ];
   const vehicleAsk = apply.formatDispatchQtyPickList("Pandurang", "", 4300, vehicles);
   assert.match(vehicleAsk, /Pandurang — \*4,300\*/);
   assert.match(vehicleAsk, /कोणती गाडी\?/);
-  assert.match(vehicleAsk, /1\) TID 1536/);
+  assert.match(vehicleAsk, /1\) TID 1536 \*MH12AB1234\*/);
+  assert.match(vehicleAsk, /2\) TID 1540 —/);
   assert.match(vehicleAsk, /1 किंवा TID 1536/);
   assert.equal(apply.resolveDispatchQtyPick("1", vehicles)?.transportId, "1536");
   assert.equal(apply.resolveDispatchQtyPick("1540", vehicles)?.transportId, "1540");
