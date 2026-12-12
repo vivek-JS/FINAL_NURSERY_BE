@@ -84,6 +84,22 @@ export function formatSowingChangeLine(index, { name = "", date = "", available 
   return `${index}) ${head} —> *${fmt(available)}*`;
 }
 
+/**
+ * Stock list row: unnamed dated entry = "sowing"; qty is remaining.
+ *   2) sowing *23/11* —> उरले *9,425*
+ *   3) Fresh *12/12* —> उरले *47,500*
+ */
+export function formatStockSowingLine(index, { name = "", date = "", available = 0 } = {}) {
+  const day = String(date || "").trim();
+  let title = String(name || "").trim();
+  if (!title || /^active$/i.test(title)) title = "sowing";
+  let head;
+  if (day && title.toLowerCase() === "sowing") head = `sowing *${day}*`;
+  else if (day && !nameAlreadyHasDate(title, day)) head = `${title} *${day}*`;
+  else head = `*${title || day || "sowing"}*`;
+  return `${index}) ${head} —> उरले *${fmt(available)}*`;
+}
+
 export function formatSowingChangeList(transportId, items) {
   return [
     `TID ${transportId}`,

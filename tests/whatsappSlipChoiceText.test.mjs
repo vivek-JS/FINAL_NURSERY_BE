@@ -8,6 +8,7 @@ import {
   formatPandurangSowingLine,
   formatSowingChangeLine,
   formatSowingChangeList,
+  formatStockSowingLine,
   formatSlipFillPaste,
   formatVarietyChangeAsk,
   slipChoiceVarieties,
@@ -262,6 +263,17 @@ test("copy-paste fill keeps a linked sowing and leaves the rest for the system t
   assert.equal(parsed.lines[3].picks[0].qty, 270);
 });
 
+test("stock list: dated unnamed row is sowing, qty is remaining", () => {
+  assert.equal(
+    formatStockSowingLine(2, { name: "", date: "23/11", available: 9425 }),
+    "2) sowing *23/11* —> उरले *9,425*"
+  );
+  assert.equal(
+    formatStockSowingLine(3, { name: "Fresh", date: "12/12", available: 47500 }),
+    "3) Fresh *12/12* —> उरले *47,500*"
+  );
+});
+
 test("standalone Sowing <variety> stock list matches TID sowing format", () => {
   const text = formatActiveSowingsStockReply(
     { plant: "", variety: "15no" },
@@ -276,11 +288,12 @@ test("standalone Sowing <variety> stock list matches TID sowing format", () => {
     text,
     [
       "Papaya · GH15",
-      "1) *GH-24/11* —> *18,120*",
-      "2) *GH-4/12* —> *13,000*",
-      "3) *GH-10/12* —> *17,000*",
+      "1) *GH-24/11* —> उरले *18,120*",
+      "2) *GH-4/12* —> उरले *13,000*",
+      "3) *GH-10/12* —> उरले *17,000*",
       "",
-      "एकूण *48,120* रोपे",
+      "एकूण उरले *48,120*",
+      "उरले सेट: 2-8000",
     ].join("\n")
   );
   assert.doesNotMatch(text, /📦|SR2026|left|sowed/);

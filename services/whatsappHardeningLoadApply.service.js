@@ -27,6 +27,7 @@ import {
   formatCavitySowingList,
   formatGhSowingTitle,
   formatSowingChangeLine,
+  formatStockSowingLine,
   slipChoiceFooter,
 } from "./whatsappSlipChoiceText.js";
 import Dispatch from "../models/dispatch.model.js";
@@ -4437,7 +4438,7 @@ export function formatActiveSowingsStockReply(query, rows) {
           ? String(r.displayDate)
           : shortLoadedDate(r.sowingDate || r.plantReadyDate || "");
       const rawName = String(r.sowingName ?? (r.kind && r.kind !== "Active" ? r.kind : "")).trim();
-      const name =
+      let name =
         r.displayName != null
           ? String(r.displayName)
           : isGhSowingBatch(r)
@@ -4445,12 +4446,20 @@ export function formatActiveSowingsStockReply(query, rows) {
           : /^fresh\b/i.test(rawName)
           ? rawName.replace(/^fresh\b/i, "Fresh").trim() || "Fresh"
           : rawName;
-      lines.push(formatSowingChangeLine(index, { name, date, available: r.available }));
+      if (!String(name || "").trim()) name = "sowing";
+      lines.push(
+        formatStockSowingLine(index, {
+          name,
+          date,
+          available: r.available,
+        })
+      );
     }
   }
   const total = list.reduce((sum, r) => sum + (Number(r.available) || 0), 0);
   lines.push("");
-  lines.push(`एकूण *${fmt(total)}* रोपे`);
+  lines.push(`एकूण उरले *${fmt(total)}*`);
+  lines.push("उरले सेट: 2-8000");
   return lines.join("\n");
 }
 
