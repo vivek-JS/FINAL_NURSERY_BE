@@ -668,6 +668,15 @@ export async function executeSowReadyVehicleLoad({
         linkedDispatchId: freshDispatch._id,
         linkedDispatchPlantRowIndex: dispatchPlantRowIdx,
         dispatchFulfillmentSequence: seq,
+        transferHistory: remarks
+          ? [
+              {
+                transferDate: new Date(),
+                quantityTransferred: plantsMoving,
+                remarks,
+              },
+            ]
+          : [],
         dispatchFulfillmentSnapshot: {
           transportId: freshDispatch.transportId,
           driverName: freshDispatch.driverName,

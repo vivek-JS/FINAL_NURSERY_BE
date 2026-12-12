@@ -12,18 +12,72 @@ import { listStockLogs, writeStockLog } from "../services/whatsappStockLog.servi
 import { changeLoggedActivity } from "../services/whatsappActivityEdit.service.js";
 import WhatsAppStockLog from "../models/whatsappStockLog.model.js";
 
-function isWhatsAppLoad(outward) {
-  const text = (outward?.transferHistory || [])
-    .map((row) => String(row?.remarks || ""))
-    .join(" ");
-  return /\bWA\b|WhatsApp/i.test(text);
+const WA_REMARK_RE = /\bWA\b|WhatsApp/i;
+
+function isWhatsAppText(text) {
+  return WA_REMARK_RE.test(String(text || ""));
 }
 
-function remarkText(outward) {
-  const hit = [...(outward?.transferHistory || [])]
+/** Remarks live on outward history, the snapshot, or (historically) the source inward only. */
+function remarkCandidates(outward, inwardById) {
+  const out = [];
+  for (const row of outward?.transferHistory || []) {
+    const text = String(row?.remarks || "").trim();
+    if (text) out.push(text);
+  }
+  const snap = String(outward?.dispatchFulfillmentSnapshot?.remarks || "").trim();
+  if (snap) out.push(snap);
+  const inwardId = outward?.sourceSecondaryInwardId
+    ? String(outward.sourceSecondaryInwardId)
+    : "";
+  const inward = inwardId ? inwardById.get(inwardId) : null;
+  if (!inward) return out;
+  const plants = Math.max(0, Number(outward?.totalQuantity) || 0);
+  const at = outward?.secondaryOutwardDate ? new Date(outward.secondaryOutwardDate).getTime() : 0;
+  let bestQty = null;
+  let bestQtyDist = Infinity;
+  let bestNear = null;
+  let bestNearDist = Infinity;
+  for (const row of inward.transferHistory || []) {
+    const text = String(row?.remarks || "").trim();
+    if (!text) continue;
+    const qty = Math.max(0, Number(row?.quantityTransferred) || 0);
+    const when = row?.transferDate ? new Date(row.transferDate).getTime() : 0;
+    const dist = at && when ? Math.abs(when - at) : Number.MAX_SAFE_INTEGER;
+    if (plants && qty === plants && dist < bestQtyDist) {
+      bestQty = text;
+      bestQtyDist = dist;
+    }
+    // Same-second / same-minute loads even when qty was later edited on the line.
+    if (dist <= 5 * 60 * 1000 && dist < bestNearDist) {
+      bestNear = text;
+      bestNearDist = dist;
+    }
+  }
+  // Historical WA remarks often sit only on the inward; qty match can be a day off after edits.
+  if (bestQty && bestQtyDist <= 48 * 60 * 60 * 1000) out.push(bestQty);
+  else if (bestNear) out.push(bestNear);
+  return out;
+}
+
+function isWhatsAppLoad(outward, inwardById) {
+  return remarkCandidates(outward, inwardById).some(isWhatsAppText);
+}
+
+function remarkText(outward, inwardById) {
+  const hit = remarkCandidates(outward, inwardById)
+    .slice()
     .reverse()
-    .find((row) => String(row?.remarks || "").trim());
-  return String(hit?.remarks || "").trim();
+    .find((text) => text.trim());
+  return String(hit || "").trim();
+}
+
+function inwardIndex(doc) {
+  const map = new Map();
+  for (const inward of doc.secondaryInward || []) {
+    if (inward?._id) map.set(String(inward._id), inward);
+  }
+  return map;
 }
 
 export const getWhatsAppCompletedLoads = catchAsync(async (req, res) => {
@@ -40,7 +94,7 @@ export const getWhatsAppCompletedLoads = catchAsync(async (req, res) => {
     },
   })
     .select(
-      "batchId secondaryOutward.secondaryOutwardDate secondaryOutward.totalQuantity secondaryOutward.pollyhouse secondaryOutward.sowingDate secondaryOutward.linkedDispatchId secondaryOutward.linkedDispatchPlantRowIndex secondaryOutward.dispatchFulfillmentSnapshot secondaryOutward.transferHistory secondaryOutward._id"
+      "batchId secondaryInward._id secondaryInward.transferHistory secondaryOutward.secondaryOutwardDate secondaryOutward.totalQuantity secondaryOutward.pollyhouse secondaryOutward.sowingDate secondaryOutward.linkedDispatchId secondaryOutward.linkedDispatchPlantRowIndex secondaryOutward.dispatchFulfillmentSnapshot secondaryOutward.transferHistory secondaryOutward.sourceSecondaryInwardId secondaryOutward._id"
     )
     .lean();
 
@@ -53,11 +107,12 @@ export const getWhatsAppCompletedLoads = catchAsync(async (req, res) => {
   const flat = [];
   const dispatchIds = new Set();
   for (const doc of docs) {
+    const byInward = inwardIndex(doc);
     for (const outward of doc.secondaryOutward || []) {
       const at = outward?.secondaryOutwardDate ? new Date(outward.secondaryOutwardDate) : null;
       const plants = Math.max(0, Number(outward?.totalQuantity) || 0);
       if (!outward?.linkedDispatchId || !at || at < since || plants < 1) continue;
-      const whatsapp = isWhatsAppLoad(outward);
+      const whatsapp = isWhatsAppLoad(outward, byInward);
       if (source !== "all" && !whatsapp) continue;
       dispatchIds.add(String(outward.linkedDispatchId));
       const snap = outward.dispatchFulfillmentSnapshot || {};
@@ -72,7 +127,7 @@ export const getWhatsAppCompletedLoads = catchAsync(async (req, res) => {
         shed: outward.pollyhouse || "",
         sowingDate: outward.sowingDate || "",
         loadedAt: at.toISOString(),
-        remarks: remarkText(outward),
+        remarks: remarkText(outward, byInward),
         whatsapp,
         transportId: snap.transportId || "",
         vehicleNumber: snap.vehicleNumber || snap.vehicleName || "",

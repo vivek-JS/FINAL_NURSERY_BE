@@ -1317,10 +1317,11 @@ async function executeOneSecondaryOutwardLine({
       : undefined;
 
   const resolvedOutDate = new Date();
+  const loadRemarks = remarks || "Vehicle fulfillment";
   const transferHistory = {
     transferDate: resolvedOutDate,
     quantityTransferred: plantsMoving,
-    remarks: remarks || "Vehicle fulfillment",
+    remarks: loadRemarks,
   };
 
   const secondaryOutwardEntry = {
@@ -1337,6 +1338,7 @@ async function executeOneSecondaryOutwardLine({
     pollyhouse: resolvedPollyhouse,
     laboursEngaged: 1,
     transferStatus: "available",
+    transferHistory: [transferHistory],
     sourceSecondaryInwardId: secondaryInwardId,
     ...(linkedOrderDoc != null && linkedOrderId
       ? { linkedOrderId, orderLinkSnapshot }
@@ -1349,6 +1351,7 @@ async function executeOneSecondaryOutwardLine({
       driverName: linkedDispatchDoc.driverName,
       vehicleName: linkedDispatchDoc.vehicleName,
       vehicleNumber: linkedDispatchDoc.vehicleNumber,
+      remarks: loadRemarks,
     },
   };
 
