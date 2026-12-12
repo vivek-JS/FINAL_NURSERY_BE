@@ -85,11 +85,11 @@ export function formatSowingChangeLine(index, { name = "", date = "", available 
 }
 
 /**
- * Stock list row: unnamed dated entry = "sowing"; qty is remaining.
- *   2) sowing *23/11* —> उरले *9,425*
- *   3) Fresh *12/12* —> उरले *47,500*
+ * Stock list row: unnamed dated entry = "sowing"; show sowed + remaining.
+ *   2) sowing *23/11* —> sowed *12,000* · उरले *9,425*
+ *   3) Fresh *12/12* —> sowed *50,000* · उरले *47,500*
  */
-export function formatStockSowingLine(index, { name = "", date = "", available = 0 } = {}) {
+export function formatStockSowingLine(index, { name = "", date = "", available = 0, sowed = 0 } = {}) {
   const day = String(date || "").trim();
   let title = String(name || "").trim();
   if (!title || /^active$/i.test(title)) title = "sowing";
@@ -97,7 +97,10 @@ export function formatStockSowingLine(index, { name = "", date = "", available =
   if (day && title.toLowerCase() === "sowing") head = `sowing *${day}*`;
   else if (day && !nameAlreadyHasDate(title, day)) head = `${title} *${day}*`;
   else head = `*${title || day || "sowing"}*`;
-  return `${index}) ${head} —> उरले *${fmt(available)}*`;
+  const left = Math.max(0, Math.floor(Number(available) || 0));
+  const sown = Math.max(0, Math.floor(Number(sowed) || 0));
+  if (sown > 0) return `${index}) ${head} —> sowed *${fmt(sown)}* · उरले *${fmt(left)}*`;
+  return `${index}) ${head} —> उरले *${fmt(left)}*`;
 }
 
 export function formatSowingChangeList(transportId, items) {

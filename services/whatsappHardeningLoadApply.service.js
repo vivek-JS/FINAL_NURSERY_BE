@@ -4452,13 +4452,16 @@ export function formatActiveSowingsStockReply(query, rows) {
           name,
           date,
           available: r.available,
+          sowed: r.sowed,
         })
       );
     }
   }
-  const total = list.reduce((sum, r) => sum + (Number(r.available) || 0), 0);
+  const totalLeft = list.reduce((sum, r) => sum + (Number(r.available) || 0), 0);
+  const totalSowed = list.reduce((sum, r) => sum + (Number(r.sowed) || 0), 0);
   lines.push("");
-  lines.push(`एकूण उरले *${fmt(total)}*`);
+  if (totalSowed > 0) lines.push(`एकूण sowed *${fmt(totalSowed)}* · उरले *${fmt(totalLeft)}*`);
+  else lines.push(`एकूण उरले *${fmt(totalLeft)}*`);
   lines.push("उरले सेट: 2-8000");
   return lines.join("\n");
 }

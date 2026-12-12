@@ -263,14 +263,18 @@ test("copy-paste fill keeps a linked sowing and leaves the rest for the system t
   assert.equal(parsed.lines[3].picks[0].qty, 270);
 });
 
-test("stock list: dated unnamed row is sowing, qty is remaining", () => {
+test("stock list: dated unnamed row is sowing, shows sowed + remaining", () => {
   assert.equal(
-    formatStockSowingLine(2, { name: "", date: "23/11", available: 9425 }),
-    "2) sowing *23/11* —> उरले *9,425*"
+    formatStockSowingLine(2, { name: "", date: "23/11", available: 9425, sowed: 12000 }),
+    "2) sowing *23/11* —> sowed *12,000* · उरले *9,425*"
   );
   assert.equal(
-    formatStockSowingLine(3, { name: "Fresh", date: "12/12", available: 47500 }),
-    "3) Fresh *12/12* —> उरले *47,500*"
+    formatStockSowingLine(3, { name: "Fresh", date: "12/12", available: 47500, sowed: 50000 }),
+    "3) Fresh *12/12* —> sowed *50,000* · उरले *47,500*"
+  );
+  assert.equal(
+    formatStockSowingLine(1, { name: "Old/June", date: "12/12", available: 3375 }),
+    "1) Old/June *12/12* —> उरले *3,375*"
   );
 });
 
@@ -278,23 +282,23 @@ test("standalone Sowing <variety> stock list matches TID sowing format", () => {
   const text = formatActiveSowingsStockReply(
     { plant: "", variety: "15no" },
     [
-      { plantName: "Papaya", subtypeName: "GH15", sowingName: "Fresh", sowingDate: "24-11-2026", available: 18120 },
-      { plantName: "Papaya", subtypeName: "GH15", sowingName: "", sowingDate: "04-12-2026", available: 13000 },
-      { plantName: "Papaya", subtypeName: "GH15", sowingName: "Upcoming", sowingDate: "08-12-2026", available: 0 },
-      { plantName: "Papaya", subtypeName: "GH15", sowingName: "", sowingDate: "10-12-2026", available: 17000 },
+      { plantName: "Papaya", subtypeName: "GH15", sowingName: "Fresh", sowingDate: "24-11-2026", available: 18120, sowed: 20000 },
+      { plantName: "Papaya", subtypeName: "GH15", sowingName: "", sowingDate: "04-12-2026", available: 13000, sowed: 13000 },
+      { plantName: "Papaya", subtypeName: "GH15", sowingName: "Upcoming", sowingDate: "08-12-2026", available: 0, sowed: 5000 },
+      { plantName: "Papaya", subtypeName: "GH15", sowingName: "", sowingDate: "10-12-2026", available: 17000, sowed: 18000 },
     ]
   );
   assert.equal(
     text,
     [
       "Papaya · GH15",
-      "1) *GH-24/11* —> उरले *18,120*",
-      "2) *GH-4/12* —> उरले *13,000*",
-      "3) *GH-10/12* —> उरले *17,000*",
+      "1) *GH-24/11* —> sowed *20,000* · उरले *18,120*",
+      "2) *GH-4/12* —> sowed *13,000* · उरले *13,000*",
+      "3) *GH-10/12* —> sowed *18,000* · उरले *17,000*",
       "",
-      "एकूण उरले *48,120*",
+      "एकूण sowed *51,000* · उरले *48,120*",
       "उरले सेट: 2-8000",
     ].join("\n")
   );
-  assert.doesNotMatch(text, /📦|SR2026|left|sowed/);
+  assert.doesNotMatch(text, /📦|SR2026|left/);
 });
