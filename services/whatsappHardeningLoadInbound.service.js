@@ -24,6 +24,8 @@ import {
   withPhotoSaved,
 } from "./hardeningWhatsappLoadParser.service.js";
 import {
+  looksLikeSowingMoveCommand,
+  looksLikeSowingRemainingUpdate,
   looksLikeSowingStockLead,
   parseSowingCountReply,
   parseSowingMoveCommand,
@@ -698,8 +700,20 @@ export async function handleHardeningLoadInboundMessage(msg) {
         return { handled: true, reason: "sowing_stock_error" };
       }
     }
-    const updateCmd = parseSowingRemainingUpdate(text);
-    if (updateCmd) {
+    if (looksLikeSowingRemainingUpdate(text)) {
+      const updateCmd = parseSowingRemainingUpdate(text);
+      if (!updateCmd) {
+        await replyChat(
+          msg,
+          [
+            "update taiwan 26/11 400",
+            "update impact fresh 56000",
+            "update pandurang/15no 16/11 400",
+            "अपडेट / set समान",
+          ].join("\n")
+        );
+        return { handled: true, reason: "sowing_remaining_update_help" };
+      }
       try {
         const result = await setSowingRemainingFromWhatsapp(updateCmd);
         await replyChat(msg, result.reply);
@@ -709,8 +723,19 @@ export async function handleHardeningLoadInboundMessage(msg) {
         return { handled: true, reason: "sowing_remaining_update_error" };
       }
     }
-    const moveCmd = parseSowingMoveCommand(text);
-    if (moveCmd) {
+    if (looksLikeSowingMoveCommand(text)) {
+      const moveCmd = parseSowingMoveCommand(text);
+      if (!moveCmd) {
+        await replyChat(
+          msg,
+          [
+            "move taiwan 26/11 mini-jumbo",
+            "move taiwan 26/11 jumbo 5000",
+            "मूव्ह समान",
+          ].join("\n")
+        );
+        return { handled: true, reason: "sowing_move_help" };
+      }
       try {
         const result = await runSowingMoveCommand(moveCmd);
         await replyChat(msg, result.reply);
@@ -799,7 +824,12 @@ export async function handleHardeningLoadInboundMessage(msg) {
         sessionNow.type
       ) &&
       (sessionNow.transportId || sessionNow.type === "hardening_batch_prefix_pick");
-    if (!hasVehicleSession) {
+    if (
+      !hasVehicleSession &&
+      !looksLikeSowingRemainingUpdate(text) &&
+      !looksLikeSowingMoveCommand(text) &&
+      !looksLikeSowingStockLead(text)
+    ) {
       const autoMatched = await handleAutoMatchBatchQtyMessage(msg, text, senderPhone);
       if (autoMatched?.handled) return autoMatched;
       const body = String(text || msg.caption || "").trim();

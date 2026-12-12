@@ -230,6 +230,9 @@ function splitNameHint(rawName) {
   return { name: clean(slash[1]), hint: clean(slash[2]) };
 }
 
+const NAME_HINT_WORD_RE =
+  /^(?:fresh|old|june|जुने|जुना|cup|कप|gh15|15no|gh|jumbo|जम्बो|mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो)$/i;
+
 function parseDatedSowingTail(rest) {
   const body = clean(rest);
   if (!body) return null;
@@ -244,7 +247,47 @@ function parseDatedSowingTail(rest) {
   return { name: variety, hint, dateIso };
 }
 
-/** update taiwan 26/11 400 — qty is target remaining (0 allowed). */
+/** "impact fresh" / "pandurang/15no" — named sowing, no date. */
+function parseNamedSowingTail(rest) {
+  const body = clean(rest);
+  if (!body) return null;
+  const slashed = splitNameHint(body);
+  if (slashed.hint) {
+    if (!slashed.name) return null;
+    return { name: slashed.name, hint: slashed.hint, dateIso: "" };
+  }
+  const parts = body.split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return null;
+  const last = parts[parts.length - 1];
+  if (!NAME_HINT_WORD_RE.test(last)) return null;
+  const name = parts.slice(0, -1).join(" ").trim();
+  if (!name) return null;
+  return { name, hint: last, dateIso: "" };
+}
+
+function parseSowingLocateTail(rest) {
+  return parseDatedSowingTail(rest) || parseNamedSowingTail(rest);
+}
+
+/** True when the line starts with update/अपडेट/set (stock set, not vehicle load). */
+export function looksLikeSowingRemainingUpdate(text) {
+  const line = String(text || "")
+    .split(/\n/)
+    .map((row) => row.trim())
+    .filter(Boolean)[0];
+  return Boolean(line && UPDATE_LEAD_RE.test(clean(line)));
+}
+
+/** True when the line starts with move/मूव्ह. */
+export function looksLikeSowingMoveCommand(text) {
+  const line = String(text || "")
+    .split(/\n/)
+    .map((row) => row.trim())
+    .filter(Boolean)[0];
+  return Boolean(line && MOVE_LEAD_RE.test(clean(line)));
+}
+
+/** update taiwan 26/11 400 OR update impact fresh 56000 — qty is target remaining (0 allowed). */
 export function parseSowingRemainingUpdate(text) {
   const raw = String(text || "").trim();
   if (!raw) return null;
@@ -258,14 +301,14 @@ export function parseSowingRemainingUpdate(text) {
   if (!qtyMatch) return null;
   const qty = int(qtyMatch[1]);
   rest = rest.slice(0, qtyMatch.index).trim();
-  const dated = parseDatedSowingTail(rest);
-  if (!dated) return null;
+  const located = parseSowingLocateTail(rest);
+  if (!located) return null;
   return {
     action: "update",
     kind: "sowing",
-    name: dated.name,
-    hint: dated.hint,
-    dateIso: dated.dateIso,
+    name: located.name,
+    hint: located.hint,
+    dateIso: located.dateIso || "",
     qty,
   };
 }
@@ -287,14 +330,14 @@ export function parseSowingMoveCommand(text) {
   const qty = bucket[2] != null ? int(bucket[2]) : null;
   if (qty != null && qty < 1) return null;
   rest = rest.slice(0, bucket.index).trim();
-  const dated = parseDatedSowingTail(rest);
-  if (!dated) return null;
+  const located = parseSowingLocateTail(rest);
+  if (!located) return null;
   return {
     action: "move",
     kind: "sowing",
-    name: dated.name,
-    hint: dated.hint,
-    dateIso: dated.dateIso,
+    name: located.name,
+    hint: located.hint,
+    dateIso: located.dateIso || "",
     targetName,
     qty,
   };
@@ -392,28 +435,33 @@ function entryMatchesHint(entry, hint) {
   if (/^(?:old|june|जुने|जुना)$/i.test(raw)) {
     return Boolean(entry.oldBatch) || /old|june|जुन/i.test(String(entry.sowingName || ""));
   }
+  const bucket = canonicalNamedBucket(raw);
+  if (bucket) return canonicalNamedBucket(entry.sowingName) === bucket;
   return sowingNamesMatch(raw, entry.sowingName, entry.subtypeName, entry.plantName);
 }
 
 async function findSowingEntries(cmd) {
-  const iso = cmd.dateIso;
-  const [year, month, day] = iso.split("-");
-  const rows = await SowingEntry.find({
-    isIrrelevant: { $ne: true },
-    $or: [
+  const iso = String(cmd.dateIso || "").trim();
+  const filter = { isIrrelevant: { $ne: true } };
+  if (iso) {
+    const [year, month, day] = iso.split("-");
+    filter.$or = [
       { sowDay: iso },
       { sowingDate: iso },
       { sowingDate: `${day}-${month}-${year}` },
       { sowingDate: `${Number(day)}-${Number(month)}-${year}` },
       { sowingDate: `${Number(day)}/${Number(month)}/${year}` },
-    ],
-  }).limit(60);
+    ];
+  }
+  const rows = await SowingEntry.find(filter).limit(iso ? 60 : 200);
   return rows.filter((entry) => {
     if (cmd.action === "old" && (entry.oldBatch || /old|june|जुन/i.test(String(entry.sowingName || "")))) {
       return false;
     }
-    const dayKey = entry.sowDay || sowDayFrom(entry.sowingDate);
-    if (dayKey && dayKey !== iso) return false;
+    if (iso) {
+      const dayKey = entry.sowDay || sowDayFrom(entry.sowingDate);
+      if (dayKey && dayKey !== iso) return false;
+    }
     if (!sowingNamesMatch(cmd.name, ...entryNames(entry))) return false;
     return entryMatchesHint(entry, cmd.hint);
   });
@@ -443,7 +491,9 @@ function ambiguousReply(label, rows) {
 }
 
 async function locateSowing(cmd) {
-  const label = `${cmd.name} ${dayLabel(cmd.dateIso)}`;
+  const hintBit = cmd.hint ? ` ${cmd.hint}` : "";
+  const dayBit = cmd.dateIso ? ` ${dayLabel(cmd.dateIso)}` : "";
+  const label = `${cmd.name}${hintBit}${dayBit}`.replace(/\s+/g, " ").trim();
   const rows = await findSowingEntries(cmd);
   if (!rows.length) return { ok: false, reply: `❌ *${label}* sowing सापडली नाही` };
   const best = pickSowing(rows, cmd.name);
