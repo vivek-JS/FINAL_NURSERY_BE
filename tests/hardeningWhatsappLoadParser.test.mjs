@@ -620,6 +620,24 @@ test("parseStockListQuery list stock प्रचंड", () => {
     nameHint: "",
     dateIso: "",
   });
+  assert.deepEqual(parseStockListQuery("impact stock"), {
+    plant: "",
+    variety: "impact",
+    nameHint: "",
+    dateIso: "",
+  });
+  assert.deepEqual(parseStockListQuery("stock wm"), {
+    plant: "wm",
+    variety: "",
+    nameHint: "",
+    dateIso: "",
+  });
+  assert.deepEqual(parseStockListQuery("wm stock"), {
+    plant: "wm",
+    variety: "",
+    nameHint: "",
+    dateIso: "",
+  });
   assert.deepEqual(parseStockListQuery("stock impact fresh"), {
     plant: "",
     variety: "impact",

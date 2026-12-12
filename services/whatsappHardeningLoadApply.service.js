@@ -64,7 +64,7 @@ import {
 } from "../utility/adminLoadWhatsApp.js";
 
 const PLANT_ALIASES = [
-  { key: "watermelon", words: ["watermelon", "tarbuj", "tarbooj", "tarbuja", "टरबूज", "टरबुज", "तरबूज", "तर्बूज", "कलिंगड"] },
+  { key: "watermelon", words: ["watermelon", "wm", "tarbuj", "tarbooj", "tarbuja", "टरबूज", "टरबुज", "तरबूज", "तर्बूज", "कलिंगड"] },
   { key: "papaya", words: ["papaya", "papay", "papita", "पपई", "पपीता", "पपैया"] },
   { key: "muskmelon", words: ["muskmelon", "kharbuja", "खरबूज"] },
   { key: "banana", words: ["banana", "banan", "keli", "kela", "केळी", "केळ", "केली", "केला"] },

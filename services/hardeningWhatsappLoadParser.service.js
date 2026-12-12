@@ -903,7 +903,7 @@ export function wantsVehicleEmpty(text) {
 
 const PLANT_WORDS = [
   ["केळी", "केळ", "केली", "केला", "banana", "banan", "keli", "kela"],
-  ["टरबूज", "टरबुज", "तरबूज", "तर्बूज", "कलिंगड", "watermelon", "tarbooj", "tarbuj", "tarbuja"],
+  ["टरबूज", "टरबुज", "तरबूज", "तर्बूज", "कलिंगड", "watermelon", "tarbooj", "tarbuj", "tarbuja", "wm"],
   ["पपई", "पपीता", "पपैया", "papaya", "papay", "papita"],
   ["खरबूज", "muskmelon", "kharbuja"],
 ];
@@ -1322,6 +1322,27 @@ function splitStockVarietyFilters(raw) {
   return { rest, nameHint, dateIso };
 }
 
+function isStockPlantToken(word) {
+  return plantWordPattern().test(` ${clean(word)} `);
+}
+
+function finalizeStockQuery(rawRest, nameHint = "", dateIso = "") {
+  const rest = clean(rawRest);
+  if (!rest && !nameHint && !dateIso) return null;
+  if (!rest) return { plant: "", variety: "", nameHint, dateIso };
+  const { plant, variety } = splitPlantVariety(rest);
+  // "wm" / "watermelon" / "टरबूज" alone → plant stock for that crop
+  if (!variety && plant && isStockPlantToken(plant)) {
+    return { plant, variety: "", nameHint, dateIso };
+  }
+  // "impact" alone → variety across plants
+  if (!variety && plant) return { plant: "", variety: plant, nameHint, dateIso };
+  if (plant && !isStockPlantToken(plant)) {
+    return { plant: "", variety: rest, nameHint, dateIso };
+  }
+  return { plant, variety, nameHint, dateIso };
+}
+
 export function parseStockListQuery(text) {
   const ascii = clean(devanagariToAsciiDigits(text));
   if (!ascii) return null;
@@ -1329,27 +1350,23 @@ export function parseStockListQuery(text) {
   if (sowingOnly) {
     const { rest, nameHint, dateIso } = splitStockVarietyFilters(sowingOnly[1] || "");
     if (!rest && !nameHint && !dateIso) return { plant: "", variety: "", nameHint: "", dateIso: "" };
-    if (!rest) return { plant: "", variety: "", nameHint, dateIso };
-    const { plant, variety } = splitPlantVariety(rest);
-    if (!variety && plant) return { plant: "", variety: plant, nameHint, dateIso };
-    if (plant && !plantWordPattern().test(plant)) {
-      return { plant: "", variety: rest, nameHint, dateIso };
-    }
-    return { plant, variety, nameHint, dateIso };
+    return (
+      finalizeStockQuery(rest, nameHint, dateIso) || {
+        plant: "",
+        variety: "",
+        nameHint,
+        dateIso,
+      }
+    );
   }
-  const m = ascii.match(
-    /^(?:list\s+)?(?:stock|stocks|स्टॉक|स्टोक)\s+(.+)$/i
-  );
-  if (!m) return null;
-  const { rest, nameHint, dateIso } = splitStockVarietyFilters(m[1]);
-  if (!rest && !nameHint && !dateIso) return null;
-  if (!rest) return { plant: "", variety: "", nameHint, dateIso };
-  const { plant, variety } = splitPlantVariety(rest);
-  // "प्रचंड" alone → variety only (plant empty → match any plant with that subtype)
-  if (!variety && plant) {
-    return { plant: "", variety: plant, nameHint, dateIso };
-  }
-  return { plant, variety, nameHint, dateIso };
+  // "stock impact" / "list stock wm"
+  const lead = ascii.match(/^(?:list\s+)?(?:stock|stocks|स्टॉक|स्टोक)\s+(.+)$/i);
+  // "impact stock" / "wm stock" — same list
+  const trail = !lead ? ascii.match(/^(.+?)\s+(?:stock|stocks|स्टॉक|स्टोक)\s*$/i) : null;
+  const blob = lead?.[1] || trail?.[1];
+  if (!blob) return null;
+  const { rest, nameHint, dateIso } = splitStockVarietyFilters(blob);
+  return finalizeStockQuery(rest, nameHint, dateIso);
 }
 
 export function parseLoadEditReply(text) {
