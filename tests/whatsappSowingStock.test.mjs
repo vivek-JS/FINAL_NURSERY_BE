@@ -85,6 +85,14 @@ test("update sets remaining; bare date qty stays null", () => {
   assert.equal(parseSowingRemainingUpdate("अपडेट taiwan 26/11 0").qty, 0);
   assert.equal(parseSowingRemainingUpdate("set pandurang/15no 16/11 400").hint, "15no");
   assert.equal(parseSowingRemainingUpdate("set pandurang/15no 16/11 400").name, "pandurang");
+  assert.deepEqual(parseSowingRemainingUpdate("u impact fresh 56000"), {
+    action: "update",
+    kind: "sowing",
+    name: "impact",
+    hint: "fresh",
+    dateIso: "",
+    qty: 56000,
+  });
   assert.deepEqual(parseSowingRemainingUpdate("update impact fresh 56000"), {
     action: "update",
     kind: "sowing",

@@ -56,7 +56,7 @@ const VOWEL = {
 
 const ACTION_RE =
   /^(मृत्यू|मृत्यु|मृत|मार|mortality|mar|जास्त|jast|अधिक|excess|जुने|जुना|जुनी|june|old|ओल्ड)(?=\s)\s*/i;
-const UPDATE_LEAD_RE = /^(?:update|अपडेट|set)(?=\s)\s*/i;
+const UPDATE_LEAD_RE = /^(?:update|अपडेट|set|u)(?=\s)\s*/i;
 const MOVE_LEAD_RE = /^(?:move|मूव्ह|मुव्ह)(?=\s)\s*/i;
 const BUCKET_TAIL_RE =
   /(?:^|\s)(mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो|jumbo|जम्बो)(?:\s+(\d+))?\s*$/i;
@@ -329,8 +329,8 @@ export function looksLikeSowingMoveCommand(text) {
 
 /**
  * Set remaining. Qty is the target.
+ *   u impact fresh 56000
  *   update impact fresh 56000
- *   update fresh impact 56000
  *   update taiwan 26/11 400
  *   fresh impact 56000          (name first → update)
  *   26/11 impact 56000          (date first → update)

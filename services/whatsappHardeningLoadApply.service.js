@@ -4462,7 +4462,7 @@ export function formatActiveSowingsStockReply(query, rows) {
   lines.push("");
   if (totalSowed > 0) lines.push(`एकूण sowed *${fmt(totalSowed)}* · उरले *${fmt(totalLeft)}*`);
   else lines.push(`एकूण उरले *${fmt(totalLeft)}*`);
-  lines.push("उरले सेट: 2-8000");
+  lines.push("set: 2-8000");
   return lines.join("\n");
 }
 

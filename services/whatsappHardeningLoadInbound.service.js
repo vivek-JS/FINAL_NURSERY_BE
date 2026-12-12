@@ -707,11 +707,10 @@ export async function handleHardeningLoadInboundMessage(msg) {
         await replyChat(
           msg,
           [
-            "update taiwan 26/11 400",
-            "update impact fresh 56000",
+            "u impact fresh 56000",
+            "u 27/11 impact 91530",
             "fresh impact 56000",
-            "26/11 impact 56000",
-            "update pandurang/15no 16/11 400",
+            "2-8000",
           ].join("\n")
         );
         return { handled: true, reason: "sowing_remaining_update_help" };

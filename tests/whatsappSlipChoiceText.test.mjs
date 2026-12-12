@@ -297,7 +297,7 @@ test("standalone Sowing <variety> stock list matches TID sowing format", () => {
       "3) *GH-10/12* —> sowed *18,000* · उरले *17,000*",
       "",
       "एकूण sowed *51,000* · उरले *48,120*",
-      "उरले सेट: 2-8000",
+      "set: 2-8000",
     ].join("\n")
   );
   assert.doesNotMatch(text, /📦|SR2026|left/);
