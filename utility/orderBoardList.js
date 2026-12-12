@@ -17,6 +17,10 @@ const LIST_FIELDS = [
   "totalPlants",
   "remainingPlants",
   "rate",
+  "payment.paidAmount",
+  "payment.paymentStatus",
+  "payment.remark",
+  "orderPaymentStatus",
   "deliveryDate",
   "orderBookingDate",
   "farmReadyDate",
@@ -129,11 +133,41 @@ function subtypeName(plant, subtypeId) {
   return hit?.name || hit?.subtypeName || "";
 }
 
+const COLLECTED_PAYMENT = new Set(["COLLECTED", "BANK_VERIFIED"]);
+
+function paymentSummary(doc, plants, extra) {
+  const rate = Number(doc.rate) || 0;
+  const total = Math.max(0, rate * (plants + extra));
+  const rows = Array.isArray(doc.payment) ? doc.payment : [];
+  const collected = rows.reduce((sum, row) => {
+    if (!COLLECTED_PAYMENT.has(String(row?.paymentStatus || "").toUpperCase())) return sum;
+    return sum + (Number(row?.paidAmount) || 0);
+  }, 0);
+  const remark = rows
+    .map((row) => String(row?.remark || "").trim())
+    .filter(Boolean)
+    .slice(-1)[0] || "";
+  return {
+    rate,
+    collected,
+    remaining: Math.max(0, total - collected),
+    total,
+    remark,
+    orderPaymentStatus: doc.orderPaymentStatus || null,
+    payment: rows.map((row) => ({
+      paidAmount: Number(row?.paidAmount) || 0,
+      paymentStatus: row?.paymentStatus || "",
+      remark: row?.remark || "",
+    })),
+  };
+}
+
 function toBoardRow(doc) {
   const plant = doc.plantName && typeof doc.plantName === "object" ? doc.plantName : null;
   const farmer = doc.farmer && typeof doc.farmer === "object" ? doc.farmer : null;
   const plants = Number(doc.numberOfPlants) || 0;
   const extra = Number(doc.additionalPlants) || 0;
+  const pay = paymentSummary(doc, plants, extra);
   return {
     id: doc._id,
     _id: doc._id,
@@ -145,6 +179,12 @@ function toBoardRow(doc) {
     totalPlants: doc.totalPlants != null ? doc.totalPlants : plants + extra,
     remainingPlants: doc.remainingPlants,
     rate: doc.rate,
+    payment: pay.payment,
+    orderPaymentStatus: pay.orderPaymentStatus,
+    paymentCollected: pay.collected,
+    paymentRemaining: pay.remaining,
+    paymentTotal: pay.total,
+    paymentRemark: pay.remark,
     deliveryDate: doc.deliveryDate,
     orderBookingDate: doc.orderBookingDate,
     farmReadyDate: doc.farmReadyDate,
