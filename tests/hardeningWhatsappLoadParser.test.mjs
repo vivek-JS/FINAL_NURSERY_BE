@@ -139,9 +139,34 @@ test("load edit reply कमी / वाजा / cancel", () => {
     qty: 100,
     hint: "",
   });
+  assert.deepEqual(parseLoadEditReply("100 kami"), {
+    action: "reduce",
+    qty: 100,
+    hint: "",
+  });
   assert.equal(parseLoadEditReply("प्रचंड 26/11 100 वाजा करा").action, "increase");
   assert.equal(parseLoadEditReply("प्रचंड 26/11 100 वाजा करा").qty, 100);
   assert.equal(parseLoadEditReply("CANCEL").action, "cancel");
+});
+
+test("kami / कमी on mix line is gap unload, not a shed name", () => {
+  for (const text of ["kami mix 120", "कमी mix 120", "कमी मिक्स 120", "Kami Mix 120"]) {
+    const line = parseCrateFollowMessage(text).lines[0];
+    assert.ok(line, text);
+    assert.equal(line.shed, "", text);
+    assert.equal(line.batchNumber, "RB Mix", text);
+    assert.equal(line.qty, 120, text);
+    assert.equal(line.gapDirection, "minus", text);
+  }
+  const add = parseCrateFollowMessage("वाढवा मिक्स 120").lines[0];
+  assert.equal(add.shed, "");
+  assert.equal(add.batchNumber, "RB Mix");
+  assert.equal(add.qty, 120);
+  assert.equal(add.gapDirection, "add");
+  const bare = parseCrateFollowMessage("mix 120").lines[0];
+  assert.equal(bare.batchNumber, "RB Mix");
+  assert.equal(bare.qty, 120);
+  assert.equal(bare.shed, "");
 });
 
 test("datesMatchLoose compares month-day", () => {

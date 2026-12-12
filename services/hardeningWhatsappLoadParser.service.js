@@ -39,9 +39,14 @@ const BATCH_INLINE_RE =
 /** Explicit batch codes only (RB_1601) — not variety codes like RB15. */
 const BATCH_TOKEN_RE = /\b(RB[_\-]\d{3,6}|\d{3,5}\s*RB)\b/i;
 
-const KAMI_RE = /(?:^|\s)(\d+)\s*(?:कमी(?:\s*करा)?|minus|reduce)(?=\s|$)/i;
-const WAJA_RE = /(?:^|\s)(\d+)\s*(?:वाजा(?:\s*करा)?|वाढ(?:\s*करा)?|plus|add)(?=\s|$)/i;
+const KAMI_RE = /(?:^|\s)(\d+)\s*(?:कमी(?:\s*करा)?|kami|minus|reduce)(?=\s|$)/i;
+const WAJA_RE =
+  /(?:^|\s)(\d+)\s*(?:वाजा(?:\s*करा)?|वाढवा(?:\s*करा)?|वाढ(?:\s*करा)?|wadhava|wadhva|plus|add)(?=\s|$)/i;
 const CANCEL_RE = /^\s*(?:cancel|रद्द|unload\s*all)(?=\s|$)/i;
+/** Leading gap word on a load line: "kami mix 120" / "कमी मिक्स 120" / "वाढवा mix 120". */
+const GAP_MINUS_LEAD_RE = /^(?:kami|कमी(?:\s*करा)?|minus|reduce)\s+/i;
+const GAP_ADD_LEAD_RE =
+  /^(?:wadhava|wadhva|वाढवा(?:\s*करा)?|वाजा(?:\s*करा)?|वाढ(?:\s*करा)?|plus|add)\s+/i;
 
 /** Pair list: "1 4000 2 3200" or "1:4000 2:3200" or single "2" */
 const PICK_PAIR_RE = /(\d+)\s*[:=]?\s*(\d+)?/g;
@@ -998,10 +1003,30 @@ export function parseLooseSowingDate(token) {
  *   Sowing
  * @returns {{ kind: 'sowing_list', plant: string, variety: string } | { kind: 'load', lines: Array } | null}
  */
+/** Strip leading kami/कमी or वाढवा so they are not mistaken for shed names. */
+function stripGapDirectionLead(raw) {
+  let text = clean(raw);
+  if (!text) return { text: "", gapDirection: "" };
+  if (GAP_MINUS_LEAD_RE.test(text)) {
+    return { text: clean(text.replace(GAP_MINUS_LEAD_RE, "")), gapDirection: "minus" };
+  }
+  if (GAP_ADD_LEAD_RE.test(text)) {
+    return { text: clean(text.replace(GAP_ADD_LEAD_RE, "")), gapDirection: "add" };
+  }
+  return { text, gapDirection: "" };
+}
+
+function withGapDirection(lines, gapDirection) {
+  if (!gapDirection || !lines?.length) return lines || [];
+  return lines.map((line) => ({ ...line, gapDirection }));
+}
+
 function parseOneCrateFollowSegment(ascii) {
-  ascii = expandImpliedVarietyPlant(ascii);
+  const stripped = stripGapDirectionLead(ascii);
+  const gapDirection = stripped.gapDirection;
+  ascii = expandImpliedVarietyPlant(stripped.text);
   const crates = parseCrateAndLooseReply(ascii);
-  if (crates) return [crates];
+  if (crates) return withGapDirection([crates], gapDirection);
 
   const marks = [];
   const re = plantWordPattern();
@@ -1013,25 +1038,46 @@ function parseOneCrateFollowSegment(ascii) {
   if (!marks.length) {
     const shedOnly = parseShedBatchQtyLead(ascii);
     if (shedOnly && /^(?:RB|CB|SB|MB|VS)/i.test(shedOnly.batchNumber)) {
-      return [
-        {
-          plant: "",
-          variety: "",
-          batchNumber: shedOnly.batchNumber,
-          qty: shedOnly.qty,
-          picks: [],
-          shed: shedOnly.shed,
-          nameHint: "",
-          raw: ascii,
-        },
-      ];
+      return withGapDirection(
+        [
+          {
+            plant: "",
+            variety: "",
+            batchNumber: shedOnly.batchNumber,
+            qty: shedOnly.qty,
+            picks: [],
+            shed: shedOnly.shed,
+            nameHint: "",
+            raw: ascii,
+          },
+        ],
+        gapDirection
+      );
+    }
+    const batchOnly = parseBatchQtyOnly(ascii);
+    if (batchOnly && /^(?:RB|CB|SB|MB|VS)/i.test(batchOnly.batchNumber)) {
+      return withGapDirection(
+        [
+          {
+            plant: "",
+            variety: "",
+            batchNumber: batchOnly.batchNumber,
+            qty: batchOnly.qty,
+            picks: [],
+            shed: "",
+            nameHint: "",
+            raw: ascii,
+          },
+        ],
+        gapDirection
+      );
     }
     // Variety + sowing date(s) without plant word:
     // "Pandurang 4/12 50", "Pandurang 4/12 50 5/12 10", "पांडुरंग 4/12 50"
     if (/\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?/.test(ascii)) {
       const dateLine = parseFollowChunk("", ascii, 0, {});
       if (dateLine && dateLine.picks?.length && dateLine.variety) {
-        return [dateLine];
+        return withGapDirection([dateLine], gapDirection);
       }
     }
     // Variety + sowing name (ghregular / gh regular / regular / regular rb / mini jumbo / fresh / old) + qty without plant word:
@@ -1042,7 +1088,7 @@ function parseOneCrateFollowSegment(ascii) {
     ) {
       const hintLine = parseFollowChunk("", ascii, 0, {});
       if (hintLine && hintLine.picks?.length && hintLine.variety) {
-        return [hintLine];
+        return withGapDirection([hintLine], gapDirection);
       }
     }
     // Variety + qty, no plant word: "Pandurang 270", "Vikram-77 180"
@@ -1050,7 +1096,7 @@ function parseOneCrateFollowSegment(ascii) {
       const qtyLine = parseFollowChunk("", ascii, 0, {});
       const variety = String(qtyLine?.variety || "").trim();
       const named = variety && !/^\d/.test(variety) && !/\s\d/.test(variety);
-      if (qtyLine?.picks?.length && named) return [qtyLine];
+      if (qtyLine?.picks?.length && named) return withGapDirection([qtyLine], gapDirection);
     }
     return [];
   }
@@ -1104,7 +1150,7 @@ function parseOneCrateFollowSegment(ascii) {
     });
     if (line) lines.push(line);
   }
-  return lines;
+  return withGapDirection(lines, gapDirection);
 }
 
 export function parseCrateFollowMessage(text) {
@@ -1198,7 +1244,26 @@ function parseShedBatchQtyLead(lead) {
   const batchNumber = normalizeParsedBatchNumber(match[2]);
   const qty = toInt(match[4]);
   if (!shed || !batchNumber || qty < 1) return null;
+  // "kami" / "कमी" / "वाढवा" are gap words, not shed names.
+  if (/^(?:kami|कमी|wadhava|wadhva|वाढवा|वाजा|minus|reduce|plus|add)$/i.test(shed)) {
+    return null;
+  }
   return { shed, batchNumber, qty };
+}
+
+/** "मिक्स 120" / "RB Mix 120" / "mix 120" — batch + qty with no shed (gap match). */
+function parseBatchQtyOnly(lead) {
+  const match = clean(lead).match(
+    new RegExp(
+      `^(${NAMED_BATCH_TOKEN}|${MIX_BATCH_TOKEN}|${BARE_PREFIX_TOKEN}|(\\d{2,6}))\\s+(\\d+)\\s*(?:रोपे|रोपं|plants?)?$`,
+      "i"
+    )
+  );
+  if (!match) return null;
+  const batchNumber = normalizeParsedBatchNumber(match[1]);
+  const qty = toInt(match[3]);
+  if (!batchNumber || qty < 1) return null;
+  return { batchNumber, qty };
 }
 
 function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {

@@ -2190,6 +2190,17 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
     variety: line.variety || "",
     qty: batchLine ? line.qty : line.picks.reduce((sum, pick) => sum + (Number(pick.qty) || 0), 0),
   });
+  /** kami/कमी → prefer unload gaps; वाढवा → prefer add; else add-first then minus-only. */
+  const pickGapHits = (hits, prefer = line.gapDirection || "") => {
+    if (!hits?.length) return [];
+    if (prefer === "minus") {
+      const minus = hits.filter((hit) => hit.direction === "minus");
+      return minus.length ? minus : hits;
+    }
+    const adds = hits.filter((hit) => hit.direction !== "minus");
+    if (prefer === "add") return adds.length ? adds : hits;
+    return adds.length ? adds : hits;
+  };
 
   if (batchLine) {
     totalQty = line.qty;
@@ -2227,8 +2238,7 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
       pickTitle = line.batchNumber;
     }
     if (gapMatched?.hits?.length) {
-      const adds = gapMatched.hits.filter((hit) => hit.direction !== "minus");
-      matched = adds.length ? { ...gapMatched, hits: adds } : gapMatched;
+      matched = { ...gapMatched, hits: pickGapHits(gapMatched.hits) };
     } else {
       // Validate batch + shed stock first so wrong batch/shed shows the exact error + available sheds list.
       try {
@@ -2258,8 +2268,7 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
       .join(" ");
     pickTitle = [line.plant, line.variety, dateLabel].filter(Boolean).join(" · ") || line.variety || "Variety";
     if (gapMatched?.hits?.length) {
-      const adds = gapMatched.hits.filter((hit) => hit.direction !== "minus");
-      matched = adds.length ? { ...gapMatched, hits: adds } : gapMatched;
+      matched = { ...gapMatched, hits: pickGapHits(gapMatched.hits) };
     } else matched = await findDispatchesMatchingVarietyQtyExact({
       plant: line.plant || "",
       variety: line.variety || "",
@@ -2280,8 +2289,7 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
     });
   }
   if (matched?.hits?.length) {
-    const adds = matched.hits.filter((hit) => hit.direction !== "minus");
-    if (adds.length) matched = { ...matched, hits: adds };
+    matched = { ...matched, hits: pickGapHits(matched.hits) };
   }
   if (!matched.ok || !matched.hits?.length) return { handled: false };
 
