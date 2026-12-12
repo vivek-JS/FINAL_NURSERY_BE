@@ -3405,8 +3405,8 @@ const updateOne = (Model, modelName, allowedFields) =>
             entryId: mort.entryId,
             remark: mort.remark,
           };
-          // Refresh order so excess cover sees the mortality take.
-          updatedDoc = await Model.findById(updatedDoc._id).session(session);
+          // Transaction already committed — refresh without the ended session.
+          updatedDoc = await Model.findById(updatedDoc._id);
         } catch (mortErr) {
           console.error(
             `[mortalityCover] after order update failed for order #${existingDoc.orderId}:`,
