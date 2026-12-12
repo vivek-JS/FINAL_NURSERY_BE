@@ -2174,33 +2174,45 @@ export async function reduceLoadedPlants({ transportId, lines, picks }) {
   return { reply: `${done}\n\n${slip.reply}`, lines: slip.lines, loaded: true };
 }
 
-export async function emptyLoadedVehicle(transportId) {
+/**
+ * Empty a loaded vehicle.
+ * `afterReply(reply)` runs before the unload commit so WhatsApp can ack in ~1–2s.
+ */
+export async function emptyLoadedVehicle(transportId, { afterReply } = {}) {
   const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
   if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}` };
-  const { lines, totalPlants } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
-  if (!lines.length) return { reply: `TID ${dispatchDoc.transportId}\nगाडीवर रोपे नाहीत` };
+  const { lines, totalPlants } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id, null, {
+    includeBatchNumbers: false,
+  });
+  if (!lines.length) {
+    const reply = `TID ${dispatchDoc.transportId}\nगाडीवर रोपे नाहीत`;
+    if (typeof afterReply === "function") await afterReply(reply);
+    return { reply };
+  }
   const freePlants = (dispatchDoc.orderDispatchDetails || []).reduce((sum, row) => {
     if (Math.floor(Number(row?.shedLoadedQuantity) || 0) < 1) return sum;
     return sum + Math.floor(Number(row?.freePlantsLoaded) || 0);
   }, 0);
+  const reply = [
+    `TID ${dispatchDoc.transportId}`,
+    "पूर्ण गाडी खाली केली",
+    `${fmt(totalPlants + freePlants)} रोपे परत`,
+    freePlants > 0 ? `मोफत ${fmt(freePlants)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  if (typeof afterReply === "function") await afterReply(reply);
   await executeSecondaryVehicleUnload({
     dispatchId: dispatchDoc._id,
+    dispatchDoc,
+    loadedLines: lines,
     outwardSelections: lines.map((line) => ({
       secondaryOutwardId: line.secondaryOutwardId,
       batchId: line.batchId,
       plants: line.plants,
     })),
   });
-  return {
-    reply: [
-      `TID ${dispatchDoc.transportId}`,
-      "पूर्ण गाडी खाली केली",
-      `${fmt(totalPlants + freePlants)} रोपे परत`,
-      freePlants > 0 ? `मोफत ${fmt(freePlants)}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n"),
-  };
+  return { reply };
 }
 
 /**

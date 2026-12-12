@@ -38,7 +38,11 @@ export function assertDispatchShedOpsAllowed(dispatchDoc) {
 }
 
 /** Aggregate secondary outward lines loaded onto a vehicle (optionally filtered by order). */
-export async function collectLoadedOutwardLinesForDispatch(dispatchId, linkedOrderId) {
+export async function collectLoadedOutwardLinesForDispatch(
+  dispatchId,
+  linkedOrderId,
+  { includeBatchNumbers = true } = {}
+) {
   if (!mongoose.isValidObjectId(String(dispatchId))) {
     return { lines: [], totalPlants: 0 };
   }
@@ -73,9 +77,13 @@ export async function collectLoadedOutwardLinesForDispatch(dispatchId, linkedOrd
       },
     },
   ]);
-  const batchIds = [
-    ...new Set(pos.map((p) => String(p.batchId || "")).filter((id) => mongoose.isValidObjectId(id))),
-  ];
+  const batchIds = includeBatchNumbers
+    ? [
+        ...new Set(
+          pos.map((p) => String(p.batchId || "")).filter((id) => mongoose.isValidObjectId(id))
+        ),
+      ]
+    : [];
   const batchDocs = batchIds.length
     ? await DispatchBatch.find({ _id: { $in: batchIds } }).select("batchNumber").lean()
     : [];
@@ -544,8 +552,15 @@ export async function executeSecondaryVehicleUnload({
   outwardSelections,
   plantRowIndex = 0,
   performedBy,
+  /** Skip re-fetch when caller already loaded the active dispatch. */
+  dispatchDoc: preloadedDispatch = null,
+  /** Skip re-aggregate when caller already collected outward lines. */
+  loadedLines: preloadedLines = null,
 }) {
-  const dispatchDoc = await findDispatchActiveByIdOrTransport(dispatchId);
+  const dispatchDoc =
+    preloadedDispatch && String(preloadedDispatch._id || "") === String(dispatchId || preloadedDispatch._id || "")
+      ? preloadedDispatch
+      : await findDispatchActiveByIdOrTransport(dispatchId);
   assertDispatchShedOpsAllowed(dispatchDoc);
 
   const selections = normalizeOutwardUnloadSelections(outwardSelections);
@@ -562,10 +577,14 @@ export async function executeSecondaryVehicleUnload({
     }
   }
 
-  const { lines: loadedLines } = await collectLoadedOutwardLinesForDispatch(
-    dispatchDoc._id,
-    linkedOrderId || undefined
-  );
+  const loadedLines = Array.isArray(preloadedLines)
+    ? preloadedLines
+    : (
+        await collectLoadedOutwardLinesForDispatch(
+          dispatchDoc._id,
+          linkedOrderId || undefined
+        )
+      ).lines;
   const lineByOutwardId = new Map(
     loadedLines.map((l) => [l.secondaryOutwardId, l])
   );

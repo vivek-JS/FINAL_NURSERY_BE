@@ -1010,13 +1010,16 @@ async function handleLoadedMenuText(msg, session, text) {
   }
   if (choice === 3) {
     try {
-      const emptied = await emptyLoadedVehicle(session.transportId);
-      clearSession(chatJid);
-      const sentId = await replyChat(msg, emptied.reply);
-      rememberDispatchMessage(sentId, {
-        type: "hardening_crate_follow",
-        transportId: session.transportId,
-        dispatchId: session.dispatchId,
+      await emptyLoadedVehicle(session.transportId, {
+        afterReply: async (reply) => {
+          clearSession(chatJid);
+          const sentId = await replyChat(msg, reply);
+          rememberDispatchMessage(sentId, {
+            type: "hardening_crate_follow",
+            transportId: session.transportId,
+            dispatchId: session.dispatchId,
+          });
+        },
       });
     } catch (err) {
       await replyChat(msg, `❌ ${err?.message || err}`);
@@ -1092,13 +1095,16 @@ async function handleCrateFollowText(msg, session, text) {
     (text === "4" || wantsVehicleEmpty(text))
   ) {
     try {
-      const emptied = await emptyLoadedVehicle(session.transportId);
-      clearSession(chatJid);
-      const sentId = await replyChat(msg, emptied.reply);
-      rememberDispatchMessage(sentId, {
-        type: "hardening_crate_follow",
-        transportId: session.transportId,
-        dispatchId: session.dispatchId,
+      await emptyLoadedVehicle(session.transportId, {
+        afterReply: async (reply) => {
+          clearSession(chatJid);
+          const sentId = await replyChat(msg, reply);
+          rememberDispatchMessage(sentId, {
+            type: "hardening_crate_follow",
+            transportId: session.transportId,
+            dispatchId: session.dispatchId,
+          });
+        },
       });
     } catch (err) {
       await replyChat(msg, `❌ ${err?.message || err}`);
@@ -1323,13 +1329,16 @@ async function handleSessionReply(msg, session, text) {
   if (session.type === "hardening_slip_choice") {
     if (text === "4" || wantsVehicleEmpty(text)) {
       try {
-        const emptied = await emptyLoadedVehicle(session.transportId);
-        clearSession(chatJid);
-        const sentId = await replyChat(msg, emptied.reply);
-        rememberDispatchMessage(sentId, {
-          type: "hardening_crate_follow",
-          transportId: session.transportId,
-          dispatchId: session.dispatchId,
+        await emptyLoadedVehicle(session.transportId, {
+          afterReply: async (reply) => {
+            clearSession(chatJid);
+            const sentId = await replyChat(msg, reply);
+            rememberDispatchMessage(sentId, {
+              type: "hardening_crate_follow",
+              transportId: session.transportId,
+              dispatchId: session.dispatchId,
+            });
+          },
         });
       } catch (err) {
         await replyChat(msg, `❌ ${err?.message || err}`);
