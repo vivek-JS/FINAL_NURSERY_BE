@@ -2603,9 +2603,17 @@ function startOfIstDay(daysAgo = 0) {
   return new Date(Date.UTC(y, m, d, 0, 0, 0) - 5.5 * 60 * 60 * 1000);
 }
 
+/** WhatsApp no-D / qty match: ignore vehicles created before this IST instant. */
+export const WHATSAPP_DISPATCH_MATCH_SINCE = new Date("2026-12-11T00:00:00+05:30");
+
+/** Instant-pickup TIDs (INSTANT-5127) are never auto-matched from WhatsApp load lines. */
+export function isInstantTransportId(transportId) {
+  return /^INSTANT[-_]/i.test(String(transportId || "").trim());
+}
+
 /**
  * No-D auto match: find open unloaded vehicles where remaining (or full need) equals WA qty.
- * Exact qty only — vehicles created on/after 2 Dec 2026 (IST).
+ * Exact qty only — vehicles created on/after 11 Dec 2026 (IST). Instant TIDs skipped.
  */
 export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) {
   const want = Math.max(0, Math.floor(Number(qty) || 0));
@@ -2614,13 +2622,14 @@ export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) 
   if (!found.ok) return { ok: false, note: found.note, hits: [] };
   const { batch } = found;
   const plantId = String(batch.plantCmsId);
-  const since = new Date("2026-12-02T00:00:00+05:30");
+  const since = WHATSAPP_DISPATCH_MATCH_SINCE;
 
   const dispatches = await Dispatch.find({
     isDeleted: { $ne: true },
     transportStatus: { $in: ["PENDING", "IN_TRANSIT", "LOADED"] },
     "plantsDetails.plantId": batch.plantCmsId,
     createdAt: { $gte: since },
+    transportId: { $not: /^INSTANT[-_]/i },
   })
     .select("transportId transportStatus plantsDetails orderDispatchDetails createdAt")
     .lean();
@@ -2680,12 +2689,13 @@ export async function findDispatchesMatchingPendingGap({
     const found = await findBatchDocForNumber(batchNumber);
     if (found.ok) batch = found.batch;
   }
-  const since = new Date("2026-12-02T00:00:00+05:30");
+  const since = WHATSAPP_DISPATCH_MATCH_SINCE;
   const dispatches = await Dispatch.find({
     isDeleted: { $ne: true },
     transportStatus: { $in: ["PENDING", "IN_TRANSIT", "LOADED"] },
     "orderDispatchDetails.pendingPlantDelta": { $ne: 0 },
     createdAt: { $gte: since },
+    transportId: { $not: /^INSTANT[-_]/i },
   })
     .select("transportId transportStatus plantsDetails orderDispatchDetails createdAt")
     .lean();
@@ -2770,8 +2780,8 @@ async function sowingKeysOnDate(dateIso) {
 }
 
 /**
- * Find open dispatches (created on/after 2 Dec 2026) for a variety.
- * Remaining or full need must equal `qty`.
+ * Find open dispatches (created on/after 11 Dec 2026) for a variety.
+ * Remaining or full need must equal `qty`. Instant TIDs skipped.
  * With a date, that sowing must also exist. A bigger remaining quantity does not match.
  */
 export async function findDispatchesMatchingVarietyQtyExact({
@@ -2784,12 +2794,13 @@ export async function findDispatchesMatchingVarietyQtyExact({
   if ((!variety && !plant) || want < 1) return { ok: false, note: "Need variety + qty", hits: [] };
   const dates = [...new Set((dateIsos || []).map((d) => String(d || "").slice(0, 10)).filter(Boolean))];
   const dateKeySets = await Promise.all(dates.map((dateIso) => sowingKeysOnDate(dateIso)));
-  const since = new Date("2026-12-02T00:00:00+05:30");
+  const since = WHATSAPP_DISPATCH_MATCH_SINCE;
 
   const dispatches = await Dispatch.find({
     isDeleted: { $ne: true },
     transportStatus: { $in: ["PENDING", "IN_TRANSIT", "LOADED"] },
     createdAt: { $gte: since },
+    transportId: { $not: /^INSTANT[-_]/i },
   })
     .select("transportId transportStatus plantsDetails orderDispatchDetails createdAt")
     .lean();
