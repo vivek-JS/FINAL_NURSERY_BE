@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  batchesOnSowingDateForLine,
   coveredSowingDateDecision,
   formatCoverSowingChoiceReply,
   compareSowingList,
@@ -26,6 +27,20 @@ test("covered sowing date fills without asking", () => {
     loadedByBatch: new Map(),
   });
   assert.equal(decision.action, "fill");
+});
+
+test("Pandurang date pick falls back to GH15 ready on that day", () => {
+  const pool = [
+    { batchId: "gh", sowingDate: "04-12-2026", subtypeName: "GH15", availablePlants: 13000 },
+    { batchId: "own", sowingDate: "24-11-2026", subtypeName: "Pandurang", availablePlants: 10000 },
+  ];
+  const dated = batchesOnSowingDateForLine(pool, "2026-12-04", false);
+  assert.equal(dated.length, 1);
+  assert.equal(dated[0].batchId, "gh");
+  const ghOnly = batchesOnSowingDateForLine(pool, "2026-12-04", true);
+  assert.equal(ghOnly[0].batchId, "gh");
+  const ownDay = batchesOnSowingDateForLine(pool, "2026-11-24", false);
+  assert.equal(ownDay[0].batchId, "own");
 });
 
 test("a different day with enough plants asks, and option 2 can refill after unload", () => {

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseDirectDispatchLoad, splitSowingMenuReply } from "../services/hardeningWhatsappLoadParser.service.js";
+import { formatActiveSowingsStockReply } from "../services/whatsappHardeningLoadApply.service.js";
 import {
   formatCavitySowingList,
   formatGhSowingTitle,
@@ -250,4 +251,28 @@ test("copy-paste fill keeps a linked sowing and leaves the rest for the system t
   assert.equal(parsed.lines[2].picks[0].qty, 180);
   assert.equal(parsed.lines[3].variety, "Pandurang");
   assert.equal(parsed.lines[3].picks[0].qty, 270);
+});
+
+test("standalone Sowing <variety> stock list matches TID sowing format", () => {
+  const text = formatActiveSowingsStockReply(
+    { plant: "", variety: "15no" },
+    [
+      { plantName: "Papaya", subtypeName: "GH15", sowingName: "Fresh", sowingDate: "24-11-2026", available: 18120 },
+      { plantName: "Papaya", subtypeName: "GH15", sowingName: "", sowingDate: "04-12-2026", available: 13000 },
+      { plantName: "Papaya", subtypeName: "GH15", sowingName: "Upcoming", sowingDate: "08-12-2026", available: 0 },
+      { plantName: "Papaya", subtypeName: "GH15", sowingName: "", sowingDate: "10-12-2026", available: 17000 },
+    ]
+  );
+  assert.equal(
+    text,
+    [
+      "Papaya · GH15",
+      "1) *GH-24/11* —> *18,120*",
+      "2) *GH-4/12* —> *13,000*",
+      "3) *GH-10/12* —> *17,000*",
+      "",
+      "एकूण *48,120* रोपे",
+    ].join("\n")
+  );
+  assert.doesNotMatch(text, /📦|SR2026|left|sowed/);
 });

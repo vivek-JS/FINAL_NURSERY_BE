@@ -22,6 +22,7 @@ import {
 } from "./hardeningWhatsappLoadParser.service.js";
 import { batchNumbersMatch } from "./lagwadWhatsappSlipParser.service.js";
 import {
+  SLIP_DIVIDER,
   formatCavitySowingList,
   formatGhSowingTitle,
   formatSowingChangeLine,
@@ -579,6 +580,22 @@ function batchesOnSowingDate(batches, dateIso) {
   );
 }
 
+/**
+ * Pandurang/Taiwan date picks usually mean that day's own sowings.
+ * When the linked day is only GH ready (GH15 / GH Taiwan), keep that day loadable.
+ */
+export function batchesOnSowingDateForLine(allForLine, dateIso, wantsGh = false) {
+  const pool = wantsGh
+    ? (allForLine || []).filter((batch) => isGhSowingBatch(batch))
+    : allForLine || [];
+  const preferred = wantsGh
+    ? pool
+    : pool.filter((batch) => !isGhSowingBatch(batch));
+  const dated = batchesOnSowingDate(preferred, dateIso);
+  if (dated.length || wantsGh) return dated;
+  return batchesOnSowingDate(pool, dateIso);
+}
+
 function isGhSowingBatch(batch) {
   const subtype = String(batch?.subtypeName || "")
     .toLowerCase()
@@ -1000,6 +1017,7 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
     const ghFiltered = wantsGh
       ? allForLine.filter((b) => isGhSowingBatch(b))
       : allForLine.filter((b) => !isGhSowingBatch(b));
+    // FIFO / ready stay on the typed variety. Date picks may fall back to GH ready.
     const batches = ghFiltered;
 
     if (!loadLine.coverChoice) {
@@ -1010,7 +1028,7 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
         const decision = coveredSowingDateDecision({
           pickDateIso: pick.dateIso,
           want: askWant,
-          datedBatches: batchesOnSowingDate(batches, pick.dateIso),
+          datedBatches: batchesOnSowingDateForLine(allForLine, pick.dateIso, wantsGh),
           covered: coveredSowingsFromOptions(options),
           loadedByBatch,
         });
@@ -1121,7 +1139,7 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
         continue;
       }
       const dateLabel = `${pick.dateIso.slice(8)}/${pick.dateIso.slice(5, 7)}`;
-      const dated = withRemaining(batchesOnSowingDate(batches, pick.dateIso));
+      const dated = withRemaining(batchesOnSowingDateForLine(allForLine, pick.dateIso, wantsGh));
       if (!dated.length) {
         pickErrors.push(`${dateLabel} — ${wantsGh ? "GH " : ""}sowing not found`);
         continue;
@@ -3897,7 +3915,7 @@ export async function listActiveSowingsStock({ plant = "", variety = "" } = {}) 
       "sourceBatchId requestNumber plantName subtypeName sowingDate sowDay sowingName plantReadyDate out shedName plantsSowed remainingPlants dispatchedPlants plantsTransferredOut bufferPlants oldBatch isMixBatch readyPlants readyPlantsReceived"
     )
     .sort({ sowingDate: -1, createdAt: -1 })
-    .limit(200)
+    .limit(500)
     .lean();
 
   const rows = [];
@@ -3912,11 +3930,18 @@ export async function listActiveSowingsStock({ plant = "", variety = "" } = {}) 
     let available = Number(doc.remainingPlants);
     if (!Number.isFinite(available)) available = sowed - dispatched - transferred;
     available = Math.trunc(available);
-    const name = String(doc.sowingName || "").trim();
-    const isFresh = /^fresh\b/i.test(name);
-    const isOld = Boolean(doc.oldBatch) || /old|june|जुन/i.test(name);
-    const kind = isFresh ? "Fresh" : isCupSowingName(name) ? "Cup" : isOld ? name || "Old" : name || "Active";
+    if (available < 1) continue;
+    const rawName = String(doc.sowingName || "").trim();
     const date = String(doc.sowingDate || doc.sowDay || "").trim();
+    const displayDate = shortLoadedDate(date || doc.plantReadyDate || "");
+    const displayName = isGhSowingBatch(doc)
+      ? formatGhSowingTitle(displayDate)
+      : /^fresh\b/i.test(rawName)
+      ? rawName.replace(/^fresh\b/i, "Fresh").trim() || "Fresh"
+      : rawName;
+    const isFresh = /^fresh\b/i.test(rawName);
+    const isOld = Boolean(doc.oldBatch) || /old|june|जुन/i.test(rawName);
+    const kind = isFresh ? "Fresh" : isCupSowingName(rawName) ? "Cup" : isOld ? rawName || "Old" : rawName || "Active";
     rows.push({
       entryId: String(doc._id),
       batchId: String(doc.sourceBatchId || ""),
@@ -3924,7 +3949,11 @@ export async function listActiveSowingsStock({ plant = "", variety = "" } = {}) 
       plantName: doc.plantName || "",
       subtypeName: doc.subtypeName || "",
       shedName: doc.shedName || "",
+      sowingName: rawName,
+      oldBatch: Boolean(doc.oldBatch),
       kind,
+      displayName,
+      displayDate,
       sowingDate: date,
       available,
       sowed,
@@ -3932,36 +3961,55 @@ export async function listActiveSowingsStock({ plant = "", variety = "" } = {}) 
     });
   }
 
-  rows.sort((a, b) => {
-    const ka = a.kind === "Fresh" ? 0 : 1;
-    const kb = b.kind === "Fresh" ? 0 : 1;
-    if (ka !== kb) return ka - kb;
-    return String(b.sowingDate).localeCompare(String(a.sowingDate));
-  });
+  rows.sort(compareSowingList);
 
   return rows;
 }
 
 export function formatActiveSowingsStockReply(query, rows) {
-  const title = `📦 Stock — ${[query.plant, query.variety].filter(Boolean).join(" ") || "query"}`.trim();
-  if (!rows.length) {
-    return `${title}\nNo active sowings found (Fresh/Old).`;
+  const label = [query?.plant, query?.variety].filter(Boolean).join(" ").trim();
+  const list = (rows || []).filter((r) => (Number(r?.available) || 0) > 0);
+  if (!list.length) {
+    return label ? `${label}\nसक्रिय सोइंग नाही.` : "सक्रिय सोइंग नाही.";
   }
-  const lines = rows.map((r, i) => {
-    const dateBit = r.sowingDate
-      ? (() => {
-          const m = String(r.sowingDate).match(/(\d{4})-(\d{2})-(\d{2})/);
-          return m ? `${m[3]}/${m[2]}` : r.sowingDate;
-        })()
-      : "";
-    const label = [r.kind, dateBit].filter(Boolean).join(" ");
-    const crop = [r.plantName, r.subtypeName].filter(Boolean).join(" ");
-    const shed = r.shedName ? ` · ${r.shedName}` : "";
-    const req = r.requestNumber ? ` · ${r.requestNumber}` : "";
-    return `${i + 1}) ${label} — ${fmt(r.available)} left${shed}\n   ${crop}${req} (sowed ${fmt(r.sowed)}, out ${fmt(r.dispatched)})`;
-  });
-  const total = rows.reduce((s, r) => s + r.available, 0);
-  return [title, `Active sowings: ${rows.length} · Total available: ${fmt(total)}`, ...lines].join("\n");
+  const byCrop = new Map();
+  for (const r of list) {
+    const crop = [r.plantName, r.subtypeName].filter(Boolean).join(" · ") || label || "Sowing";
+    if (!byCrop.has(crop)) byCrop.set(crop, []);
+    byCrop.get(crop).push(r);
+  }
+  const lines = [];
+  let index = 0;
+  let firstCrop = true;
+  for (const [crop, items] of byCrop) {
+    if (!firstCrop) {
+      lines.push(SLIP_DIVIDER);
+      lines.push("");
+    }
+    firstCrop = false;
+    lines.push(crop);
+    for (const r of items) {
+      index += 1;
+      const date =
+        r.displayDate != null
+          ? String(r.displayDate)
+          : shortLoadedDate(r.sowingDate || r.plantReadyDate || "");
+      const rawName = String(r.sowingName ?? (r.kind && r.kind !== "Active" ? r.kind : "")).trim();
+      const name =
+        r.displayName != null
+          ? String(r.displayName)
+          : isGhSowingBatch(r)
+          ? formatGhSowingTitle(date)
+          : /^fresh\b/i.test(rawName)
+          ? rawName.replace(/^fresh\b/i, "Fresh").trim() || "Fresh"
+          : rawName;
+      lines.push(formatSowingChangeLine(index, { name, date, available: r.available }));
+    }
+  }
+  const total = list.reduce((sum, r) => sum + (Number(r.available) || 0), 0);
+  lines.push("");
+  lines.push(`एकूण *${fmt(total)}* रोपे`);
+  return lines.join("\n");
 }
 
 export { namesLooseMatch, varietyLooseMatch, labelSowing, fmt, billedQtyFromOrderRow };

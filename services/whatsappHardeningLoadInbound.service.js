@@ -866,12 +866,13 @@ async function handleLoadedMenuText(msg, session, text) {
   if (choice === 3) {
     try {
       const emptied = await emptyLoadedVehicle(session.transportId);
-      setSession(chatJid, {
+      clearSession(chatJid);
+      const sentId = await replyChat(msg, emptied.reply);
+      rememberDispatchMessage(sentId, {
         type: "hardening_crate_follow",
         transportId: session.transportId,
         dispatchId: session.dispatchId,
       });
-      await replyChat(msg, emptied.reply);
     } catch (err) {
       await replyChat(msg, `❌ ${err?.message || err}`);
     }
@@ -947,12 +948,13 @@ async function handleCrateFollowText(msg, session, text) {
   ) {
     try {
       const emptied = await emptyLoadedVehicle(session.transportId);
-      setSession(chatJid, {
+      clearSession(chatJid);
+      const sentId = await replyChat(msg, emptied.reply);
+      rememberDispatchMessage(sentId, {
         type: "hardening_crate_follow",
         transportId: session.transportId,
         dispatchId: session.dispatchId,
       });
-      await replyChat(msg, emptied.reply);
     } catch (err) {
       await replyChat(msg, `❌ ${err?.message || err}`);
     }
@@ -1170,12 +1172,13 @@ async function handleSessionReply(msg, session, text) {
     if (text === "4" || wantsVehicleEmpty(text)) {
       try {
         const emptied = await emptyLoadedVehicle(session.transportId);
-        setSession(chatJid, {
+        clearSession(chatJid);
+        const sentId = await replyChat(msg, emptied.reply);
+        rememberDispatchMessage(sentId, {
           type: "hardening_crate_follow",
           transportId: session.transportId,
           dispatchId: session.dispatchId,
         });
-        await replyChat(msg, emptied.reply);
       } catch (err) {
         await replyChat(msg, `❌ ${err?.message || err}`);
       }
@@ -1201,11 +1204,12 @@ async function handleSessionReply(msg, session, text) {
           transportId: session.transportId,
           lines: ready.map((row) => {
             if (row.dateIso) {
+              // Option 1 = linked sowing on the slip (may be GH15/GH Taiwan for Pandurang/Taiwan).
               return {
                 plant: row.plant,
                 variety: row.variety,
                 picks: [{ kind: "date", dateIso: row.dateIso, qty: row.qty }],
-                coverChoice: "typed",
+                coverChoice: "order",
               };
             }
             return {
