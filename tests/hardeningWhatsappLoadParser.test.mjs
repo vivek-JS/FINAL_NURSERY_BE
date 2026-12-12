@@ -464,6 +464,18 @@ test("pandurang Mj / MJ means Mini Jumbo sowing hint", () => {
   assert.equal(String(full.nameHint || "").toLowerCase(), "mini jumbo");
 });
 
+test("two variety lines stay separate; MJ and fresh keep their hints", () => {
+  const parsed = parseCrateFollowMessage("Pandurang  MJ 1850\nBhujang fresh 2000");
+  assert.equal(parsed?.kind, "load");
+  assert.equal(parsed.lines.length, 2);
+  assert.match(String(parsed.lines[0].variety || ""), /pandurang/i);
+  assert.equal(String(parsed.lines[0].nameHint || "").toLowerCase(), "mini jumbo");
+  assert.equal(parsed.lines[0].picks?.[0]?.qty, 1850);
+  assert.match(String(parsed.lines[1].variety || ""), /bhujang/i);
+  assert.equal(String(parsed.lines[1].nameHint || "").toLowerCase(), "fresh");
+  assert.equal(parsed.lines[1].picks?.[0]?.qty, 2000);
+});
+
 test("a bare batch number is RB, while CB and SB must be written", () => {
   const bare = parseCrateFollowMessage("3000 रोपे केळी 1600").lines[0];
   assert.equal(bare.qty, 3000);

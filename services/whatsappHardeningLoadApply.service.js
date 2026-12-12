@@ -1052,8 +1052,13 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
     const batches = ghFiltered;
 
     // Variety + qty with no date (fifo) → numbered sowing list; do not auto-pick.
+    // Named hint already given (MJ / fresh / old / cup) → fill that sowing, no सोइंग बदला.
     // Slip option 1 keeps autoFifo so linked fill is undisturbed.
-    if (!loadLine.autoFifo && (line.picks || []).some((pick) => pick.kind === "fifo")) {
+    if (
+      !loadLine.autoFifo &&
+      !String(loadLine.nameHint || line.nameHint || "").trim() &&
+      (line.picks || []).some((pick) => pick.kind === "fifo")
+    ) {
       const fifoPick = (line.picks || []).find((pick) => pick.kind === "fifo");
       const expectedQty =
         Math.max(0, Math.floor(Number(fifoPick?.qty) || 0)) || rowNeed;

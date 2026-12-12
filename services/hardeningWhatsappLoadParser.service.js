@@ -1111,8 +1111,12 @@ export function parseCrateFollowMessage(text) {
   const raw = String(text || "").trim();
   if (!raw || /\n{3,}/.test(raw)) return null;
   if (/^(?:load|लोड|return|वापस|d|dispatch)\b/i.test(raw)) return null;
-  const ascii = clean(devanagariToAsciiDigits(raw));
-  if (!ascii) return null;
+  // Keep newlines until after split — clean() would collapse multi-variety messages into one line.
+  const asciiRaw = String(devanagariToAsciiDigits(raw) || "")
+    .replace(/[*_`~]/g, "")
+    .trim();
+  if (!asciiRaw) return null;
+  const ascii = clean(asciiRaw);
 
   const sowing = ascii.match(SOWING_LIST_RE);
   if (sowing) {
@@ -1124,7 +1128,7 @@ export function parseCrateFollowMessage(text) {
   }
 
   // One message can load several varieties: comma or new line between them.
-  const segments = ascii
+  const segments = asciiRaw
     .split(/\n+|,(?=\s*(?:पन्हाळ|पन्हाल|पुरंदर|विशाळ|विशाल|कोंढ|सलहेर|टरब|पपई|केळ|banana|watermelon|papaya|muskmelon|[A-Za-z\u0900-\u097F]))/i)
     .map((part) => clean(part))
     .filter(Boolean);
