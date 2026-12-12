@@ -26,9 +26,15 @@ import {
 import {
   looksLikeSowingStockLead,
   parseSowingCountReply,
+  parseSowingMoveCommand,
+  parseSowingRemainingPick,
+  parseSowingRemainingUpdate,
   parseSowingStockCommand,
   prepareSowingStockCommand,
+  runSowingMoveCommand,
   runSowingStockCommand,
+  setSowingRemainingByEntryId,
+  setSowingRemainingFromWhatsapp,
 } from "./whatsappSowingStock.service.js";
 import { latestPlantGapAlert, parsePlantGapNotice } from "./dispatchPlantGap.service.js";
 import {
@@ -57,6 +63,8 @@ import {
   listActiveSowingsStock,
   listBatchesMatchingPrefix,
   listDispatchActiveSowings,
+  resolveBatchPrefixPick,
+  resolveDispatchQtyPick,
   listLoadedForTransport,
   reduceLoadedPlants,
   processHardeningParsed,
@@ -631,7 +639,17 @@ export async function handleHardeningLoadInboundMessage(msg) {
     if (!stockCmd && looksLikeSowingStockLead(text) && !pendingStock) {
       await replyChat(
         msg,
-        "मृत्यू कढा 26/11 500\nजास्त कढा 26/11 1200\nजुने पिंगट 26/11 400\nमृत्यू पुरंदर 1601 500\nजास्त पुरंदर 1601 500\nजुने पुरंदर 1601 400"
+        [
+          "मृत्यू कढा 26/11 500",
+          "जास्त कढा 26/11 1200",
+          "जुने पिंगट 26/11 400",
+          "update taiwan 26/11 400",
+          "move taiwan 26/11 mini-jumbo",
+          "move taiwan 26/11 jumbo 5000",
+          "मृत्यू पुरंदर 1601 500",
+          "जास्त पुरंदर 1601 500",
+          "जुने पुरंदर 1601 400",
+        ].join("\n")
       );
       return { handled: true, reason: "sowing_stock_help" };
     }
@@ -678,6 +696,53 @@ export async function handleHardeningLoadInboundMessage(msg) {
       } catch (err) {
         await replyChat(msg, `❌ ${err?.message || err}`);
         return { handled: true, reason: "sowing_stock_error" };
+      }
+    }
+    const updateCmd = parseSowingRemainingUpdate(text);
+    if (updateCmd) {
+      try {
+        const result = await setSowingRemainingFromWhatsapp(updateCmd);
+        await replyChat(msg, result.reply);
+        return { handled: true, reason: "sowing_remaining_update" };
+      } catch (err) {
+        await replyChat(msg, `❌ ${err?.message || err}`);
+        return { handled: true, reason: "sowing_remaining_update_error" };
+      }
+    }
+    const moveCmd = parseSowingMoveCommand(text);
+    if (moveCmd) {
+      try {
+        const result = await runSowingMoveCommand(moveCmd);
+        await replyChat(msg, result.reply);
+        return { handled: true, reason: "sowing_move" };
+      } catch (err) {
+        await replyChat(msg, `❌ ${err?.message || err}`);
+        return { handled: true, reason: "sowing_move_error" };
+      }
+    }
+    if (session?.type === "sowing_stock_menu") {
+      const picked = parseSowingRemainingPick(text, (session.candidates || []).length);
+      if (picked?.error) {
+        await replyChat(msg, picked.error);
+        return { handled: true, reason: "sowing_stock_menu_error" };
+      }
+      if (picked?.picks?.length) {
+        const parts = [];
+        for (const pick of picked.picks) {
+          const row = session.candidates[pick.index - 1];
+          if (!row?.entryId) {
+            parts.push(`❌ ${pick.index} यादीत नाही`);
+            continue;
+          }
+          const result = await setSowingRemainingByEntryId(
+            row.entryId,
+            pick.qty,
+            row.label || ""
+          );
+          parts.push(result.reply);
+        }
+        await replyChat(msg, parts.filter(Boolean).join("\n\n"));
+        return { handled: true, reason: "sowing_stock_menu_update" };
       }
     }
   }
@@ -755,7 +820,24 @@ export async function handleHardeningLoadInboundMessage(msg) {
   const stockQuery = parseStockListQuery(text);
   if (stockQuery) {
     const rows = await listActiveSowingsStock(stockQuery);
-    await replyChat(msg, formatActiveSowingsStockReply(stockQuery, rows));
+    const reply = formatActiveSowingsStockReply(stockQuery, rows);
+    const candidates = (rows || [])
+      .filter((row) => (Number(row?.available) || 0) > 0)
+      .map((row) => {
+        const crop = [row.plantName, row.subtypeName].filter(Boolean).join(" · ");
+        const name = row.displayName || row.sowingName || "";
+        const date = row.displayDate || "";
+        return {
+          entryId: row.entryId,
+          label: [crop, name, date].filter(Boolean).join(" ").replace(/\s+/g, " ").trim(),
+        };
+      });
+    if (candidates.length) {
+      setSession(chatJid, { type: "sowing_stock_menu", candidates });
+    } else {
+      clearSession(chatJid);
+    }
+    await replyChat(msg, reply);
     return { handled: true, reason: "stock_list", count: rows.length };
   }
 
@@ -1107,16 +1189,21 @@ async function handleSessionReply(msg, session, text) {
   const chatJid = chatKeyOf(msg);
 
   if (session.type === "hardening_dispatch_qty_pick") {
-    const pick = parseSowingPickReply(text);
-    const index = pick?.mode === "single" ? pick.index : null;
-    if (!index || index < 1) {
-      await replyChat(msg, "Reply with the vehicle number (e.g. 1)");
-      return { handled: true, reason: "dispatch_qty_pick_need_number" };
-    }
-    const hit = (session.candidates || [])[index - 1];
+    const hit = resolveDispatchQtyPick(text, session.candidates || []);
     if (!hit) {
-      await replyChat(msg, "❌ Invalid number");
-      return { handled: true, reason: "dispatch_qty_pick_invalid" };
+      const pending = session.pendingLine || {};
+      const title =
+        [pending.plant, pending.variety || pending.batchNumber].filter(Boolean).join(" · ") ||
+        pending.batchNumber ||
+        "Load";
+      const qty =
+        Math.max(0, Math.floor(Number(pending.qty) || 0)) ||
+        (pending.picks || []).reduce((sum, pick) => sum + (Math.floor(Number(pick.qty) || 0)), 0);
+      await replyChat(
+        msg,
+        formatDispatchQtyPickList(title, pending.shed || "", qty, session.candidates || [])
+      );
+      return { handled: true, reason: "dispatch_qty_pick_need_number" };
     }
     const pending = session.pendingLine || {};
     try {
@@ -1342,16 +1429,24 @@ async function handleSessionReply(msg, session, text) {
   }
 
   if (session.type === "hardening_batch_prefix_pick") {
-    const pick = parseSowingPickReply(text, { maxIndex: (session.choices || []).length });
-    const index = pick?.mode === "single" ? pick.index : null;
-    if (!index || index < 1) {
-      await replyChat(msg, "बॅच नंबर पाठवा (उदा. 1)");
-      return { handled: true, reason: "batch_prefix_need_number" };
-    }
-    const choice = (session.choices || [])[index - 1];
+    const prefix =
+      session.pendingLine?.batchNumber ||
+      String(session.choices?.[0]?.batchNumber || "")
+        .trim()
+        .split(/[\s_-]/)[0] ||
+      "SB";
+    const choice = resolveBatchPrefixPick(text, session.choices || [], prefix);
     if (!choice) {
-      await replyChat(msg, "❌ चुकीचा नंबर");
-      return { handled: true, reason: "batch_prefix_bad_number" };
+      await replyChat(
+        msg,
+        formatBatchPrefixPickReply({
+          shed: session.pendingLine?.shed || "",
+          prefix: isBareBatchPrefix(prefix) ? prefix : String(prefix).split(/[\s_-]/)[0] || "SB",
+          qty: session.pendingLine?.qty || 0,
+          choices: session.choices || [],
+        })
+      );
+      return { handled: true, reason: "batch_prefix_need_pick" };
     }
     const pending = { ...(session.pendingLine || {}), batchNumber: choice.batchNumber };
     if (session.autoMatch || !session.transportId) {
@@ -2035,7 +2130,7 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
 
   if (batchLine) {
     totalQty = line.qty;
-    pickTitle = line.batchNumber;
+    pickTitle = [line.shed, line.batchNumber].filter(Boolean).join(" ") || line.batchNumber;
     if (isBareBatchPrefix(line.batchNumber)) {
       const choices = await listBatchesMatchingPrefix({
         prefix: line.batchNumber,
@@ -2085,7 +2180,9 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
       });
     }
   } else {
-    totalQty = line.picks.reduce((s, p) => s + (Number(p.qty) || 0), 0);
+    totalQty =
+      line.picks.reduce((s, p) => s + (Number(p.qty) || 0), 0) ||
+      Math.max(0, Math.floor(Number(line.qty) || 0));
     const dateIsos = [
       ...new Set(
         (line.picks || [])
@@ -2096,7 +2193,7 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
     const dateLabel = dateIsos
       .map((iso) => `${Number(iso.slice(8))}/${Number(iso.slice(5, 7))}`)
       .join(" ");
-    pickTitle = [line.plant, line.variety, dateLabel].filter(Boolean).join(" ");
+    pickTitle = [line.plant, line.variety, dateLabel].filter(Boolean).join(" · ") || line.variety || "Variety";
     if (gapMatched?.hits?.length) {
       const adds = gapMatched.hits.filter((hit) => hit.direction !== "minus");
       matched = adds.length ? { ...gapMatched, hits: adds } : gapMatched;

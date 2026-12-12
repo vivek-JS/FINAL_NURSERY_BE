@@ -6,6 +6,7 @@ import { applyStockFieldUpdates } from "../../utility/slotStockTrail.js";
 import AppError from "../../utility/appError.js";
 import { sowBatchLeft } from "../../services/sowBatchDestroy.service.js";
 import { laterSowings, restamp, withMarked, withSowed } from "./leftoverSowingMath.js";
+import { sowDayFrom } from "./mapSowingEntry.js";
 
 const int = (value) => Math.max(0, Math.floor(Number(value) || 0));
 const signed = (value) => {
@@ -447,6 +448,165 @@ export async function moveSowingPlantsToOld(entryId, plants, by) {
     targetRemaining: restamp(old.toObject()).remainingPlants,
     targetName: old.sowingName || "Old/June",
     targetEntryId: String(old._id),
+  };
+}
+
+function foldBucketKey(name) {
+  return String(name || "")
+    .toLowerCase()
+    .replace(/[-_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Mini Jumbo / Jumbo (and Marathi aliases) → canonical sowingName. */
+export function canonicalNamedBucket(name) {
+  const key = foldBucketKey(name);
+  if (!key) return "";
+  if (
+    key === "mini jumbo" ||
+    key === "minijumbo" ||
+    key === "मिनि जम्बो" ||
+    key === "मिनिजम्बो" ||
+    /^mini\s*jumbo$/i.test(key) ||
+    /^मिनि\s*जम्बो$/i.test(key)
+  ) {
+    return "Mini Jumbo";
+  }
+  if (key === "jumbo" || key === "जम्बो" || /^jumbo$/i.test(key) || /^जम्बो$/i.test(key)) {
+    return "Jumbo";
+  }
+  return "";
+}
+
+function sameBucketName(a, b) {
+  const left = canonicalNamedBucket(a) || foldBucketKey(a);
+  const right = canonicalNamedBucket(b) || foldBucketKey(b);
+  return Boolean(left && right && left === right);
+}
+
+async function findNamedSibling(source, targetName) {
+  const sowDay = source.sowDay || sowDayFrom(source.sowingDate);
+  const filter = {
+    plantId: source.plantId,
+    isIrrelevant: { $ne: true },
+    _id: { $ne: source._id },
+  };
+  if (source.subtypeId) filter.subtypeId = source.subtypeId;
+  const rows = await SowingEntry.find(filter);
+  return (
+    rows.find((row) => {
+      const day = row.sowDay || sowDayFrom(row.sowingDate);
+      if (sowDay && day && day !== sowDay) return false;
+      if (sowDay && !day) return false;
+      return sameBucketName(row.sowingName, targetName);
+    }) || null
+  );
+}
+
+async function createNamedSibling(source, targetName) {
+  const sowDay = source.sowDay || sowDayFrom(source.sowingDate);
+  const year = Number(String(sowDay || "").slice(0, 4));
+  const entry = new SowingEntry({
+    sourceBatchId: new mongoose.Types.ObjectId(),
+    requestNumber: targetName,
+    sowingName: targetName,
+    plantId: source.plantId,
+    plantName: source.plantName || "",
+    subtypeId: source.subtypeId || null,
+    subtypeName: source.subtypeName || "",
+    shedName: source.shedName || "",
+    year: Number.isFinite(year) && year > 2000 ? year : source.year || null,
+    sowingDate: source.sowingDate || sowDay || "",
+    sowDay: sowDay || "",
+    plantReadyDate: source.plantReadyDate || source.sowingDate || sowDay || "",
+    plantsSowed: 0,
+    remainingPlants: 0,
+    excessPlants: 0,
+    noMortalityReserve: true,
+    sowingBufferPct: 0,
+    bufferPlants: 0,
+    entryKind: "excess",
+    dispatchedPlants: 0,
+    isIrrelevant: false,
+  });
+  await entry.save();
+  return entry;
+}
+
+/**
+ * Move plants from this sowing into a named sibling (Mini Jumbo / Jumbo).
+ * Creates the target on the same variety + sow day when missing.
+ * Omit plants (or pass null) to move all remaining.
+ */
+export async function moveSowingPlantsToNamed(entryId, targetName, plants, by) {
+  const canon = canonicalNamedBucket(targetName) || String(targetName || "").trim();
+  if (!canon) throw new AppError("Target sowing name required", 400);
+  const source = await loadEntry(entryId);
+  if (sameBucketName(source.sowingName, canon)) {
+    throw new AppError(`आधीच ${canon} आहे`, 400);
+  }
+  const remaining = restamp(source.toObject()).remainingPlants;
+  const qty =
+    plants == null || plants === ""
+      ? remaining
+      : takeQuantity(source, plants);
+  if (qty < 1) throw new AppError("Enter how many plants to move", 400);
+
+  let target = await findNamedSibling(source, canon);
+  let created = false;
+  if (!target) {
+    target = await createNamedSibling(source, canon);
+    created = true;
+  }
+
+  const sourceExcessBefore = int(source.excessPlants);
+  const targetExcessBefore = int(target.excessPlants);
+  const sourceNext = withSowed(source, int(source.plantsSowed) - qty);
+  sourceNext.plantsTransferredOut = int(source.plantsTransferredOut) + qty;
+  source.plantsTransferredOut = sourceNext.plantsTransferredOut;
+  const targetNext = withSowed(target, int(target.plantsSowed) + qty);
+  targetNext.plantsTransferredIn = int(target.plantsTransferredIn) + qty;
+  target.plantsTransferredIn = targetNext.plantsTransferredIn;
+  assignFigures(source, sourceNext);
+  assignFigures(target, targetNext);
+  pushLog(source, logRow({ plants: qty, direction: "out", other: target, by }));
+  pushLog(target, logRow({ plants: qty, direction: "in", other: source, by }));
+  await source.save();
+  await target.save();
+  await applyLeftoverToSlots(
+    [
+      {
+        entry: source,
+        availableDelta: -qty,
+        change: {
+          kind: "TRANSFER_TO_NAMED",
+          plants: qty,
+          excessBefore: sourceExcessBefore,
+          reason: `Moved ${qty} to ${canon}`,
+        },
+      },
+      {
+        entry: target,
+        availableDelta: qty,
+        change: {
+          kind: "TRANSFER_FROM_SOWING",
+          plants: qty,
+          excessBefore: targetExcessBefore,
+          reason: `Received ${qty} from ${source.requestNumber || source.sowingName || "a sowing"}`,
+        },
+      },
+    ],
+    by
+  );
+  return {
+    plants: qty,
+    movedAll: plants == null || plants === "" || qty === remaining,
+    sourceRemaining: restamp(source.toObject()).remainingPlants,
+    targetRemaining: restamp(target.toObject()).remainingPlants,
+    targetName: target.sowingName || canon,
+    targetEntryId: String(target._id),
+    created,
   };
 }
 

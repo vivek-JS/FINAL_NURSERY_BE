@@ -2447,6 +2447,7 @@ function batchNumberHasPrefix(batchNumber, prefix) {
 
 export function formatBatchPrefixPickReply({ shed = "", prefix = "", qty = 0, choices = [] }) {
   const head = [shed, prefix, qty > 0 ? fmt(qty) : ""].filter(Boolean).join(" ");
+  const pref = String(prefix || "").trim().toUpperCase() || "SB";
   return [
     head ? `*${head}*` : "बॅच निवडा",
     "कोणता बॅच?",
@@ -2458,8 +2459,64 @@ export function formatBatchPrefixPickReply({ shed = "", prefix = "", qty = 0, ch
         }`
     ),
     "",
+    `1 किंवा Mix / ${pref} Mix / 249`,
     "------",
   ].join("\n");
+}
+
+/**
+ * Reply on the SB/RB pick list: "1", "Mix", "SB Mix", "249", "SB 249".
+ */
+export function resolveBatchPrefixPick(text, choices = [], prefix = "") {
+  const raw = String(text || "").trim();
+  if (!raw || !choices.length) return null;
+  const pref = String(prefix || choices[0]?.batchNumber || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z].*$/, "") || "SB";
+
+  const asNumber = raw.match(/^(\d+)$/);
+  if (asNumber) {
+    const index = parseInt(asNumber[1], 10);
+    if (index >= 1 && index <= choices.length) return choices[index - 1];
+  }
+
+  const candidates = [raw];
+  if (/^(?:mix|मिक्स)$/i.test(raw)) candidates.push(`${pref} Mix`, `${pref}Mix`);
+  else if (/^(?:old|जुने)$/i.test(raw)) candidates.push(`${pref} Old`, `${pref}Old`);
+  else if (/^\d{2,6}$/.test(raw)) candidates.push(`${pref} ${raw}`, `${pref}${raw}`, `${pref}_${raw}`);
+  else if (new RegExp(`^${pref}\\s*(?:mix|मिक्स)$`, "i").test(raw)) candidates.push(`${pref} Mix`);
+  else if (new RegExp(`^${pref}\\s*(?:old|जुने)$`, "i").test(raw)) candidates.push(`${pref} Old`);
+
+  for (const cand of candidates) {
+    const hit = choices.find(
+      (row) =>
+        batchNumbersMatch(row.batchNumber, cand) ||
+        batchNumbersMatch(row.label, cand) ||
+        String(row.batchNumber || "").toLowerCase() === String(cand).toLowerCase() ||
+        String(row.label || "").toLowerCase() === String(cand).toLowerCase()
+    );
+    if (hit) return hit;
+  }
+
+  // "249" already tried with prefix; also match trailing digits on listed rows.
+  const digits = raw.match(/(\d{2,6})\s*$/);
+  if (digits) {
+    const hit = choices.find((row) => {
+      const n = String(row.batchNumber || "").match(/(\d{2,6})\s*$/);
+      return n && n[1] === digits[1];
+    });
+    if (hit) return hit;
+  }
+
+  // Mix/Old may be missing from the list when that shed has 0 stock — still accept the name.
+  if (/^(?:mix|मिक्स)$/i.test(raw) || new RegExp(`^${pref}\\s*(?:mix|मिक्स)$`, "i").test(raw)) {
+    return { batchNumber: `${pref} Mix`, label: `${pref} Mix`, plants: 0 };
+  }
+  if (/^(?:old|जुने)$/i.test(raw) || new RegExp(`^${pref}\\s*(?:old|जुने)$`, "i").test(raw)) {
+    return { batchNumber: `${pref} Old`, label: `${pref} Old`, plants: 0 };
+  }
+  return null;
 }
 
 /**
@@ -2847,19 +2904,44 @@ export function formatRemainingDispatchesReply(dayIso, rows) {
   return [title, `गाड्या: ${rows.length} · एकूण बाकी: ${fmt(total)}`, ...lines].join("\n");
 }
 
-export function formatDispatchQtyPickList(batchNumber, shed, qty, hits) {
+export function formatDispatchQtyPickList(title, shed, qty, hits) {
+  const head = [String(title || "").trim(), shed ? `· ${shed}` : "", qty > 0 ? `— *${fmt(qty)}*` : ""]
+    .filter(Boolean)
+    .join(" ");
   const lines = [
-    `Batch ${batchNumber}${shed ? ` · ${shed}` : ""} — ${fmt(qty)}`,
-    "एकापेक्षा जास्त गाड्या जुळल्या — नंबर reply करा:",
+    head || "गाडी निवडा",
+    "कोणती गाडी?",
+    "",
   ];
   (hits || []).forEach((h, i) => {
     const crop = [h.plantName, h.subtypeName].filter(Boolean).join(" · ");
     const ord = h.publicOrderCode ? ` #${h.publicOrderCode}` : "";
     lines.push(
-      `${i + 1}) TID ${h.transportId}${ord} — ${crop || "Order"} — बाकी ${fmt(h.remaining)}`
+      `${i + 1}) TID ${h.transportId}${ord} — ${crop || "Order"} — बाकी *${fmt(h.remaining)}*`
     );
   });
+  lines.push("");
+  lines.push("1 किंवा TID 1536");
+  lines.push("------");
   return lines.join("\n");
+}
+
+/** Reply on multi-vehicle list: "1", "1536", "TID 1536". */
+export function resolveDispatchQtyPick(text, hits = []) {
+  const raw = String(text || "").trim();
+  if (!raw || !hits.length) return null;
+  const asIndex = raw.match(/^(\d+)$/);
+  if (asIndex) {
+    const index = parseInt(asIndex[1], 10);
+    if (index >= 1 && index <= hits.length) return hits[index - 1];
+  }
+  const tid = raw.match(/^(?:TID\s*)?#?([A-Za-z0-9][A-Za-z0-9_\-./]*)$/i);
+  if (tid) {
+    const want = String(tid[1] || "").trim();
+    const hit = hits.find((row) => String(row.transportId || "") === want);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 /**

@@ -3,6 +3,8 @@
  *   मृत्यू कढा 26/11 500
  *   जास्त कढा 26/11 1200
  *   जुने पिंगट 26/11 400
+ *   update taiwan 26/11 400
+ *   move taiwan 26/11 mini-jumbo 5000
  *   मृत्यू पुरंदर 1601 500
  *   जास्त पुरंदर 1601 500
  *   जुने पुरंदर 1601 400
@@ -16,6 +18,8 @@ import SowingEntry from "../models/sowingEntry.model.js";
 import { findSowBatchForRequest } from "../controllers/sowingCompleteHelpers.js";
 import {
   addSowingPlants,
+  canonicalNamedBucket,
+  moveSowingPlantsToNamed,
   moveSowingPlantsToOld,
   removeSowingPlants,
   restoreSowingMortality,
@@ -52,6 +56,10 @@ const VOWEL = {
 
 const ACTION_RE =
   /^(मृत्यू|मृत्यु|मृत|मार|mortality|mar|जास्त|jast|अधिक|excess|जुने|जुना|जुनी|june|old|ओल्ड)(?=\s)\s*/i;
+const UPDATE_LEAD_RE = /^(?:update|अपडेट|set)(?=\s)\s*/i;
+const MOVE_LEAD_RE = /^(?:move|मूव्ह|मुव्ह)(?=\s)\s*/i;
+const BUCKET_TAIL_RE =
+  /(?:^|\s)(mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो|jumbo|जम्बो)(?:\s+(\d+))?\s*$/i;
 
 function actionOf(word) {
   const key = String(word || "").toLowerCase();
@@ -215,6 +223,126 @@ export function parseSowingStockCommand(text) {
   return { action, kind: "batch", shed, batchNumber, qty };
 }
 
+function splitNameHint(rawName) {
+  const raw = String(rawName || "").trim();
+  const slash = raw.match(/^([^/]+)\/(.+)$/);
+  if (!slash) return { name: raw, hint: "" };
+  return { name: clean(slash[1]), hint: clean(slash[2]) };
+}
+
+function parseDatedSowingTail(rest) {
+  const body = clean(rest);
+  if (!body) return null;
+  const dateMatch = body.match(/(\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?)/);
+  if (!dateMatch) return null;
+  const dateIso = parseLooseSowingDate(dateMatch[1]);
+  if (!dateIso) return null;
+  const name = body.replace(dateMatch[0], " ").replace(/\s+/g, " ").trim();
+  if (!name) return null;
+  const { name: variety, hint } = splitNameHint(name);
+  if (!variety) return null;
+  return { name: variety, hint, dateIso };
+}
+
+/** update taiwan 26/11 400 — qty is target remaining (0 allowed). */
+export function parseSowingRemainingUpdate(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  const lines = raw.split(/\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length !== 1) return null;
+  const body = clean(lines[0]);
+  const lead = body.match(UPDATE_LEAD_RE);
+  if (!lead) return null;
+  let rest = body.slice(lead[0].length).trim();
+  const qtyMatch = rest.match(/(\d+)\s*$/);
+  if (!qtyMatch) return null;
+  const qty = int(qtyMatch[1]);
+  rest = rest.slice(0, qtyMatch.index).trim();
+  const dated = parseDatedSowingTail(rest);
+  if (!dated) return null;
+  return {
+    action: "update",
+    kind: "sowing",
+    name: dated.name,
+    hint: dated.hint,
+    dateIso: dated.dateIso,
+    qty,
+  };
+}
+
+/** move taiwan 26/11 mini-jumbo [5000] — qty omitted moves all remaining. */
+export function parseSowingMoveCommand(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  const lines = raw.split(/\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length !== 1) return null;
+  const body = clean(lines[0]);
+  const lead = body.match(MOVE_LEAD_RE);
+  if (!lead) return null;
+  let rest = body.slice(lead[0].length).trim();
+  const bucket = rest.match(BUCKET_TAIL_RE);
+  if (!bucket) return null;
+  const targetName = canonicalNamedBucket(bucket[1]);
+  if (!targetName) return null;
+  const qty = bucket[2] != null ? int(bucket[2]) : null;
+  if (qty != null && qty < 1) return null;
+  rest = rest.slice(0, bucket.index).trim();
+  const dated = parseDatedSowingTail(rest);
+  if (!dated) return null;
+  return {
+    action: "move",
+    kind: "sowing",
+    name: dated.name,
+    hint: dated.hint,
+    dateIso: dated.dateIso,
+    targetName,
+    qty,
+  };
+}
+
+/** After Sowing list: "1-400" / "1 400" / "1:400" sets that row's remaining. */
+export function parseSowingRemainingPick(text, maxIndex = 0) {
+  const ascii = clean(text);
+  if (!ascii) return null;
+  const max = Math.floor(Number(maxIndex) || 0);
+  const tokens = ascii.replace(/\s*[-–—:]\s*/g, "-").split(/\s+/).filter(Boolean);
+  if (!tokens.length) return null;
+  if (!tokens.every((token) => /^\d+(?:-\d+)?$/.test(token))) return null;
+  const picks = [];
+  for (const token of tokens) {
+    const withQty = token.match(/^(\d+)-(\d+)$/);
+    const bare = token.match(/^(\d+)$/);
+    if (withQty) {
+      const index = parseInt(withQty[1], 10);
+      const qty = parseInt(withQty[2], 10);
+      if (max > 0 && (index < 1 || index > max)) {
+        return { error: `❌ ${index} यादीत नाही` };
+      }
+      picks.push({ index, qty });
+      continue;
+    }
+    if (bare && picks.length === 1 && picks[0].qty == null) {
+      picks[0].qty = parseInt(bare[1], 10);
+      continue;
+    }
+    if (bare) {
+      const index = parseInt(bare[1], 10);
+      if (max > 0 && (index < 1 || index > max)) {
+        return { error: `❌ ${index} यादीत नाही` };
+      }
+      picks.push({ index, qty: null });
+      continue;
+    }
+    return null;
+  }
+  if (!picks.length || picks.some((pick) => pick.qty == null || pick.qty < 0)) {
+    return {
+      error: "❌ उरलेली संख्या लिहा — 1-400",
+    };
+  }
+  return { picks };
+}
+
 function entryNames(entry) {
   return [
     entry?.sowingName,
@@ -244,6 +372,29 @@ function figuresOf(entry) {
   };
 }
 
+function entryMatchesHint(entry, hint) {
+  const raw = String(hint || "").trim();
+  if (!raw) return true;
+  const key = foldSowingName(raw) || raw.toLowerCase().replace(/\s+/g, "");
+  if (/^(15no|gh15|ghtaiwan|gh|15)$/i.test(key) || (/15/.test(key) && /(?:gh|no)/.test(key))) {
+    const subtype = foldSowingName(entry.subtypeName);
+    const sowing = foldSowingName(entry.sowingName);
+    const subtypeRaw = String(entry.subtypeName || "").toLowerCase();
+    return (
+      /gh|15/.test(subtype) ||
+      /gh/.test(sowing) ||
+      subtypeRaw.includes("gh15") ||
+      subtypeRaw.includes("gh taiwan") ||
+      /^gh\b/i.test(String(entry.sowingName || ""))
+    );
+  }
+  if (/^fresh$/i.test(raw)) return /^fresh\b/i.test(String(entry.sowingName || ""));
+  if (/^(?:old|june|जुने|जुना)$/i.test(raw)) {
+    return Boolean(entry.oldBatch) || /old|june|जुन/i.test(String(entry.sowingName || ""));
+  }
+  return sowingNamesMatch(raw, entry.sowingName, entry.subtypeName, entry.plantName);
+}
+
 async function findSowingEntries(cmd) {
   const iso = cmd.dateIso;
   const [year, month, day] = iso.split("-");
@@ -263,7 +414,8 @@ async function findSowingEntries(cmd) {
     }
     const dayKey = entry.sowDay || sowDayFrom(entry.sowingDate);
     if (dayKey && dayKey !== iso) return false;
-    return sowingNamesMatch(cmd.name, ...entryNames(entry));
+    if (!sowingNamesMatch(cmd.name, ...entryNames(entry))) return false;
+    return entryMatchesHint(entry, cmd.hint);
   });
 }
 
@@ -377,7 +529,7 @@ function marathiError(err, label, want) {
   const msg = String(err?.message || err || "");
   const only = msg.match(/Only (\d+) plants/i);
   if (only) return notEnough(label, only[1], want);
-  if (/जुनी sowing सापडली नाही|आधीच जुनी आहे/.test(msg)) return `❌ ${msg}`;
+  if (/जुनी sowing सापडली नाही|आधीच/.test(msg)) return `❌ ${msg}`;
   if (/not found/i.test(msg)) return `❌ *${label}* सापडले नाही`;
   return `❌ ${msg}`;
 }
@@ -644,6 +796,143 @@ export async function runSowingStockCommand(cmd, count = null) {
     return {
       reply: countLine ? `${countLine}\n${fail}` : fail,
       finished: Boolean(countLine),
+    };
+  }
+}
+
+async function applyRemainingDelta(entry, label, targetRemaining) {
+  const have = figuresOf(entry).remaining;
+  const want = int(targetRemaining);
+  const delta = want - have;
+  const entryId = String(entry._id);
+  if (delta === 0) {
+    return {
+      text: [`✅ *${label}*`, `आधीच उरले *${fmt(have)}*`].join("\n"),
+      meta: { kind: "sowing", entryId, stockChange: 0, excessChange: 0, qty: want },
+    };
+  }
+  if (delta > 0) {
+    const added = await addSowingPlants(entry._id, delta, undefined, "WhatsApp update");
+    return {
+      text: [
+        `✅ *${label}*`,
+        `उरले *${fmt(added.remaining)}* (आधी *${fmt(have)}*)`,
+        `+${fmt(delta)} जास्त`,
+      ].join("\n"),
+      meta: {
+        kind: "sowing",
+        entryId,
+        stockChange: delta,
+        excessChange: delta,
+        qty: want,
+      },
+    };
+  }
+  const removed = await removeSowingPlants(entry._id, -delta, undefined, "WhatsApp update");
+  return {
+    text: [
+      `✅ *${label}*`,
+      `उरले *${fmt(removed.remaining)}* (आधी *${fmt(have)}*)`,
+      `−${fmt(-delta)} कमी`,
+    ].join("\n"),
+    meta: {
+      kind: "sowing",
+      entryId,
+      stockChange: delta,
+      excessChange: 0,
+      qty: want,
+    },
+  };
+}
+
+/** Set remaining to the typed qty via add/remove delta. */
+export async function setSowingRemainingFromWhatsapp(cmd) {
+  const located = await locateSowing(cmd);
+  if (!located.ok) return { reply: located.reply, finished: true };
+  try {
+    const applied = await applyRemainingDelta(located.entry, located.label, cmd.qty);
+    await writeStockLog({
+      action: "update",
+      qty: applied.meta.qty,
+      label: located.label,
+      entryId: applied.meta.entryId,
+      kind: "sowing",
+      stockChange: applied.meta.stockChange,
+      excessChange: applied.meta.excessChange,
+      note: "Remaining set from WhatsApp update.",
+      sowingDate: cmd.dateIso || "",
+    });
+    return { reply: applied.text, finished: true };
+  } catch (err) {
+    return { reply: marathiError(err, located.label, cmd.qty), finished: true };
+  }
+}
+
+/** Set remaining on a sowing list row (after Sowing Taiwan → 1-400). */
+export async function setSowingRemainingByEntryId(entryId, targetRemaining, label = "") {
+  const entry = await SowingEntry.findById(entryId);
+  if (!entry || entry.isIrrelevant) {
+    return { reply: "❌ sowing सापडली नाही", finished: true };
+  }
+  const shown = label || entryLabel(entry);
+  try {
+    const applied = await applyRemainingDelta(entry, shown, targetRemaining);
+    await writeStockLog({
+      action: "update",
+      qty: applied.meta.qty,
+      label: shown,
+      entryId: applied.meta.entryId,
+      kind: "sowing",
+      stockChange: applied.meta.stockChange,
+      excessChange: applied.meta.excessChange,
+      note: "Remaining set from sowing list pick.",
+    });
+    return { reply: applied.text, finished: true };
+  } catch (err) {
+    return { reply: marathiError(err, shown, targetRemaining), finished: true };
+  }
+}
+
+/** Move all or partial remaining into Mini Jumbo / Jumbo (create if missing). */
+export async function runSowingMoveCommand(cmd) {
+  const located = await locateSowing(cmd);
+  if (!located.ok) return { reply: located.reply, finished: true };
+  try {
+    const moved = await moveSowingPlantsToNamed(
+      located.entry._id,
+      cmd.targetName,
+      cmd.qty,
+      undefined
+    );
+    const movedLabel =
+      moved.movedAll || cmd.qty == null
+        ? `सर्व ${fmt(moved.plants)}`
+        : fmt(moved.plants);
+    const reply = [
+      `✅ *${located.label}* → *${moved.targetName}*`,
+      `हलवले *${movedLabel}*`,
+      `स्रोत बाकी *${fmt(moved.sourceRemaining)}*`,
+      `*${moved.targetName}* बाकी *${fmt(moved.targetRemaining)}*`,
+    ].join("\n");
+    await writeStockLog({
+      action: "move",
+      qty: moved.plants,
+      label: `${located.label} → ${moved.targetName}`,
+      entryId: String(located.entry._id),
+      targetEntryId: moved.targetEntryId || "",
+      kind: "sowing",
+      stockChange: 0,
+      excessChange: 0,
+      note: moved.created
+        ? `Moved to new ${moved.targetName}.`
+        : `Moved to ${moved.targetName}.`,
+      sowingDate: cmd.dateIso || "",
+    });
+    return { reply, finished: true };
+  } catch (err) {
+    return {
+      reply: marathiError(err, located.label, cmd.qty == null ? located.remaining : cmd.qty),
+      finished: true,
     };
   }
 }

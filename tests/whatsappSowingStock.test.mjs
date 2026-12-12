@@ -1,10 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { canonicalNamedBucket } from "../modules/sowingEntries/leftoverSowing.service.js";
 import {
   foldSowingName,
   formatSowingCountQuestion,
   looksLikeSowingStockLead,
   parseSowingCountReply,
+  parseSowingMoveCommand,
+  parseSowingRemainingPick,
+  parseSowingRemainingUpdate,
   parseSowingStockCommand,
   sowingCountIsLow,
   sowingNamesMatch,
@@ -67,4 +71,56 @@ test("a sowing under 10 percent asks how many more or less", () => {
   assert.deepEqual(parseSowingCountReply("50 कमी"), { kind: "mortality", qty: 50 });
   assert.equal(parseSowingCountReply("बरोबर").kind, "same");
   assert.equal(parseSowingCountReply("मृत्यू कढा 26/11 500"), null);
+});
+
+test("update sets remaining; bare date qty stays null", () => {
+  assert.deepEqual(parseSowingRemainingUpdate("update taiwan 26/11 400"), {
+    action: "update",
+    kind: "sowing",
+    name: "taiwan",
+    hint: "",
+    dateIso: "2026-11-26",
+    qty: 400,
+  });
+  assert.equal(parseSowingRemainingUpdate("अपडेट taiwan 26/11 0").qty, 0);
+  assert.equal(parseSowingRemainingUpdate("set pandurang/15no 16/11 400").hint, "15no");
+  assert.equal(parseSowingRemainingUpdate("set pandurang/15no 16/11 400").name, "pandurang");
+  assert.equal(parseSowingRemainingUpdate("taiwan 26/11 400"), null);
+  assert.equal(parseSowingRemainingUpdate("pandurang/15no 16/11 400"), null);
+  assert.equal(parseSowingStockCommand("update taiwan 26/11 400"), null);
+});
+
+test("move jumbo requires lead and optional qty", () => {
+  assert.deepEqual(parseSowingMoveCommand("move taiwan 26/11 mini-jumbo"), {
+    action: "move",
+    kind: "sowing",
+    name: "taiwan",
+    hint: "",
+    dateIso: "2026-11-26",
+    targetName: "Mini Jumbo",
+    qty: null,
+  });
+  assert.equal(parseSowingMoveCommand("move taiwan 26/11 jumbo 5000").qty, 5000);
+  assert.equal(parseSowingMoveCommand("move taiwan 26/11 jumbo 5000").targetName, "Jumbo");
+  assert.equal(parseSowingMoveCommand("मूव्ह taiwan 26/11 mini jumbo").targetName, "Mini Jumbo");
+  assert.equal(parseSowingMoveCommand("taiwan 26/11 mini-jumbo"), null);
+  assert.equal(canonicalNamedBucket("मिनि जम्बो"), "Mini Jumbo");
+  assert.equal(canonicalNamedBucket("jumbo"), "Jumbo");
+});
+
+test("sowing list pick 1-400 sets remaining target", () => {
+  assert.deepEqual(parseSowingRemainingPick("1-400", 5), {
+    picks: [{ index: 1, qty: 400 }],
+  });
+  assert.deepEqual(parseSowingRemainingPick("1 400", 5), {
+    picks: [{ index: 1, qty: 400 }],
+  });
+  assert.deepEqual(parseSowingRemainingPick("1-400 2-200", 5), {
+    picks: [
+      { index: 1, qty: 400 },
+      { index: 2, qty: 200 },
+    ],
+  });
+  assert.match(parseSowingRemainingPick("1", 5).error, /1-400/);
+  assert.match(parseSowingRemainingPick("9-100", 5).error, /9/);
 });

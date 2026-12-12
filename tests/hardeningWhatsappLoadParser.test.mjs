@@ -380,28 +380,51 @@ test("bare SB on a shed line stays the prefix for a batch pick list", async () =
   const numbered = parseCrateFollowMessage("राजगड SB 128 3800").lines[0];
   assert.equal(numbered.qty, 3800);
   assert.equal(batchNumbersMatch(numbered.batchNumber, "SB 128"), true);
-  const { formatBatchPrefixPickReply, isBareBatchPrefix } = await import(
-    "../services/whatsappHardeningLoadApply.service.js"
-  ).then(async (apply) => ({
-    formatBatchPrefixPickReply: apply.formatBatchPrefixPickReply,
-    isBareBatchPrefix: (await import("../services/hardeningWhatsappLoadParser.service.js"))
-      .isBareBatchPrefix,
-  }));
+  const apply = await import("../services/whatsappHardeningLoadApply.service.js");
+  const { isBareBatchPrefix } = await import("../services/hardeningWhatsappLoadParser.service.js");
   assert.equal(isBareBatchPrefix("SB"), true);
   assert.equal(isBareBatchPrefix("SB Mix"), false);
-  const ask = formatBatchPrefixPickReply({
+  const choices = [
+    { batchNumber: "SB Mix", plants: 5000, label: "SB Mix" },
+    { batchNumber: "SB 249", plants: 41448, label: "SB 249" },
+    { batchNumber: "SB 179", plants: 38280, label: "SB 179" },
+  ];
+  const ask = apply.formatBatchPrefixPickReply({
     shed: "राजगड",
     prefix: "SB",
     qty: 3800,
-    choices: [
-      { batchNumber: "SB Mix", plants: 5000, label: "SB Mix" },
-      { batchNumber: "SB 128", plants: 2000, label: "SB 128" },
-    ],
+    choices,
   });
   assert.match(ask, /राजगड SB 3,800/);
   assert.match(ask, /कोणता बॅच\?/);
   assert.match(ask, /1\) SB Mix — \*5,000\*/);
-  assert.match(ask, /2\) SB 128 — \*2,000\*/);
+  assert.match(ask, /1 किंवा Mix/);
+  assert.equal(apply.resolveBatchPrefixPick("1", choices, "SB")?.batchNumber, "SB Mix");
+  assert.equal(apply.resolveBatchPrefixPick("Mix", choices, "SB")?.batchNumber, "SB Mix");
+  assert.equal(apply.resolveBatchPrefixPick("मिक्स", choices, "SB")?.batchNumber, "SB Mix");
+  assert.equal(apply.resolveBatchPrefixPick("SB Mix", choices, "SB")?.batchNumber, "SB Mix");
+  assert.equal(apply.resolveBatchPrefixPick("249", choices, "SB")?.batchNumber, "SB 249");
+  assert.equal(apply.resolveBatchPrefixPick("SB 179", choices, "SB")?.batchNumber, "SB 179");
+  assert.equal(
+    apply.resolveBatchPrefixPick("Mix", [{ batchNumber: "SB 249", label: "SB 249" }], "SB")
+      ?.batchNumber,
+    "SB Mix"
+  );
+  assert.equal(apply.resolveBatchPrefixPick("nope", choices, "SB"), null);
+
+  const vehicles = [
+    { transportId: "1536", plantName: "Papaya", subtypeName: "Pandurang", remaining: 4300 },
+    { transportId: "1540", plantName: "Papaya", subtypeName: "Pandurang", remaining: 4300 },
+  ];
+  const vehicleAsk = apply.formatDispatchQtyPickList("Pandurang", "", 4300, vehicles);
+  assert.match(vehicleAsk, /Pandurang — \*4,300\*/);
+  assert.match(vehicleAsk, /कोणती गाडी\?/);
+  assert.match(vehicleAsk, /1\) TID 1536/);
+  assert.match(vehicleAsk, /1 किंवा TID 1536/);
+  assert.equal(apply.resolveDispatchQtyPick("1", vehicles)?.transportId, "1536");
+  assert.equal(apply.resolveDispatchQtyPick("1540", vehicles)?.transportId, "1540");
+  assert.equal(apply.resolveDispatchQtyPick("TID 1536", vehicles)?.transportId, "1536");
+  assert.equal(apply.resolveDispatchQtyPick("nope", vehicles), null);
 });
 
 test("RB मिक्स is the shed batch RB Mix, with the plants in front", () => {
