@@ -1020,6 +1020,39 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
     // FIFO / ready stay on the typed variety. Date picks may fall back to GH ready.
     const batches = ghFiltered;
 
+    // Variety + qty with no date (fifo) → numbered sowing list; do not auto-pick.
+    // Slip option 1 keeps autoFifo so linked fill is undisturbed.
+    if (!loadLine.autoFifo && (line.picks || []).some((pick) => pick.kind === "fifo")) {
+      const fifoPick = (line.picks || []).find((pick) => pick.kind === "fifo");
+      const expectedQty =
+        Math.max(0, Math.floor(Number(fifoPick?.qty) || 0)) || rowNeed;
+      const listed = await listDispatchActiveSowings({
+        transportId: dispatchDoc.transportId,
+        plant: row.plantName || loadLine.plant || "",
+        variety: row.subtypeName || loadLine.variety || "",
+      });
+      const crop = lineLabel(row, loadLine);
+      const tid = String(dispatchDoc.transportId || transportId || "");
+      let reply = listed.reply || `TID ${tid}\nNo remaining sowing to load on this vehicle.`;
+      if ((listed.candidates || []).length && expectedQty > 0) {
+        reply = reply.replace(
+          `TID ${tid}\nसोइंग बदला`,
+          `TID ${tid}\n${crop} — *${fmt(expectedQty)}*\nसोइंग बदला`
+        );
+      }
+      return {
+        reply,
+        sowingMenu: {
+          candidates: listed.candidates || [],
+          expectedQty,
+          plantRowIndex: row.plantRowIndex,
+        },
+        transportId: tid,
+        dispatchId: String(listed.dispatchId || dispatchDoc._id),
+        fullyLoaded: false,
+      };
+    }
+
     if (!loadLine.coverChoice) {
       const loadedByBatch = loadedPlantsByBatch(loadedLines);
       for (const pick of line.picks || []) {
@@ -2186,13 +2219,37 @@ export function sowingVarietyQtyError(items, need) {
   ].join("\n");
 }
 
+/**
+ * After "Pandurang 4300", hyphen picks must add up to that qty (capped by remaining).
+ * Bare "1" means all of that target from sowing #1 — no exact-sum check.
+ */
+export function sowingExpectedQtyError(items, expectedQty, need) {
+  const asked = Math.max(0, Math.floor(Number(expectedQty) || 0));
+  if (asked < 1) return "";
+  if (!items?.length) return "";
+  if (!items.some((item) => item.explicit)) return "";
+  const rem = Math.max(0, Math.floor(Number(need) || 0));
+  const target = rem > 0 ? Math.min(asked, rem) : asked;
+  const total = items.reduce((sum, item) => sum + (Math.floor(Number(item.qty)) || 0), 0);
+  if (total === target) return "";
+  const crop = String(items[0].crop || "variety").trim() || "variety";
+  const wrote = items.map((item) => `${item.index}-${Math.floor(Number(item.qty)) || 0}`).join(" ");
+  return [
+    `❌ ${crop} चे प्रमाण जुळत नाही`,
+    `हवे *${fmt(target)}*`,
+    `तुम्ही *${fmt(total)}* लिहिले — ${wrote}`,
+    `उदा. 1-${target} किंवा 1-200 3-400`,
+  ].join("\n");
+}
+
 /** "1 5 4 13" or "2-3000 4-500" after the sowing list. */
-export async function applyNumberedSowingPicks({ transportId, candidates, picks }) {
+export async function applyNumberedSowingPicks({ transportId, candidates, picks, expectedQty = 0 }) {
   const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
   if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}` };
   if (vehicleIsCancelled(dispatchDoc)) return { reply: cancelledFillReply(dispatchDoc) };
   const plantRows = await plantRowsForDispatch(dispatchDoc);
   const loadedSums = await sumPlantsLoadedOnDispatch(dispatchDoc._id);
+  const expected = Math.max(0, Math.floor(Number(expectedQty) || 0));
   const chosen = [];
   for (const pick of picks || []) {
     const candidate = (candidates || [])[pick.index - 1];
@@ -2210,7 +2267,8 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
       if (need < 1) {
         return { reply: `TID ${dispatchDoc.transportId}\n❌ Nothing left to load for that variety` };
       }
-      qty = need;
+      // Bare "1" = all remaining for that variety (capped by the qty from the ask).
+      qty = expected > 0 ? Math.min(need, expected) : need;
     } else {
       if (asked < 1) return { reply: `❌ Sowing ${pick.index} needs a quantity` };
       qty = asked;
@@ -2241,6 +2299,8 @@ export async function applyNumberedSowingPicks({ transportId, candidates, picks 
             Number(loadedSums.byRow?.get(row.plantRowIndex) || 0)
         )
       : 0;
+    const expectedMiss = sowingExpectedQtyError(items, expected, need);
+    if (expectedMiss) return { reply: `TID ${dispatchDoc.transportId}\n${expectedMiss}` };
     const mismatch = sowingVarietyQtyError(items, need);
     if (mismatch) return { reply: `TID ${dispatchDoc.transportId}\n${mismatch}` };
   }

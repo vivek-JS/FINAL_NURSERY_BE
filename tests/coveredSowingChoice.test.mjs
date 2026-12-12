@@ -10,6 +10,7 @@ import {
   sowingReadyForList,
   sowingShownOnList,
   sowingVarietyQtyError,
+  sowingExpectedQtyError,
   takeFromBatches,
   varietyQtyMatchesVehicle,
 } from "../services/whatsappHardeningLoadApply.service.js";
@@ -180,6 +181,40 @@ test("a hyphen quantity that misses the variety is a Marathi error", () => {
     18142
   );
   assert.equal(partial, "");
+});
+
+test("after variety+qty ask, hyphen picks must match the expected qty", () => {
+  const short = sowingExpectedQtyError(
+    [{ index: 1, qty: 2000, explicit: true, crop: "Papaya · Pandurang" }],
+    4300,
+    4300
+  );
+  assert.match(short, /हवे \*4,300\*/);
+  assert.match(short, /1-2000/);
+
+  const splitOk = sowingExpectedQtyError(
+    [
+      { index: 1, qty: 200, explicit: true, crop: "Papaya · Pandurang" },
+      { index: 3, qty: 4100, explicit: true, crop: "Papaya · Pandurang" },
+    ],
+    4300,
+    4300
+  );
+  assert.equal(splitOk, "");
+
+  const bareAll = sowingExpectedQtyError(
+    [{ index: 1, qty: 4300, explicit: false, crop: "Papaya · Pandurang" }],
+    4300,
+    4300
+  );
+  assert.equal(bareAll, "");
+
+  const capped = sowingExpectedQtyError(
+    [{ index: 1, qty: 4000, explicit: true, crop: "Papaya · Pandurang" }],
+    4300,
+    4000
+  );
+  assert.equal(capped, "");
 });
 
 test("sowing list waits 30 days for papaya, 15 for watermelon, 10 for muskmelon", () => {

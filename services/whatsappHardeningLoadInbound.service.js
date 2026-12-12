@@ -275,6 +275,16 @@ export function rememberSlipChoice(phones, data) {
 
 /** After a load: keep following a partial vehicle; drop the session once the vehicle is full. */
 function setSessionAfterVehicleLoad(chatJid, applied, fallbackTransportId = "") {
+  if (applied?.sowingMenu) {
+    setSession(chatJid, {
+      type: "hardening_sowing_menu",
+      transportId: applied.transportId || fallbackTransportId,
+      dispatchId: applied.dispatchId || "",
+      candidates: applied.sowingMenu.candidates || [],
+      expectedQty: Math.max(0, Math.floor(Number(applied.sowingMenu.expectedQty) || 0)),
+    });
+    return "sowing_menu";
+  }
   if (applied?.coverChoice) {
     setSession(chatJid, {
       type: "hardening_cover_sowing_choice",
@@ -1011,6 +1021,7 @@ async function handleCrateFollowText(msg, session, text) {
           transportId: session.transportId,
           candidates: session.candidates,
           picks,
+          expectedQty: session.expectedQty || 0,
         });
         if (applied?.reply) parts.push(applied.reply);
         fullyLoaded = Boolean(applied?.fullyLoaded);
@@ -1037,6 +1048,7 @@ async function handleCrateFollowText(msg, session, text) {
             transportId: listed?.transportId || session.transportId,
             dispatchId: listed?.dispatchId || session.dispatchId,
             candidates: listed?.candidates || [],
+            expectedQty: 0,
           });
         }
       }
@@ -1216,6 +1228,7 @@ async function handleSessionReply(msg, session, text) {
               plant: row.plant,
               variety: row.variety,
               picks: [{ kind: "fifo", qty: row.qty }],
+              autoFifo: true,
             };
           }),
         });
