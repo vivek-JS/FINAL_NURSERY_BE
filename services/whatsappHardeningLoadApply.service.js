@@ -2596,13 +2596,22 @@ function remainingNeedForRow(dispatchDoc, row, loadedByRow) {
   return Math.max(0, need - loaded);
 }
 
-function loadedByRowFromDispatch(dispatchDoc) {
+/**
+ * Shed-loaded plants per plant row. Several order lines on one Banana row
+ * (no plantRowIndex) all count toward that single row — not array index i.
+ */
+export function loadedByRowFromDispatch(dispatchDoc) {
   const map = new Map();
-  (dispatchDoc.orderDispatchDetails || []).forEach((detail, i) => {
-    const idx =
-      detail.plantRowIndex != null && detail.plantRowIndex !== ""
-        ? Number(detail.plantRowIndex)
-        : i;
+  const plantCount = (dispatchDoc?.plantsDetails || []).length;
+  (dispatchDoc?.orderDispatchDetails || []).forEach((detail, i) => {
+    let idx;
+    if (detail?.plantRowIndex != null && detail.plantRowIndex !== "") {
+      idx = Number(detail.plantRowIndex);
+    } else if (plantCount <= 1) {
+      idx = 0;
+    } else {
+      idx = i;
+    }
     if (!Number.isFinite(idx)) return;
     map.set(idx, (map.get(idx) || 0) + (Number(detail.shedLoadedQuantity) || 0));
   });
@@ -2629,8 +2638,8 @@ export function isInstantTransportId(transportId) {
 }
 
 /**
- * No-D auto match: find open unloaded vehicles where remaining (or full need) equals WA qty.
- * Exact qty only — vehicles created on/after 11 Dec 2026 (IST). Instant TIDs skipped.
+ * No-D auto match: find open unloaded vehicles where remaining equals WA qty.
+ * Exact remaining only — vehicles created on/after 11 Dec 2026 (IST). Instant TIDs skipped.
  */
 export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) {
   const want = Math.max(0, Math.floor(Number(qty) || 0));
@@ -2664,7 +2673,8 @@ export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) 
       const need = plantsOnDetail(d, row);
       const remaining = remainingNeedForRow(d, row, loadedByRow);
       if (remaining <= Math.floor(need * 0.02)) continue;
-      if (remaining !== want && need !== want) continue;
+      // Typed qty must equal plants still left — not original need (partial loads).
+      if (remaining !== want) continue;
       hits.push({
         transportId: d.transportId,
         vehicleNumber: d.vehicleNumber || "",
@@ -2756,15 +2766,16 @@ export async function findDispatchesMatchingPendingGap({
 }
 
 /**
- * The typed quantity must be what that vehicle still needs.
- * A date only keeps the match when that sowing exists. 2,100 does not match 1,270.
+ * The typed quantity must equal plants still left on that vehicle.
+ * Original need alone must not match a partial load (2900 need / 2500 left ≠ 2900 typed).
+ * A date only keeps the match when that sowing exists.
  */
 export function varietyQtyMatchesVehicle({ remaining, need, want, dated = false, hasDateSowing = false } = {}) {
   const left = Math.max(0, Math.floor(Number(remaining) || 0));
   const full = Math.max(0, Math.floor(Number(need) || 0));
   const qty = Math.max(0, Math.floor(Number(want) || 0));
   if (full < 1 || qty < 1 || left <= Math.floor(full * 0.02)) return false;
-  if (left !== qty && full !== qty) return false;
+  if (left !== qty) return false;
   if (dated) return hasDateSowing;
   return true;
 }

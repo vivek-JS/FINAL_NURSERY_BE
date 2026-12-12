@@ -13,6 +13,7 @@ import {
   sowingExpectedQtyError,
   takeFromBatches,
   varietyQtyMatchesVehicle,
+  loadedByRowFromDispatch,
 } from "../services/whatsappHardeningLoadApply.service.js";
 
 const covered = [
@@ -150,6 +151,26 @@ test("W-46 28/11 1270 matches only the vehicle that still needs 1270", () => {
     varietyQtyMatchesVehicle({ remaining: 2400, need: 2400, want: 2400, dated: false }),
     true
   );
+  assert.equal(
+    varietyQtyMatchesVehicle({ remaining: 2500, need: 2900, want: 2900, dated: false }),
+    false,
+    "partial load must not match typed full need"
+  );
+  assert.equal(
+    varietyQtyMatchesVehicle({ remaining: 2500, need: 2900, want: 2500, dated: false }),
+    true
+  );
+});
+
+test("multi order lines on one plant row sum shed-loaded for remaining", () => {
+  const map = loadedByRowFromDispatch({
+    plantsDetails: [{ plantId: "banana" }],
+    orderDispatchDetails: [
+      { dispatchQuantity: 400, shedLoadedQuantity: 400 },
+      { dispatchQuantity: 2500, shedLoadedQuantity: 400 },
+    ],
+  });
+  assert.equal(map.get(0), 800);
 });
 
 test("a hyphen quantity that misses the variety is a Marathi error", () => {
