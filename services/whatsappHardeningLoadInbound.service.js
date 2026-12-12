@@ -1244,17 +1244,18 @@ async function handleSessionReply(msg, session, text) {
       return { handled: true, reason: "dispatch_qty_pick_need_number" };
     }
     const pending = session.pendingLine || {};
+    const pendingLines = Array.isArray(session.pendingLines) && session.pendingLines.length
+      ? session.pendingLines
+      : [pending];
     try {
       const applied = await applyCrateFollowLoad({
         transportId: hit.transportId,
-        lines: [
-          {
-            ...pending,
-            plant: hit.plantName || pending.plant || "",
-            variety: hit.subtypeName || pending.variety || "",
-            qty: pending.picks?.length ? 0 : pending.qty || hit.remaining || 0,
-          },
-        ],
+        lines: pendingLines.map((row, index) => ({
+          ...row,
+          plant: index === 0 ? hit.plantName || row.plant || "" : row.plant || "",
+          variety: index === 0 ? row.variety || hit.subtypeName || "" : row.variety || "",
+          qty: row.picks?.length ? 0 : row.qty || (index === 0 ? hit.remaining || 0 : 0),
+        })),
       });
       setSessionAfterVehicleLoad(chatJid, {
         ...applied,
@@ -2148,15 +2149,36 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
   const batchLine = parsed.lines.find(
     (l) => l?.batchNumber && (Number(l.qty) || 0) > 0 && !l.plant
   );
-  const sowingLine = !batchLine
-    ? parsed.lines.find((l) => {
+  const sowingLines = !batchLine
+    ? parsed.lines.filter((l) => {
         if (!l?.picks?.length || (!l.variety && !l.plant)) return false;
         const sum = l.picks.reduce((s, p) => s + (Number(p.qty) || 0), 0);
         return sum > 0;
       })
-    : null;
+    : [];
+  const sowingLine = sowingLines[0] || null;
   let line = batchLine || sowingLine;
   if (!line) return { handled: false };
+
+  /** After TID match, load every variety line from the message — not only the first. */
+  const loadLinesForHit = (hit) => {
+    if (batchLine) {
+      return [
+        {
+          ...line,
+          plant: hit.plantName || line.plant || "",
+          variety: hit.subtypeName || line.variety || "",
+          qty: line.picks?.length ? 0 : line.qty || hit.remaining || 0,
+        },
+      ];
+    }
+    return sowingLines.map((row, index) => ({
+      ...row,
+      plant: index === 0 ? hit.plantName || row.plant || "" : row.plant || "",
+      variety: index === 0 ? row.variety || hit.subtypeName || "" : row.variety || "",
+      qty: row.picks?.length ? 0 : row.qty || 0,
+    }));
+  };
 
   let matched;
   let pickTitle = "";
@@ -2269,6 +2291,7 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
       transportId: matched.hits[0].transportId,
       dispatchId: matched.hits[0].dispatchId || "",
       pendingLine: { ...line },
+      pendingLines: batchLine ? [{ ...line }] : sowingLines.map((row) => ({ ...row })),
       candidates: matched.hits,
     });
     await replyChat(
@@ -2282,14 +2305,7 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
   try {
     const applied = await applyCrateFollowLoad({
       transportId: hit.transportId,
-      lines: [
-        {
-          ...line,
-          plant: hit.plantName || line.plant || "",
-          variety: hit.subtypeName || line.variety || "",
-          qty: line.picks?.length ? 0 : line.qty || hit.remaining || 0,
-        },
-      ],
+      lines: loadLinesForHit(hit),
     });
     let reply = applied.reply;
     if (msg.type === "image" && String(reply).includes("✅")) {
