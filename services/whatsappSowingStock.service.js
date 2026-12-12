@@ -247,7 +247,10 @@ function parseDatedSowingTail(rest) {
   return { name: variety, hint, dateIso };
 }
 
-/** "impact fresh" / "pandurang/15no" — named sowing, no date. */
+const LEADING_HINT_RE =
+  /^(mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो|fresh|old|june|जुने|जुना|cup|कप|gh15|15no|gh|jumbo|जम्बो)(?=\s)/i;
+
+/** "impact fresh" / "fresh impact" / "pandurang/15no" — named sowing, no date. */
 function parseNamedSowingTail(rest) {
   const body = clean(rest);
   if (!body) return null;
@@ -259,23 +262,60 @@ function parseNamedSowingTail(rest) {
   const parts = body.split(/\s+/).filter(Boolean);
   if (parts.length < 2) return null;
   const last = parts[parts.length - 1];
-  if (!NAME_HINT_WORD_RE.test(last)) return null;
-  const name = parts.slice(0, -1).join(" ").trim();
-  if (!name) return null;
-  return { name, hint: last, dateIso: "" };
+  if (NAME_HINT_WORD_RE.test(last)) {
+    const name = parts.slice(0, -1).join(" ").trim();
+    if (!name) return null;
+    return { name, hint: last, dateIso: "" };
+  }
+  const leadHint = body.match(LEADING_HINT_RE);
+  if (leadHint) {
+    const hint = clean(leadHint[1]);
+    const name = clean(body.slice(leadHint[0].length));
+    if (!name || /^\d+$/.test(name)) return null;
+    return { name, hint, dateIso: "" };
+  }
+  return null;
 }
 
 function parseSowingLocateTail(rest) {
   return parseDatedSowingTail(rest) || parseNamedSowingTail(rest);
 }
 
-/** True when the line starts with update/अपडेट/set (stock set, not vehicle load). */
+/**
+ * Date or sowing-name first (no update lead):
+ *   26/11 impact 56000
+ *   fresh impact 56000
+ * Variety-first "impact 26/11 56000" stays vehicle load — not matched here.
+ */
+function parseImplicitRemainingLocate(rest) {
+  const body = clean(rest);
+  if (!body) return null;
+  const dateFirst = body.match(/^(\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?)\s+(.+)$/);
+  if (dateFirst) {
+    const dateIso = parseLooseSowingDate(dateFirst[1]);
+    const namePart = clean(dateFirst[2]);
+    if (!dateIso || !namePart || /^\d+$/.test(namePart)) return null;
+    const { name, hint } = splitNameHint(namePart);
+    if (!name) return null;
+    return { name, hint, dateIso };
+  }
+  const leadHint = body.match(LEADING_HINT_RE);
+  if (!leadHint) return null;
+  const hint = clean(leadHint[1]);
+  const name = clean(body.slice(leadHint[0].length));
+  if (!name || /^\d+$/.test(name)) return null;
+  return { name, hint, dateIso: "" };
+}
+
+/** True when the line is an update remaining command (lead or date/name-first). */
 export function looksLikeSowingRemainingUpdate(text) {
   const line = String(text || "")
     .split(/\n/)
     .map((row) => row.trim())
     .filter(Boolean)[0];
-  return Boolean(line && UPDATE_LEAD_RE.test(clean(line)));
+  if (!line) return false;
+  if (UPDATE_LEAD_RE.test(clean(line))) return true;
+  return Boolean(parseSowingRemainingUpdate(line));
 }
 
 /** True when the line starts with move/मूव्ह. */
@@ -287,7 +327,15 @@ export function looksLikeSowingMoveCommand(text) {
   return Boolean(line && MOVE_LEAD_RE.test(clean(line)));
 }
 
-/** update taiwan 26/11 400 OR update impact fresh 56000 — qty is target remaining (0 allowed). */
+/**
+ * Set remaining. Qty is the target.
+ *   update impact fresh 56000
+ *   update fresh impact 56000
+ *   update taiwan 26/11 400
+ *   fresh impact 56000          (name first → update)
+ *   26/11 impact 56000          (date first → update)
+ *   impact 26/11 56000          → null (vehicle load)
+ */
 export function parseSowingRemainingUpdate(text) {
   const raw = String(text || "").trim();
   if (!raw) return null;
@@ -295,13 +343,13 @@ export function parseSowingRemainingUpdate(text) {
   if (lines.length !== 1) return null;
   const body = clean(lines[0]);
   const lead = body.match(UPDATE_LEAD_RE);
-  if (!lead) return null;
-  let rest = body.slice(lead[0].length).trim();
+  let rest = lead ? body.slice(lead[0].length).trim() : body;
   const qtyMatch = rest.match(/(\d+)\s*$/);
   if (!qtyMatch) return null;
   const qty = int(qtyMatch[1]);
   rest = rest.slice(0, qtyMatch.index).trim();
-  const located = parseSowingLocateTail(rest);
+  if (!rest) return null;
+  const located = lead ? parseSowingLocateTail(rest) : parseImplicitRemainingLocate(rest);
   if (!located) return null;
   return {
     action: "update",

@@ -93,6 +93,32 @@ test("update sets remaining; bare date qty stays null", () => {
     dateIso: "",
     qty: 56000,
   });
+  assert.deepEqual(parseSowingRemainingUpdate("update fresh impact 56000"), {
+    action: "update",
+    kind: "sowing",
+    name: "impact",
+    hint: "fresh",
+    dateIso: "",
+    qty: 56000,
+  });
+  assert.deepEqual(parseSowingRemainingUpdate("fresh impact 56000"), {
+    action: "update",
+    kind: "sowing",
+    name: "impact",
+    hint: "fresh",
+    dateIso: "",
+    qty: 56000,
+  });
+  assert.deepEqual(parseSowingRemainingUpdate("26/11 impact 56000"), {
+    action: "update",
+    kind: "sowing",
+    name: "impact",
+    hint: "",
+    dateIso: "2026-11-26",
+    qty: 56000,
+  });
+  // variety first + date = vehicle load, not update
+  assert.equal(parseSowingRemainingUpdate("impact 26/11 56000"), null);
   assert.equal(parseSowingRemainingUpdate("taiwan 26/11 400"), null);
   assert.equal(parseSowingRemainingUpdate("pandurang/15no 16/11 400"), null);
   assert.equal(parseSowingStockCommand("update taiwan 26/11 400"), null);

@@ -708,8 +708,9 @@ export async function handleHardeningLoadInboundMessage(msg) {
           [
             "update taiwan 26/11 400",
             "update impact fresh 56000",
+            "fresh impact 56000",
+            "26/11 impact 56000",
             "update pandurang/15no 16/11 400",
-            "अपडेट / set समान",
           ].join("\n")
         );
         return { handled: true, reason: "sowing_remaining_update_help" };
