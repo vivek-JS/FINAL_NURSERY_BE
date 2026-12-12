@@ -271,11 +271,7 @@ export async function ensureInstantPickupDispatch(order) {
   try {
     const created = (await Dispatch.create(doc)).toObject();
     await linkOrderCurrentDispatch(order._id, created._id);
-    import("../utility/adminLoadWhatsApp.js")
-      .then(({ scheduleAdminDispatchWhatsApp }) =>
-        scheduleAdminDispatchWhatsApp(created, { cancelled: false })
-      )
-      .catch(() => {});
+    // Instant pickup: no admin "गाडी भरा" WhatsApp (scheduleAdminDispatchWhatsApp skips INSTANT too).
     return created;
   } catch (e) {
     if (e?.code === 11000) {

@@ -35,6 +35,7 @@ Rules:
 - **All-or-nothing:** if any date or sowing in the message is missing or short, nothing is loaded. The bot replies with `उपलब्ध सोइंग:` (available active sowings).
 - Auto-match only considers dispatches created on or after `11 Dec 2026`.
 - Instant-pickup vehicles (`INSTANT-…`) are never auto-matched; use `D INSTANT-5127` explicitly if needed.
+- Instant pickup also does **not** send admin `गाडी भरा` / `गाडी भरली` WhatsApp slips.
 
 ### 1c. GH vs RB
 

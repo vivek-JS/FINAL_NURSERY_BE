@@ -426,10 +426,17 @@ function adminNumberTargets() {
   return list;
 }
 
+/** Instant farmer-pickup rows — no गाडी भरा / गाडी भरली admin slips. */
+function isInstantDispatch(dispatch) {
+  if (dispatch?.isInstantPickup) return true;
+  return /^INSTANT[-_]/i.test(String(dispatch?.transportId || "").trim());
+}
+
 /** After create or cancel, tell the admin numbers. Never throws. */
 export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = {}) {
   const targets = adminNumberTargets();
   if (!targets.length || !dispatch) return;
+  if (isInstantDispatch(dispatch)) return;
   setImmediate(() => {
     void (async () => {
       let sowingsByKey = null;
@@ -500,7 +507,8 @@ export function scheduleAdminLoadWhatsApp(
   { plants = 0, detail = "", photos = [] } = {}
 ) {
   const targets = LOAD_SLIP_TEST_NUMBERS;
-  if (!targets.length) return;
+  if (!targets.length || !dispatch) return;
+  if (isInstantDispatch(dispatch)) return;
   const images = photos.map(imageOf).filter(Boolean);
   setImmediate(() => {
     void (async () => {
