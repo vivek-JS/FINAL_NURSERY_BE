@@ -1431,12 +1431,17 @@ export async function listDispatchActiveSowings({
     eligible.sort(compareSowingList);
     for (const batch of eligible) {
       const available = Number(batch.availablePlants ?? batch.freePlants) || 0;
-      const displayDate = shortLoadedDate(batch.sowingDate || batch.outDate || batch.plantReadyDate || "");
-      const displayName = isGhSowingBatch(batch)
-        ? formatGhSowingTitle(displayDate)
+      const rawDisplayDate = shortLoadedDate(batch.sowingDate || batch.outDate || batch.plantReadyDate || "");
+      const ghReady = isReadyBatch(batch) && isGhSowingBatch(batch);
+      const displayName = ghReady
+        ? "GH ready"
+        : isGhSowingBatch(batch)
+        ? formatGhSowingTitle(rawDisplayDate)
         : /^fresh\b/i.test(String(batch.sowingName || ""))
         ? String(batch.sowingName || "").replace(/^fresh\b/i, "Fresh").trim() || "Fresh"
         : String(batch.sowingName || "").trim();
+      // GH ready is the label; don't also print its date beside it.
+      const displayDate = ghReady ? "" : rawDisplayDate;
       const detail = (dispatchDoc.plantsDetails || [])[row.plantRowIndex];
       const item = {
         index: candidates.length + 1,
@@ -4505,6 +4510,8 @@ export function formatActiveSowingsStockReply(query, rows) {
       let name =
         r.displayName != null
           ? String(r.displayName)
+          : isReadyBatch(r) && isGhSowingBatch(r)
+          ? "GH ready"
           : isGhSowingBatch(r)
           ? formatGhSowingTitle(date)
           : /^fresh\b/i.test(rawName)

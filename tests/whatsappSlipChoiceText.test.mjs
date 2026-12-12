@@ -125,6 +125,29 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
     formatPandurangSowingLine(12, { name: "GH-26/11", date: "26/11", available: 18120 }),
     "12) *GH-26/11* —> *18,120*"
   );
+  const gh15Vehicle = formatCavitySowingList("1540", [
+    {
+      index: 3,
+      cavity: "45 Cavity",
+      crop: "Papaya · GH15",
+      displayName: "GH ready",
+      displayDate: "",
+      available: 13000,
+      pieces: [{ cavityName: "45 Cavity", crates: 10, plants: 450 }],
+    },
+    {
+      index: 4,
+      cavity: "45 Cavity",
+      crop: "Papaya · GH15",
+      displayName: "GH-4/12",
+      displayDate: "4/12",
+      available: 8000,
+    },
+  ]);
+  assert.match(gh15Vehicle, /^[\s\S]*Pandurang$/m);
+  assert.doesNotMatch(gh15Vehicle, /Papaya · GH15/);
+  assert.match(gh15Vehicle, /3\) \*GH ready\* —> \*13,000\*/);
+  assert.match(gh15Vehicle, /4\) \*GH-4\/12\* —> \*8,000\*/);
   assert.equal(
     formatPandurangSowingLine(12, { name: "", date: "4/12", available: 214 }),
     "12) *4/12* —> *214*"

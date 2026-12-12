@@ -37,11 +37,23 @@ function nameAlreadyHasDate(name, day) {
   return title.includes(padded);
 }
 
+function cropVarietyTail(crop) {
+  return String(String(crop || "").split("·").pop() || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+}
+
+/** Pandurang ↔ GH15 share one slip block (same plant, name only differs). */
 function isPandurangCrop(crop) {
-  const variety = String(crop || "")
-    .split("·")
-    .pop();
-  return /^pandurang$/i.test(String(variety || "").trim());
+  const key = cropVarietyTail(crop);
+  return key === "pandurang" || key === "gh15" || key === "15no" || key === "gh15no";
+}
+
+/** Taiwan ↔ GH Taiwan share one slip block. */
+function isTaiwanCrop(crop) {
+  const key = cropVarietyTail(crop);
+  return key === "taiwan" || key === "ghtaiwan" || key === "तायवान";
 }
 
 /** Crates to load, once under the variety name. Same three lines as the vehicle slip. */
@@ -136,8 +148,8 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0,
       firstVariety = false;
       lines.push("");
       lines.push(`*${cavity}*`);
-      const pandurang = isPandurangCrop(crop);
-      const name = pandurang ? "Pandurang" : crop;
+      const paired = isPandurangCrop(crop) || isTaiwanCrop(crop);
+      const name = isPandurangCrop(crop) ? "Pandurang" : isTaiwanCrop(crop) ? "Taiwan" : crop;
       if (labels.every((item) => item?.filled)) {
         if (name && name !== "Sowing") lines.push(name);
         lines.push("भरले");
@@ -152,7 +164,7 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0,
       const sowingRows = labels.filter((item) => !(item && item.filled));
       if (crateLines.length && sowingRows.length) lines.push(SLIP_DIVIDER);
       for (const item of labels) {
-        if (pandurang && item && item.available != null) {
+        if (paired && item && item.available != null) {
           lines.push(
             formatPandurangSowingLine(item.index, {
               name: item.displayName,
