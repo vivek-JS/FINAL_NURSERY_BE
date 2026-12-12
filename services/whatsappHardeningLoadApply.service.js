@@ -215,6 +215,23 @@ const VARIETY_ALIASES = [
   ["rb15", "rb 15", "१५", "15"],
 ];
 
+/** Exact tokens only — do not put short "15"/"gh" here (would steal RB15). */
+const PANDURANG_GH15_KEYS = new Set(["gh15", "15no", "gh15no"]);
+
+function isPandurangFamily(s) {
+  const n = norm(s);
+  if (!n) return false;
+  if (n.includes("pandurang") || n.includes("पांडुरंग") || n.includes("panduranga")) return true;
+  return PANDURANG_GH15_KEYS.has(n);
+}
+
+function isTaiwanFamily(s) {
+  const n = norm(s);
+  if (!n) return false;
+  if (n.includes("taiwan") || n.includes("तायवान")) return true;
+  return n === "ghtaiwan" || n === "ghtw";
+}
+
 function varietyAliasKey(s) {
   const n = norm(s);
   for (const group of VARIETY_ALIASES) {
@@ -230,6 +247,9 @@ function varietyLooseMatch(a, b) {
   if (!na || !nb) return false;
   if (na === nb) return true;
   if (na.includes(nb) || nb.includes(na)) return true;
+  // Same crop, different catalog name: Pandurang ↔ GH15, Taiwan ↔ GH Taiwan.
+  if (isPandurangFamily(a) && isPandurangFamily(b)) return true;
+  if (isTaiwanFamily(a) && isTaiwanFamily(b)) return true;
   if (varietyAliasKey(a) === varietyAliasKey(b) && varietyAliasKey(a)) return true;
   // RB15 vs 15 / rb 15 / मिनीजम्बो rb15
   const da = na.replace(/\D/g, "");

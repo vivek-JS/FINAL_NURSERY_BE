@@ -14,6 +14,7 @@ import {
   takeFromBatches,
   varietyQtyMatchesVehicle,
   loadedByRowFromDispatch,
+  varietyLooseMatch,
 } from "../services/whatsappHardeningLoadApply.service.js";
 
 const covered = [
@@ -29,6 +30,16 @@ test("covered sowing date fills without asking", () => {
     loadedByBatch: new Map(),
   });
   assert.equal(decision.action, "fill");
+});
+
+test("GH15 and Pandurang match as the same variety (name only)", () => {
+  assert.equal(varietyLooseMatch("GH15", "Pandurang"), true);
+  assert.equal(varietyLooseMatch("Pandurang", "gh15"), true);
+  assert.equal(varietyLooseMatch("15no", "पांडुरंग"), true);
+  assert.equal(varietyLooseMatch("GH 15", "pandurang"), true);
+  assert.equal(varietyLooseMatch("GH15", "Bhujang"), false);
+  assert.equal(varietyLooseMatch("15", "Pandurang"), false);
+  assert.equal(varietyLooseMatch("GH Taiwan", "Taiwan"), true);
 });
 
 test("Pandurang date pick falls back to GH15 ready on that day", () => {
