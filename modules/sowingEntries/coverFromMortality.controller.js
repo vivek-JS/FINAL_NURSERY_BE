@@ -30,29 +30,43 @@ function sendError(res, err) {
   });
 }
 
-/** GET /sowing/order/:orderId/mortality-cover */
+/** GET /sowing/order/:orderId/mortality-cover ?need= */
 export async function getMortalityCover(req, res) {
   try {
     await assertCanCover(req, req.params.orderId);
-    const data = await previewMortalityCover(req.params.orderId);
+    const needRaw = req.query?.need;
+    const need =
+      needRaw != null && String(needRaw).trim() !== ""
+        ? Math.max(0, Math.floor(Number(needRaw) || 0))
+        : null;
+    const data = await previewMortalityCover(req.params.orderId, need != null ? { need } : {});
     return res.json({ success: true, data });
   } catch (err) {
     return sendError(res, err);
   }
 }
 
-/** POST /sowing/order/:orderId/cover-from-mortality  { entryId } */
+/** POST /sowing/order/:orderId/cover-from-mortality  { entryId, plants? } */
 export async function postCoverFromMortality(req, res) {
   try {
     await assertCanCover(req, req.params.orderId);
+    const plantsRaw = req.body?.plants;
+    const plants =
+      plantsRaw != null && String(plantsRaw).trim() !== ""
+        ? Math.max(0, Math.floor(Number(plantsRaw) || 0))
+        : null;
     const result = await coverOrderFromMortality({
       orderId: req.params.orderId,
       entryId: req.body?.entryId,
       userId: req.user?._id,
+      plants,
     });
+    const take = Number(result.take || 0).toLocaleString("en-IN");
     return res.json({
       success: true,
-      message: `Order #${result.orderNumber} completed from mortality (${Number(result.take || 0).toLocaleString("en-IN")} plants)`,
+      message: plants != null
+        ? `Covered ${take} plants from mortality on order #${result.orderNumber}`
+        : `Order #${result.orderNumber} completed from mortality (${take} plants)`,
       data: result,
     });
   } catch (err) {

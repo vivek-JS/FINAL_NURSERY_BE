@@ -3234,7 +3234,7 @@ const updateOne = (Model, modelName, allowedFields) =>
       console.log("deliveryDate in update operation:", updateOperation.$set?.deliveryDate);
       console.log("$push in update operation:", updateOperation.$push);
 
-      const updatedDoc = await Model.findOneAndUpdate(
+      let updatedDoc = await Model.findOneAndUpdate(
         {
           _id: id,
           __v: existingDoc.__v,
@@ -3385,6 +3385,40 @@ const updateOne = (Model, modelName, allowedFields) =>
       }
 
       let excessCover = null;
+      let mortalityCover = null;
+      const mortalityTakePlants = Math.floor(Number(req.body?.mortalityCoverPlants) || 0);
+      const mortalityEntryId = String(req.body?.mortalityCoverEntryId || "").trim();
+      if (modelName === "Order" && updatedDoc && mortalityTakePlants > 0) {
+        try {
+          const { coverOrderFromMortality } = await import(
+            "../modules/sowingEntries/coverFromMortality.service.js"
+          );
+          const mort = await coverOrderFromMortality({
+            orderId: updatedDoc._id,
+            entryId: mortalityEntryId || undefined,
+            userId: req.user?._id,
+            plants: mortalityTakePlants,
+          });
+          mortalityCover = {
+            success: true,
+            plants: mort.take,
+            entryId: mort.entryId,
+            remark: mort.remark,
+          };
+          // Refresh order so excess cover sees the mortality take.
+          updatedDoc = await Model.findById(updatedDoc._id).session(session);
+        } catch (mortErr) {
+          console.error(
+            `[mortalityCover] after order update failed for order #${existingDoc.orderId}:`,
+            mortErr?.message || mortErr
+          );
+          mortalityCover = {
+            success: false,
+            code: mortErr?.code || null,
+            message: mortErr?.message || "Cover from mortality failed",
+          };
+        }
+      }
       const entryCoverPicks =
         modelName === "Order" && updatedDoc ? normalizeEntryPicks(req.body?.excessCoverPicks) : [];
       const excessCoverPicks = entryCoverPicks.length
@@ -3531,6 +3565,7 @@ const updateOne = (Model, modelName, allowedFields) =>
             ? { rejectedFields }
             : {}),
           ...(excessCover ? { excessCover } : {}),
+          ...(mortalityCover ? { mortalityCover } : {}),
         })
       );
     } catch (error) {

@@ -46,6 +46,41 @@ export function planCoverFromMortality({ remaining, mortality, heldOnSowing }) {
 }
 
 /**
+ * Qty bump: take as many plants as mortality allows on a sowing that already holds the order.
+ * Unlike planCoverFromMortality, a shortfall still returns a partial take.
+ */
+export function planTakeFromMortality({ need, mortality, heldOnSowing }) {
+  const want = int(need);
+  const mort = int(mortality);
+  const held = int(heldOnSowing);
+  const base = { remaining: want, mortality: mort, held, take: 0, mortalityLeft: mort, canComplete: false };
+  if (want < 1) {
+    return { ...base, code: "NOTHING_TO_COVER", message: "This order has no plants left to cover" };
+  }
+  if (held < 1) {
+    return { ...base, code: "NOT_ON_SOWING", message: "This order is not on this sowing" };
+  }
+  if (mort < 1) {
+    return {
+      ...base,
+      code: "NOT_ENOUGH_MORTALITY",
+      shortBy: want,
+      message: "No mortality left on this sowing",
+    };
+  }
+  const take = Math.min(want, mort);
+  return {
+    ...base,
+    take,
+    mortalityLeft: mort - take,
+    coveredAfter: held + take,
+    canComplete: take >= want,
+    shortBy: Math.max(0, want - take),
+    message: `Taking ${take.toLocaleString("en-IN")} from mortality`,
+  };
+}
+
+/**
  * Plants this order already has on one sowing.
  * A cover source and a partial row for the same sowing count once (the larger).
  */

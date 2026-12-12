@@ -10,6 +10,7 @@ import {
   heldFromOrderOnEntry,
   pickMortalitySowing,
   planCoverFromMortality,
+  planTakeFromMortality,
   shownMortality,
 } from "./coverFromMortalityMath.js";
 
@@ -103,33 +104,55 @@ function describe(order, entry, plan) {
   };
 }
 
-export async function previewMortalityCover(orderId) {
+/**
+ * @param {string} orderId
+ * @param {{ need?: number }} [opts] — when `need` is set (qty bump), allow partial take and
+ *   allow already-sowed orders. Own sowing entry ids are always returned for excess exclusion.
+ */
+export async function previewMortalityCover(orderId, opts = {}) {
   const order = await loadOrder(orderId);
-  if (order.sowingDone) throw fail("ALREADY_SOWED", "Order is already marked sow completed", 409);
-  const remaining = orderPlantRemaining(order);
+  const explicitNeed = opts?.need != null ? int(opts.need) : null;
+  const qtyBump = explicitNeed != null;
+  if (order.sowingDone && !qtyBump) {
+    throw fail("ALREADY_SOWED", "Order is already marked sow completed", 409);
+  }
+  const remaining = qtyBump ? explicitNeed : orderPlantRemaining(order);
   const docs = await entriesForOrder(order);
   const ranked = docs.map((doc) => ({
     doc,
     held: heldOn(order, doc),
     mortality: shownMortality(doc),
   }));
+  const ownEntryIds = ranked.filter((row) => row.held > 0).map((row) => String(row.doc._id));
   const picked = pickMortalitySowing(ranked, remaining);
   if (!picked) {
-    return describe(
-      order,
-      null,
-      planCoverFromMortality({ remaining, mortality: 0, heldOnSowing: 0 })
-    );
+    return {
+      ...describe(
+        order,
+        null,
+        (qtyBump ? planTakeFromMortality : planCoverFromMortality)({
+          remaining,
+          need: remaining,
+          mortality: 0,
+          heldOnSowing: 0,
+        })
+      ),
+      ownEntryIds,
+      qtyBump,
+    };
   }
-  return describe(
-    order,
-    picked.doc,
-    planCoverFromMortality({
-      remaining,
-      mortality: picked.mortality,
-      heldOnSowing: picked.held,
-    })
-  );
+  const plan = qtyBump
+    ? planTakeFromMortality({
+        need: remaining,
+        mortality: picked.mortality,
+        heldOnSowing: picked.held,
+      })
+    : planCoverFromMortality({
+        remaining,
+        mortality: picked.mortality,
+        heldOnSowing: picked.held,
+      });
+  return { ...describe(order, picked.doc, plan), ownEntryIds, qtyBump };
 }
 
 function nextCovers(entry, orderId, held, take) {
@@ -173,10 +196,12 @@ function nextSources(order, entry, held, take) {
 }
 
 /**
- * Take the order's remaining plants from the mortality of the sowing that already holds it,
- * then mark the order sow completed.
+ * Take plants from the mortality of the sowing that already holds this order.
+ * - Default (no `plants`): finish the remaining uncovered plants and mark sow completed.
+ * - With `plants` (qty bump): take exactly that many (must fit in mortality); works when
+ *   already sowed; keeps sowingDone as-is unless this take finishes a partial.
  */
-export async function coverOrderFromMortality({ orderId, entryId, userId }) {
+export async function coverOrderFromMortality({ orderId, entryId, userId, plants = null }) {
   const order = await loadOrder(orderId);
   if (order.dealerOrder || order.productMappingId) {
     throw fail("NOT_FARMER_ORDER", "Mortality cover is only for sowing farmer orders");
@@ -184,9 +209,13 @@ export async function coverOrderFromMortality({ orderId, entryId, userId }) {
   if (["CANCELLED", "REJECTED", "TEMPORARY_CANCELLED"].includes(String(order.orderStatus))) {
     throw fail("ORDER_CANCELLED", "Order is cancelled");
   }
-  if (order.sowingDone) throw fail("ALREADY_SOWED", "Order is already marked sow completed", 409);
+  const qtyBump = plants != null;
+  const want = qtyBump ? int(plants) : orderPlantRemaining(order);
+  if (want < 1) throw fail("NOTHING_TO_COVER", "This order has no plants left to cover");
+  if (order.sowingDone && !qtyBump) {
+    throw fail("ALREADY_SOWED", "Order is already marked sow completed", 409);
+  }
 
-  const remaining = orderPlantRemaining(order);
   const docs = await entriesForOrder(order);
   const wanted = oid(entryId);
   const ranked = docs.map((doc) => ({
@@ -196,14 +225,26 @@ export async function coverOrderFromMortality({ orderId, entryId, userId }) {
   }));
   const picked = wanted
     ? ranked.find((row) => String(row.doc._id) === String(wanted))
-    : pickMortalitySowing(ranked, remaining);
+    : pickMortalitySowing(ranked, want);
   if (!picked) throw fail("NOT_ON_SOWING", "This order is not on a sowing", 404);
-  const plan = planCoverFromMortality({
-    remaining,
-    mortality: picked.mortality,
-    heldOnSowing: picked.held,
-  });
-  if (!plan.canComplete) throw fail(plan.code || "NOT_ENOUGH_MORTALITY", plan.message, 409);
+  const plan = qtyBump
+    ? planTakeFromMortality({
+        need: want,
+        mortality: picked.mortality,
+        heldOnSowing: picked.held,
+      })
+    : planCoverFromMortality({
+        remaining: want,
+        mortality: picked.mortality,
+        heldOnSowing: picked.held,
+      });
+  if (qtyBump) {
+    if (plan.take < 1 || plan.take !== want) {
+      throw fail(plan.code || "NOT_ENOUGH_MORTALITY", plan.message, 409);
+    }
+  } else if (!plan.canComplete) {
+    throw fail(plan.code || "NOT_ENOUGH_MORTALITY", plan.message, 409);
+  }
 
   const entry = picked.doc;
   const { covers, coveredPlants } = nextCovers(entry, order._id, plan.held, plan.take);
@@ -247,21 +288,50 @@ export async function coverOrderFromMortality({ orderId, entryId, userId }) {
 
   const sources = nextSources(order, entry, plan.held, plan.take);
   const now = new Date();
-  const marked = await Order.findOneAndUpdate(
-    { _id: order._id, sowingDone: { $ne: true } },
-    {
-      $set: {
-        sowingDone: true,
-        sowingDoneAt: now,
-        sowingCoverSources: sources,
-        leftoverFromIncomplete: false,
-        sowingPartialCover: [],
-        ...(entry.sowingRequestId ? { sowingDoneRequestId: entry.sowingRequestId } : {}),
+  const remainingAfter = Math.max(0, orderPlantRemaining({ ...order, sowingCoverSources: sources }));
+  const shouldComplete = !order.sowingDone && remainingAfter < 1;
+
+  let marked;
+  if (order.sowingDone) {
+    marked = await Order.findOneAndUpdate(
+      { _id: order._id, sowingDone: true },
+      {
+        $set: {
+          sowingCoverSources: sources,
+          leftoverFromIncomplete: false,
+        },
+        $unset: { sowingCoverReversedAt: "" },
       },
-      $unset: { sowingCoverReversedAt: "" },
-    },
-    { new: true }
-  ).lean();
+      { new: true }
+    ).lean();
+  } else if (shouldComplete) {
+    marked = await Order.findOneAndUpdate(
+      { _id: order._id, sowingDone: { $ne: true } },
+      {
+        $set: {
+          sowingDone: true,
+          sowingDoneAt: now,
+          sowingCoverSources: sources,
+          leftoverFromIncomplete: false,
+          sowingPartialCover: [],
+          ...(entry.sowingRequestId ? { sowingDoneRequestId: entry.sowingRequestId } : {}),
+        },
+        $unset: { sowingCoverReversedAt: "" },
+      },
+      { new: true }
+    ).lean();
+  } else {
+    marked = await Order.findOneAndUpdate(
+      { _id: order._id, sowingDone: { $ne: true } },
+      {
+        $set: {
+          sowingCoverSources: sources,
+          leftoverFromIncomplete: true,
+        },
+      },
+      { new: true }
+    ).lean();
+  }
   if (!marked) {
     await SowingEntry.updateOne(
       { _id: entry._id },
@@ -275,7 +345,7 @@ export async function coverOrderFromMortality({ orderId, entryId, userId }) {
         },
       }
     );
-    throw fail("ALREADY_SOWED", "Order is already marked sow completed", 409);
+    throw fail("ALREADY_SOWED", "Order cover changed. Open the screen again.", 409);
   }
 
   if (entry.sowingRequestId) {
@@ -294,6 +364,8 @@ export async function coverOrderFromMortality({ orderId, entryId, userId }) {
     }),
     orderNeed: orderPlantTotal(order),
     userId,
-    remark: `Sow completed from mortality: ${entry.requestNumber || entry.sowDay || "sowing"} ${plan.take}`,
+    remark: shouldComplete
+      ? `Sow completed from mortality: ${entry.requestNumber || entry.sowDay || "sowing"} ${plan.take}`
+      : `Covered ${plan.take} from mortality: ${entry.requestNumber || entry.sowDay || "sowing"}`,
   };
 }

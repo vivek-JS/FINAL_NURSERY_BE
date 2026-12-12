@@ -4,6 +4,7 @@ import {
   heldFromOrderOnEntry,
   pickMortalitySowing,
   planCoverFromMortality,
+  planTakeFromMortality,
   shownMortality,
 } from "../modules/sowingEntries/coverFromMortalityMath.js";
 
@@ -64,4 +65,19 @@ test("the sowing that already holds the order and can finish it is chosen", () =
     1124
   );
   assert.equal(picked.id, "main");
+});
+
+test("qty bump takes a partial mortality amount when the buffer is short", () => {
+  const plan = planTakeFromMortality({ need: 500, mortality: 200, heldOnSowing: 4000 });
+  assert.equal(plan.take, 200);
+  assert.equal(plan.canComplete, false);
+  assert.equal(plan.shortBy, 300);
+  assert.equal(plan.mortalityLeft, 0);
+});
+
+test("qty bump takes the full need when mortality is enough", () => {
+  const plan = planTakeFromMortality({ need: 500, mortality: 800, heldOnSowing: 4000 });
+  assert.equal(plan.take, 500);
+  assert.equal(plan.canComplete, true);
+  assert.equal(plan.mortalityLeft, 300);
 });
