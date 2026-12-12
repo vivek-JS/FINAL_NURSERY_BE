@@ -15,6 +15,7 @@ import {
   parseShortReturnCommand,
   parseStockListQuery,
   parseSowingPickReply,
+  isBareBatchPrefix,
   isSowingListPickReply,
   splitSowingMenuReply,
   stripUnlinkedEntryPrefix,
@@ -51,8 +52,10 @@ import {
   formatRemainingDispatchesReply,
   findSowingsNeedingClose,
   formatActiveSowingsStockReply,
+  formatBatchPrefixPickReply,
   formatDispatchQtyPickList,
   listActiveSowingsStock,
+  listBatchesMatchingPrefix,
   listDispatchActiveSowings,
   listLoadedForTransport,
   reduceLoadedPlants,
@@ -306,6 +309,16 @@ function setSessionAfterVehicleLoad(chatJid, applied, fallbackTransportId = "") 
       expectedQty: Math.max(0, Math.floor(Number(applied.sowingMenu.expectedQty) || 0)),
     });
     return "sowing_menu";
+  }
+  if (applied?.batchPrefixPick) {
+    setSession(chatJid, {
+      type: "hardening_batch_prefix_pick",
+      transportId: applied.transportId || fallbackTransportId,
+      dispatchId: applied.dispatchId || "",
+      pendingLine: applied.batchPrefixPick.pendingLine,
+      choices: applied.batchPrefixPick.choices || [],
+    });
+    return "batch_prefix_pick";
   }
   if (applied?.coverChoice) {
     setSession(chatJid, {
@@ -717,10 +730,10 @@ export async function handleHardeningLoadInboundMessage(msg) {
     const sessionNow = getSession(chatJid);
     const hasVehicleSession =
       sessionNow &&
-      ["hardening_crate_follow", "hardening_sowing_menu", "hardening_loaded_menu", "hardening_loaded_reduce", "hardening_last_ack", "hardening_ack_edit_pick", "hardening_plant_row_pick", "hardening_dispatch_qty_pick", "hardening_slip_choice", "hardening_slip_variety_pick"].includes(
+      ["hardening_crate_follow", "hardening_sowing_menu", "hardening_loaded_menu", "hardening_loaded_reduce", "hardening_last_ack", "hardening_ack_edit_pick", "hardening_plant_row_pick", "hardening_dispatch_qty_pick", "hardening_slip_choice", "hardening_slip_variety_pick", "hardening_batch_prefix_pick"].includes(
         sessionNow.type
       ) &&
-      sessionNow.transportId;
+      (sessionNow.transportId || sessionNow.type === "hardening_batch_prefix_pick");
     if (!hasVehicleSession) {
       const autoMatched = await handleAutoMatchBatchQtyMessage(msg, text, senderPhone);
       if (autoMatched?.handled) return autoMatched;
@@ -1326,6 +1339,43 @@ async function handleSessionReply(msg, session, text) {
       await replyChat(msg, `❌ ${err?.message || err}`);
     }
     return { handled: true, reason: "plant_row_picked" };
+  }
+
+  if (session.type === "hardening_batch_prefix_pick") {
+    const pick = parseSowingPickReply(text, { maxIndex: (session.choices || []).length });
+    const index = pick?.mode === "single" ? pick.index : null;
+    if (!index || index < 1) {
+      await replyChat(msg, "बॅच नंबर पाठवा (उदा. 1)");
+      return { handled: true, reason: "batch_prefix_need_number" };
+    }
+    const choice = (session.choices || [])[index - 1];
+    if (!choice) {
+      await replyChat(msg, "❌ चुकीचा नंबर");
+      return { handled: true, reason: "batch_prefix_bad_number" };
+    }
+    const pending = { ...(session.pendingLine || {}), batchNumber: choice.batchNumber };
+    if (session.autoMatch || !session.transportId) {
+      clearSession(chatJid);
+      const rematch = await handleAutoMatchBatchQtyMessage(
+        msg,
+        [pending.shed, pending.batchNumber, pending.qty].filter(Boolean).join(" "),
+        ""
+      );
+      if (rematch?.handled) return rematch;
+      await replyChat(msg, `❌ ${pending.batchNumber} साठी डिस्पॅच सापडला नाही`);
+      return { handled: true, reason: "batch_prefix_auto_miss" };
+    }
+    try {
+      const applied = await applyCrateFollowLoad({
+        transportId: session.transportId,
+        lines: [pending],
+      });
+      setSessionAfterVehicleLoad(chatJid, applied, session.transportId);
+      await replyChat(msg, applied.reply);
+    } catch (err) {
+      await replyChat(msg, `❌ ${err?.message || err}`);
+    }
+    return { handled: true, reason: "batch_prefix_picked" };
   }
 
   if (session.type === "hardening_gap_add_pick") {
@@ -1969,7 +2019,7 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
         return sum > 0;
       })
     : null;
-  const line = batchLine || sowingLine;
+  let line = batchLine || sowingLine;
   if (!line) return { handled: false };
 
   let matched;
@@ -1986,6 +2036,38 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
   if (batchLine) {
     totalQty = line.qty;
     pickTitle = line.batchNumber;
+    if (isBareBatchPrefix(line.batchNumber)) {
+      const choices = await listBatchesMatchingPrefix({
+        prefix: line.batchNumber,
+        shed: line.shed || "",
+      });
+      if (!choices.length) {
+        await replyChat(msg, `❌ ${line.batchNumber} बॅच सापडले नाहीत`);
+        return { handled: true, reason: "batch_prefix_none" };
+      }
+      if (choices.length > 1) {
+        setSession(chatJid, {
+          type: "hardening_batch_prefix_pick",
+          transportId: "",
+          dispatchId: "",
+          pendingLine: { ...line },
+          choices,
+          autoMatch: true,
+        });
+        await replyChat(
+          msg,
+          formatBatchPrefixPickReply({
+            shed: line.shed || "",
+            prefix: line.batchNumber,
+            qty: line.qty,
+            choices,
+          })
+        );
+        return { handled: true, reason: "batch_prefix_pick" };
+      }
+      line = { ...line, batchNumber: choices[0].batchNumber };
+      pickTitle = line.batchNumber;
+    }
     if (gapMatched?.hits?.length) {
       const adds = gapMatched.hits.filter((hit) => hit.direction !== "minus");
       matched = adds.length ? { ...gapMatched, hits: adds } : gapMatched;

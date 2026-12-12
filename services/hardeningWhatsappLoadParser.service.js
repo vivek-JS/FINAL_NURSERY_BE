@@ -926,15 +926,17 @@ const BATCH_CODE_RE = /(?:^|\s)(RB[_\-]?\d{3,6}|R\d{2,6})(?=\s|$)/i;
 /** Lagwad prefixes: RB/CB/SB/MB + VS (e.g. VS 911). "RB15" variety stays out (only 2 digits after RB without separator in variety path). */
 const BATCH_PREFIX = "(?:RB|CB|SB|MB|VS)";
 /** Shed batch names: "RB Mix", "VS 911", "vs911", bare "मिक्स", "RB 1811". */
-const MIX_BATCH_TOKEN = `(?:(?:${BATCH_PREFIX})(?:\\s+|[_-])?(?:mix|मिक्स)|(?:mix|मिक्स))`;
+const MIX_BATCH_TOKEN = `(?:(?:${BATCH_PREFIX})(?:\\s+|[_-])?(?:mix|मिक्स|old|जुने)|(?:mix|मिक्स))`;
+/** Shed-only line "राजगड SB 3800" — bare prefix; caller lists matching SB batches. Not in plant+batch chunks. */
+const BARE_PREFIX_TOKEN = BATCH_PREFIX;
 const NAMED_BATCH_TOKEN = `(?:${BATCH_PREFIX})\\d{2,6}|(?:${BATCH_PREFIX})(?:\\s+|[_-])\\d{2,6}`;
 const SHED_BATCH_RE = new RegExp(
   `(?:^|\\s)(${MIX_BATCH_TOKEN}|${NAMED_BATCH_TOKEN})(?=\\s|$)`,
   "i"
 );
-/** "रायगड vs911 1650", "पुरंदर RB1811 3300", "देवगिरी मिक्स 1500". */
+/** "रायगड vs911 1650", "पुरंदर RB1811 3300", "देवगिरी मिक्स 1500", "राजगड SB 3800". */
 const SHED_BATCH_QTY_RE = new RegExp(
-  `^(.+?)\\s+(${MIX_BATCH_TOKEN}|${NAMED_BATCH_TOKEN}|(\\d{2,6}))\\s+(\\d+)\\s*(?:रोपे|रोपं|plants?)?$`,
+  `^(.+?)\\s+(${NAMED_BATCH_TOKEN}|${MIX_BATCH_TOKEN}|${BARE_PREFIX_TOKEN}|(\\d{2,6}))\\s+(\\d+)\\s*(?:रोपे|रोपं|plants?)?$`,
   "i"
 );
 
@@ -1166,13 +1168,23 @@ function normalizeParsedBatchNumber(batchNumber) {
   if (/^\d{2,6}$/.test(batch)) return `RB ${batch}`;
   // Bare "देवगिरी मिक्स 1500" / "mix" → RB Mix
   if (/^(?:mix|मिक्स)$/i.test(batch)) return "RB Mix";
-  // "RB मिक्स" / "VS mix"
+  // "RB मिक्स" / "VS mix" / "SB old"
   const mixPrefixed = batch.match(/^(RB|CB|SB|MB|VS)\s*[_\-]?\s*(?:mix|मिक्स)$/i);
   if (mixPrefixed) return `${mixPrefixed[1].toUpperCase()} Mix`;
+  const oldPrefixed = batch.match(/^(RB|CB|SB|MB|VS)\s*[_\-]?\s*(?:old|जुने)$/i);
+  if (oldPrefixed) return `${oldPrefixed[1].toUpperCase()} Old`;
+  // Bare "SB" / "RB" stays the prefix — WhatsApp asks which SB/RB batch.
+  const barePrefix = batch.match(/^(RB|CB|SB|MB|VS)$/i);
+  if (barePrefix) return barePrefix[1].toUpperCase();
   // "vs911" / "VS_911" / "VS 911" → VS 911
   const numbered = batch.match(/^(RB|CB|SB|MB|VS)\s*[_\-]?\s*(\d{2,6})$/i);
   if (numbered) return `${numbered[1].toUpperCase()} ${numbered[2]}`;
   return batch;
+}
+
+/** "राजगड SB 3800" — batch is only the prefix; pick from SB Mix / SB 128 / … */
+export function isBareBatchPrefix(batchNumber) {
+  return /^(RB|CB|SB|MB|VS)$/i.test(String(batchNumber || "").trim());
 }
 
 function parseShedBatchQtyLead(lead) {

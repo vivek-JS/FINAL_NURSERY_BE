@@ -15,6 +15,7 @@ import {
   formatVarietyCratesReply,
   withPhotoSaved,
   isBananaPlantName,
+  isBareBatchPrefix,
   isCupSowingName,
   parseLooseSowingDate,
   piecesFromCrates,
@@ -962,6 +963,35 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
       if (qty < 1) {
         notes.push(`❌ ${lineLabel(row, loadLine)} — how many plants from ${loadLine.batchNumber}?`);
         continue;
+      }
+      if (isBareBatchPrefix(loadLine.batchNumber)) {
+        const choices = await listBatchesMatchingPrefix({
+          prefix: loadLine.batchNumber,
+          shed: loadLine.shed || "",
+        });
+        if (!choices.length) {
+          notes.push(`❌ ${loadLine.batchNumber} बॅच सापडले नाहीत`);
+          continue;
+        }
+        if (choices.length === 1) {
+          loadLine = { ...loadLine, batchNumber: choices[0].batchNumber };
+        } else {
+          return {
+            reply: formatBatchPrefixPickReply({
+              shed: loadLine.shed || "",
+              prefix: loadLine.batchNumber,
+              qty,
+              choices,
+            }),
+            batchPrefixPick: {
+              pendingLine: { ...loadLine, qty },
+              choices,
+            },
+            transportId: String(dispatchDoc.transportId || transportId || ""),
+            dispatchId: String(dispatchDoc._id),
+            fullyLoaded: false,
+          };
+        }
       }
       try {
         const resolved = await resolveLoadLine(dispatchDoc, plantRows, {
@@ -2404,6 +2434,72 @@ async function findBatchDocForNumber(batchNumber) {
   const batch = matches[0];
   if (!batch.plantCmsId) return { ok: false, note: `Batch ${batch.batchNumber} has no plant` };
   return { ok: true, batch };
+}
+
+function batchNumberHasPrefix(batchNumber, prefix) {
+  const pref = String(prefix || "")
+    .trim()
+    .toUpperCase();
+  const raw = String(batchNumber || "").trim();
+  if (!pref || !raw) return false;
+  return new RegExp(`^${pref}(?:\\s|[_-]|\\d|$)`, "i").test(raw);
+}
+
+export function formatBatchPrefixPickReply({ shed = "", prefix = "", qty = 0, choices = [] }) {
+  const head = [shed, prefix, qty > 0 ? fmt(qty) : ""].filter(Boolean).join(" ");
+  return [
+    head ? `*${head}*` : "बॅच निवडा",
+    "कोणता बॅच?",
+    "",
+    ...(choices || []).map(
+      (row, index) =>
+        `${index + 1}) ${row.label || row.batchNumber}${
+          row.plants > 0 ? ` — *${fmt(row.plants)}*` : ""
+        }`
+    ),
+    "",
+    "------",
+  ].join("\n");
+}
+
+/**
+ * Bare "SB" / "RB" on a shed line → list every matching active batch (SB Mix, SB 128, …).
+ * Prefer rows with stock at the named shed; still list others with 0 at that shed.
+ */
+export async function listBatchesMatchingPrefix({ prefix, shed = "" }) {
+  const pref = String(prefix || "")
+    .trim()
+    .toUpperCase();
+  if (!isBareBatchPrefix(pref)) return [];
+  const batches = await activeBatchCatalog();
+  const matched = batches.filter((batch) => batchNumberHasPrefix(batch.batchNumber, pref));
+  if (!matched.length) return [];
+  const docs = await PlantOutward.find({ batchId: { $in: matched.map((batch) => batch._id) } })
+    .select("batchId secondaryInward.pollyhouse secondaryInward.availableQuantity secondaryInward.isReturn")
+    .lean();
+  const byBatch = new Map(docs.map((doc) => [String(doc.batchId), doc]));
+  const shedName = String(shed || "").trim();
+  const choices = [];
+  for (const batch of matched) {
+    const po = byBatch.get(String(batch._id));
+    let plants = 0;
+    for (const line of po?.secondaryInward || []) {
+      if (line?.isReturn) continue;
+      const qty = Math.max(0, Math.floor(Number(line.availableQuantity) || 0));
+      if (qty < 1) continue;
+      if (shedName && !pollyhouseMatchesFilter(line.pollyhouse, shedName)) continue;
+      plants += qty;
+    }
+    choices.push({
+      batchNumber: String(batch.batchNumber || "").trim(),
+      batchId: String(batch._id),
+      plants,
+      label: String(batch.batchNumber || "").trim(),
+    });
+  }
+  choices.sort((a, b) => b.plants - a.plants || String(a.batchNumber).localeCompare(String(b.batchNumber)));
+  const withStock = choices.filter((row) => row.plants > 0);
+  return withStock.length ? withStock : choices;
 }
 
 /** Plant rows on this vehicle that belong to the batch's crop (subtype soft-match). */

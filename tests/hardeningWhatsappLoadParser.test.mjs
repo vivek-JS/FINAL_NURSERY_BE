@@ -367,6 +367,43 @@ test("loaded vehicle slip and menu choices", () => {
   assert.equal(wantsVehicleEmpty("3"), false);
 });
 
+test("bare SB on a shed line stays the prefix for a batch pick list", async () => {
+  for (const text of ["राजगड SB 3800", "Rajgad sb 3800"]) {
+    const line = parseCrateFollowMessage(text).lines[0];
+    assert.ok(line, text);
+    assert.match(line.shed, /राजगड|Rajgad/i);
+    assert.equal(line.qty, 3800);
+    assert.equal(line.batchNumber, "SB");
+  }
+  const mix = parseCrateFollowMessage("राजगड SB Mix 3800").lines[0];
+  assert.equal(batchNumbersMatch(mix.batchNumber, "SB Mix"), true);
+  const numbered = parseCrateFollowMessage("राजगड SB 128 3800").lines[0];
+  assert.equal(numbered.qty, 3800);
+  assert.equal(batchNumbersMatch(numbered.batchNumber, "SB 128"), true);
+  const { formatBatchPrefixPickReply, isBareBatchPrefix } = await import(
+    "../services/whatsappHardeningLoadApply.service.js"
+  ).then(async (apply) => ({
+    formatBatchPrefixPickReply: apply.formatBatchPrefixPickReply,
+    isBareBatchPrefix: (await import("../services/hardeningWhatsappLoadParser.service.js"))
+      .isBareBatchPrefix,
+  }));
+  assert.equal(isBareBatchPrefix("SB"), true);
+  assert.equal(isBareBatchPrefix("SB Mix"), false);
+  const ask = formatBatchPrefixPickReply({
+    shed: "राजगड",
+    prefix: "SB",
+    qty: 3800,
+    choices: [
+      { batchNumber: "SB Mix", plants: 5000, label: "SB Mix" },
+      { batchNumber: "SB 128", plants: 2000, label: "SB 128" },
+    ],
+  });
+  assert.match(ask, /राजगड SB 3,800/);
+  assert.match(ask, /कोणता बॅच\?/);
+  assert.match(ask, /1\) SB Mix — \*5,000\*/);
+  assert.match(ask, /2\) SB 128 — \*2,000\*/);
+});
+
 test("RB मिक्स is the shed batch RB Mix, with the plants in front", () => {
   const line = parseCrateFollowMessage("3000 रोपे केळी RB मिक्स").lines[0];
   assert.equal(line.plant, "केळी");
