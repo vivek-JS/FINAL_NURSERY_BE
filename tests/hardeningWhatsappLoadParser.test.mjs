@@ -604,11 +604,33 @@ test("parseStockListQuery list stock प्रचंड", () => {
   assert.deepEqual(parseStockListQuery("list stock प्रचंड"), {
     plant: "",
     variety: "प्रचंड",
+    nameHint: "",
+    dateIso: "",
   });
   assert.deepEqual(parseStockListQuery("stock टरबूज प्रचंड"), {
     plant: "टरबूज",
     variety: "प्रचंड",
+    nameHint: "",
+    dateIso: "",
   });
   assert.equal(parseStockListQuery("stock prachand").variety.toLowerCase(), "prachand");
+  assert.deepEqual(parseStockListQuery("stock impact"), {
+    plant: "",
+    variety: "impact",
+    nameHint: "",
+    dateIso: "",
+  });
+  assert.deepEqual(parseStockListQuery("stock impact fresh"), {
+    plant: "",
+    variety: "impact",
+    nameHint: "fresh",
+    dateIso: "",
+  });
+  assert.deepEqual(parseStockListQuery("stock fresh impact"), {
+    plant: "",
+    variety: "impact",
+    nameHint: "fresh",
+    dateIso: "",
+  });
   assert.equal(parseStockListQuery("hello"), null);
 });

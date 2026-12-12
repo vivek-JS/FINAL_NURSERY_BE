@@ -1300,32 +1300,56 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
   };
 }
 
+const STOCK_NAME_HINT_RE =
+  /(?:^|\s)(mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो|fresh|old|june|जुने|जुना|cup|कप|gh15|15no|gh|jumbo|जम्बो)(?=\s|$)/i;
+
+/** Pull Fresh/Old/Jumbo + optional date out of a stock/sowing list query. */
+function splitStockVarietyFilters(raw) {
+  let rest = clean(raw);
+  let nameHint = "";
+  let dateIso = "";
+  const dateMatch = rest.match(/(\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?)/);
+  if (dateMatch) {
+    dateIso = parseLooseSowingDate(dateMatch[1]) || "";
+    if (dateIso) rest = clean(rest.replace(dateMatch[0], " "));
+  }
+  const hintMatch = rest.match(STOCK_NAME_HINT_RE);
+  if (hintMatch) {
+    nameHint = clean(hintMatch[1]);
+    rest = clean(rest.replace(STOCK_NAME_HINT_RE, " "));
+  }
+  rest = clean(rest.replace(/\b(?:sowing|sowings|active|all|रोपे)\b/gi, " "));
+  return { rest, nameHint, dateIso };
+}
+
 export function parseStockListQuery(text) {
   const ascii = clean(devanagariToAsciiDigits(text));
   if (!ascii) return null;
   const sowingOnly = ascii.match(SOWING_LIST_RE);
   if (sowingOnly) {
-    const rest = clean(sowingOnly[1] || "").replace(/\b(?:active|all|fresh|old|जुने|रोपे)\b/gi, " ");
-    const cleaned = clean(rest);
-    if (!cleaned) return { plant: "", variety: "" };
-    const { plant, variety } = splitPlantVariety(cleaned);
-    if (!variety && plant) return { plant: "", variety: plant };
-    if (plant && !plantWordPattern().test(plant)) return { plant: "", variety: cleaned };
-    return { plant, variety };
+    const { rest, nameHint, dateIso } = splitStockVarietyFilters(sowingOnly[1] || "");
+    if (!rest && !nameHint && !dateIso) return { plant: "", variety: "", nameHint: "", dateIso: "" };
+    if (!rest) return { plant: "", variety: "", nameHint, dateIso };
+    const { plant, variety } = splitPlantVariety(rest);
+    if (!variety && plant) return { plant: "", variety: plant, nameHint, dateIso };
+    if (plant && !plantWordPattern().test(plant)) {
+      return { plant: "", variety: rest, nameHint, dateIso };
+    }
+    return { plant, variety, nameHint, dateIso };
   }
   const m = ascii.match(
     /^(?:list\s+)?(?:stock|stocks|स्टॉक|स्टोक)\s+(.+)$/i
   );
   if (!m) return null;
-  let rest = clean(m[1]).replace(/\b(?:sowing|sowings|active|fresh|old|जुने|रोपे)\b/gi, " ");
-  rest = clean(rest);
-  if (!rest) return null;
+  const { rest, nameHint, dateIso } = splitStockVarietyFilters(m[1]);
+  if (!rest && !nameHint && !dateIso) return null;
+  if (!rest) return { plant: "", variety: "", nameHint, dateIso };
   const { plant, variety } = splitPlantVariety(rest);
   // "प्रचंड" alone → variety only (plant empty → match any plant with that subtype)
   if (!variety && plant) {
-    return { plant: "", variety: plant };
+    return { plant: "", variety: plant, nameHint, dateIso };
   }
-  return { plant, variety };
+  return { plant, variety, nameHint, dateIso };
 }
 
 export function parseLoadEditReply(text) {

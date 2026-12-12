@@ -4181,11 +4181,31 @@ export async function listLoadedForTransport(transportId) {
   return { dispatchDoc, lines };
 }
 
+function stockNameHintMatches(doc, hint) {
+  const raw = String(hint || "").trim();
+  if (!raw) return true;
+  const sowing = String(doc?.sowingName || "").trim();
+  if (/^fresh$/i.test(raw)) return /^fresh\b/i.test(sowing);
+  if (/^(?:old|june|जुने|जुना)$/i.test(raw)) {
+    return Boolean(doc?.oldBatch) || /old|june|जुन/i.test(sowing);
+  }
+  if (/^(?:mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो)$/i.test(raw)) {
+    return /mini\s*jumbo/i.test(sowing);
+  }
+  if (/^(?:jumbo|जम्बो)$/i.test(raw)) {
+    return /^jumbo$/i.test(sowing) || (/jumbo/i.test(sowing) && !/mini/i.test(sowing));
+  }
+  if (/^(?:cup|कप)$/i.test(raw)) return isCupSowingName(sowing);
+  if (/^(?:gh15|15no|gh)$/i.test(raw)) return isGhSowingBatch(doc);
+  return varietyLooseMatch(sowing, raw);
+}
+
 /**
  * List all active sowings (not irrelevant) matching plant/variety — Fresh + Old.
  * Variety-only query (e.g. प्रचंड) matches subtype across plants.
+ * Optional nameHint (fresh/old/jumbo) and dateIso narrow to that sowing.
  */
-export async function listActiveSowingsStock({ plant = "", variety = "" } = {}) {
+export async function listActiveSowingsStock({ plant = "", variety = "", nameHint = "", dateIso = "" } = {}) {
   const docs = await SowingEntry.find({ isIrrelevant: { $ne: true } })
     .select(
       "sourceBatchId requestNumber plantName subtypeName sowingDate sowDay sowingName plantReadyDate out shedName plantsSowed remainingPlants dispatchedPlants plantsTransferredOut bufferPlants oldBatch isMixBatch readyPlants readyPlantsReceived"
@@ -4194,11 +4214,30 @@ export async function listActiveSowingsStock({ plant = "", variety = "" } = {}) 
     .limit(500)
     .lean();
 
+  const wantDay = String(dateIso || "").trim();
   const rows = [];
   for (const doc of docs) {
     if (plant && !namesLooseMatch(doc.plantName, plant)) continue;
-    if (variety && !varietyLooseMatch(doc.subtypeName, variety) && !varietyLooseMatch(doc.plantName, variety)) {
+    if (
+      variety &&
+      !varietyLooseMatch(doc.subtypeName, variety) &&
+      !varietyLooseMatch(doc.plantName, variety) &&
+      !varietyLooseMatch(doc.sowingName, variety)
+    ) {
       continue;
+    }
+    if (nameHint && !stockNameHintMatches(doc, nameHint)) continue;
+    if (wantDay) {
+      const sowDay = String(doc.sowDay || "").trim();
+      let docDay = /^\d{4}-\d{2}-\d{2}$/.test(sowDay) ? sowDay : "";
+      if (!docDay) {
+        const m = String(doc.sowingDate || "").match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+        if (m) {
+          const y = m[3].length === 2 ? `20${m[3]}` : m[3];
+          docDay = `${y}-${String(m[2]).padStart(2, "0")}-${String(m[1]).padStart(2, "0")}`;
+        }
+      }
+      if (docDay !== wantDay) continue;
     }
     const sowed = Math.max(0, Math.floor(Number(doc.plantsSowed) || 0));
     const dispatched = Math.max(0, Math.floor(Number(doc.dispatchedPlants) || 0));
