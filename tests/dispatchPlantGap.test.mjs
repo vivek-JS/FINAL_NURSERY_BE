@@ -59,13 +59,16 @@ Banana
   assert.equal(choices[0].label, "देवगिरी 1600");
   const ask = formatGapBatchPick({ transportId: "1530", qty: 30, choices });
   assert.match(ask, /कमी करा \*30\*/);
-  assert.match(ask, /1\) देवगिरी 1600 — \*100\*/);
-  assert.match(ask, /2\) पुरंदर 1601 — \*20\*/);
+  assert.match(ask, /सोइंग बदला/);
+  assert.match(ask, /1\) देवगिरी 1600 —> \*100\*/);
+  assert.match(ask, /2\) पुरंदर 1601 —> \*20\*/);
+  assert.match(ask, /\n------$/);
   const up = parsePlantGapNotice("TID 1530\nवाढवा 30\n2) रोप वाढवणे");
   assert.deepEqual(up, { transportId: "1530", gap: 30 });
   const add = formatGapAddPick({ transportId: "1530", qty: 30, choices });
   assert.match(add, /वाढवा \*30\*/);
-  assert.match(add, /1\) देवगिरी 1600 — \*100\*/);
+  assert.match(add, /सोइंग बदला/);
+  assert.match(add, /1\) देवगिरी 1600 —> \*100\*/);
 });
 
 test("open gap is only office pending after shed load, not empty-vehicle need", () => {

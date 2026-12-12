@@ -94,9 +94,7 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
       "Watermelon · Impact",
       "3) *27/11* — बाकी *73,530*",
       "",
-      "1 5 4 13",
-      "2-3000 4-500",
-      "2 3 4-5000",
+      "------",
       "पुरंदर 1233 11999",
     ].join("\n")
   );
@@ -114,7 +112,10 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
   ]);
   assert.match(pandurang, /^[\s\S]*Pandurang$/m);
   assert.doesNotMatch(pandurang, /Papaya · Pandurang/);
-  assert.match(pandurang, /Pandurang\n\*6 crates\*\n0 loose plants\n\*Total 6 crates\*\n\*270 plants\*\n11\) Fresh \*24\/11\* —> \*14,000\*/);
+  assert.match(
+    pandurang,
+    /Pandurang\n\*6 crates\*\n0 loose plants\n------\n\*Total 6 crates\*\n------\n\*270 plants\*\n------\n11\) Fresh \*24\/11\* —> \*14,000\*/
+  );
   assert.doesNotMatch(pandurang, /Pandurang-/);
   assert.doesNotMatch(pandurang, /14,000\*\n\*/);
   assert.equal(formatGhSowingTitle("26/11"), "GH-26/11");
@@ -153,7 +154,7 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
   ]);
   assert.match(
     w46,
-    /Papaya · W-46\n\*21 crates\*\n10 loose plants\n\*Total 22 crates\*\n\*1,270 plants\*\n1\) \*28\/11\* —> \*6,960\*\n2\) \*28\/11\* —> \*9,180\*/
+    /Papaya · W-46\n\*21 crates\*\n10 loose plants\n------\n\*Total 22 crates\*\n------\n\*1,270 plants\*\n------\n1\) \*28\/11\* —> \*6,960\*\n2\) \*28\/11\* —> \*9,180\*/
   );
   assert.doesNotMatch(w46, /6,960\*\n\*/);
   const done = formatCavitySowingList("1524", [
@@ -172,9 +173,17 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
   ]);
   assert.match(partialImpact, /Watermelon · Impact\nभरले \*2,400\*\n3\) \*27\/11\*/);
   const plain = formatCavitySowingList("1524", [{ cavity: "45 Cavity", crop: "Papaya · W-46", label: "1) *28/11* — बाकी *1,270*" }]);
-  assert.match(plain, /2-3000 4-500/);
-  assert.match(plain, /2 3 4-5000/);
+  assert.match(plain, /\n------$/);
+  assert.doesNotMatch(plain, /2-3000 4-500/);
+  assert.doesNotMatch(plain, /2 3 4-5000/);
+  assert.doesNotMatch(plain, /1 5 4 13/);
   assert.doesNotMatch(plain, /पुरंदर 1233/);
+  const withNeed = formatCavitySowingList(
+    "1536",
+    [{ cavity: "60 Cavity", crop: "Papaya · Pandurang", label: "1) *3/11* —> *34,416*" }],
+    { needLine: "Papaya · Pandurang — *4,300*" }
+  );
+  assert.match(withNeed, /^TID 1536\nPapaya · Pandurang — \*4,300\*\nसोइंग बदला/);
 });
 
 test("number reply and the banana line fill together", () => {

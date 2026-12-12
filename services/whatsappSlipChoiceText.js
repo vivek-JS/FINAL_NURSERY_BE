@@ -56,7 +56,9 @@ export function formatVarietyLoadLines(pieces) {
   return [
     `*${fmt(full)} ${word(full)}*`,
     `${fmt(summary.loosePlants)} loose plants`,
+    SLIP_DIVIDER,
     `*Total ${fmt(total)} ${word(total)}*`,
+    plants > 0 ? SLIP_DIVIDER : "",
     plants > 0 ? `*${fmt(plants)} plants*` : "",
   ].filter(Boolean);
 }
@@ -95,7 +97,7 @@ export function formatSowingChangeList(transportId, items) {
 }
 
 /** All sowings on the vehicle, grouped by cavity, numbered from 1. One banana adds its load line at the bottom. */
-export function formatCavitySowingList(transportId, candidates, { bananaQty = 0 } = {}) {
+export function formatCavitySowingList(transportId, candidates, { bananaQty = 0, needLine = "" } = {}) {
   const cavities = new Map();
   for (const item of candidates || []) {
     const cavity = String(item.cavity || "").trim() || "Sowing";
@@ -105,7 +107,9 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0 
     if (!varieties.has(crop)) varieties.set(crop, []);
     varieties.get(crop).push(item);
   }
-  const lines = [`TID ${transportId}`, "सोइंग बदला"];
+  const lines = [`TID ${transportId}`];
+  if (String(needLine || "").trim()) lines.push(String(needLine).trim());
+  lines.push("सोइंग बदला");
   let firstVariety = true;
   for (const [cavity, varieties] of cavities) {
     for (const [crop, labels] of varieties) {
@@ -124,7 +128,10 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0 
       const loaded = labels.reduce((max, item) => Math.max(max, Number(item?.loaded) || 0), 0);
       if (loaded > 0) lines.push(`भरले *${fmt(loaded)}*`);
       const pieces = labels.find((item) => Array.isArray(item?.pieces) && item.pieces.length)?.pieces;
-      for (const line of formatVarietyLoadLines(pieces)) lines.push(line);
+      const crateLines = formatVarietyLoadLines(pieces);
+      for (const line of crateLines) lines.push(line);
+      const sowingRows = labels.filter((item) => !(item && item.filled));
+      if (crateLines.length && sowingRows.length) lines.push(SLIP_DIVIDER);
       for (const item of labels) {
         if (pandurang && item && item.available != null) {
           lines.push(
@@ -134,16 +141,14 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0 
               available: item.available,
             })
           );
-        } else {
+        } else if (!(item && item.filled)) {
           lines.push(item.label || item);
         }
       }
     }
   }
   lines.push("");
-  lines.push(SOWING_PICK_NUMBERS);
-  lines.push(SOWING_PICK_FORMAT);
-  lines.push(SOWING_PICK_MIXED);
+  lines.push(SLIP_DIVIDER);
   if (Math.floor(Number(bananaQty) || 0) > 0) lines.push(BANANA_FILL_FORMAT);
   return lines.join("\n");
 }

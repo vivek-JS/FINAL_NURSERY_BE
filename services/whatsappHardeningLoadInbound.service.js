@@ -55,7 +55,6 @@ import {
   listActiveSowingsStock,
   listDispatchActiveSowings,
   listLoadedForTransport,
-  loadedVehicleSlip,
   reduceLoadedPlants,
   processHardeningParsed,
   replyDispatchVarietyCrates,
@@ -212,6 +211,18 @@ async function replyGapReduce(msg, result) {
   return { handled: true, reason: result?.pick ? "gap_batch_pick" : "gap_reduce" };
 }
 
+/** Loaded menu 1/2 without an office qty change — do not free-form unload/add. */
+function officeOrderEditRequiredReply(transportId) {
+  const tid = String(transportId || "").trim();
+  return [
+    tid ? `TID ${tid}` : "",
+    "❌ ऑफिस मधून order edit करा",
+    "त्यानंतर 1 किंवा 2 वापरा",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 /** Reply 1 on कमी करा: unload that qty back onto the batch. */
 async function handleNegativeGapOne(msg, transportId, qty = 0) {
   const result = await beginNegativeGapUnload({ transportId, qty });
@@ -221,6 +232,17 @@ async function handleNegativeGapOne(msg, transportId, qty = 0) {
 
 async function replyGapAdd(msg, result) {
   const chatJid = chatKeyOf(msg);
+  if (result?.sowingMenu) {
+    setSession(chatJid, {
+      type: "hardening_sowing_menu",
+      transportId: result.transportId,
+      dispatchId: result.dispatchId || "",
+      candidates: result.sowingMenu.candidates || [],
+      expectedQty: Math.max(0, Math.floor(Number(result.sowingMenu.expectedQty) || 0)),
+    });
+    await replyChat(msg, result.reply);
+    return { handled: true, reason: "gap_add_sowing_menu" };
+  }
   if (result?.plantRowPick) {
     setSession(chatJid, {
       type: "hardening_plant_row_pick",
@@ -849,29 +871,15 @@ async function handleLoadedMenuText(msg, session, text) {
   if (choice === 1) {
     const reduced = await handleNegativeGapOne(msg, session.transportId);
     if (reduced) return reduced;
-    const slip = await loadedVehicleSlip(session.transportId, "menu");
-    setSession(chatJid, {
-      type: "hardening_loaded_reduce",
-      transportId: session.transportId,
-      dispatchId: session.dispatchId,
-      lines: slip.lines,
-    });
-    await replyChat(msg, slip.reduceReply);
-    return { handled: true, reason: "loaded_reduce_ask" };
+    // 1/2 only after office order-edit left a कमी करा / वाढवा gap. No free-form change.
+    await replyChat(msg, officeOrderEditRequiredReply(session.transportId));
+    return { handled: true, reason: "loaded_reduce_need_office_edit" };
   }
   if (choice === 2) {
     const added = await handlePositiveGapTwo(msg, session.transportId);
     if (added) return added;
-    setSession(chatJid, {
-      type: "hardening_crate_follow",
-      transportId: session.transportId,
-      dispatchId: session.dispatchId,
-    });
-    const opened = await replyDispatchVarietyCrates(session.transportId);
-    const lines = [`TID ${session.transportId}`, "रोपे वाढवा", "केळी R123 500"];
-    if (opened.sowingAllowed) lines.push("26/11 1200 12/12 500 ready 200", "or reply Sowing");
-    await replyChat(msg, lines.join("\n"));
-    return { handled: true, reason: "loaded_increase" };
+    await replyChat(msg, officeOrderEditRequiredReply(session.transportId));
+    return { handled: true, reason: "loaded_increase_need_office_edit" };
   }
   if (choice === 3) {
     try {

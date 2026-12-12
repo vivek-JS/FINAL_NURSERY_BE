@@ -1026,22 +1026,16 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
       const fifoPick = (line.picks || []).find((pick) => pick.kind === "fifo");
       const expectedQty =
         Math.max(0, Math.floor(Number(fifoPick?.qty) || 0)) || rowNeed;
+      const crop = lineLabel(row, loadLine);
       const listed = await listDispatchActiveSowings({
         transportId: dispatchDoc.transportId,
         plant: row.plantName || loadLine.plant || "",
         variety: row.subtypeName || loadLine.variety || "",
+        needLine: expectedQty > 0 ? `${crop} — *${fmt(expectedQty)}*` : "",
       });
-      const crop = lineLabel(row, loadLine);
       const tid = String(dispatchDoc.transportId || transportId || "");
-      let reply = listed.reply || `TID ${tid}\nNo remaining sowing to load on this vehicle.`;
-      if ((listed.candidates || []).length && expectedQty > 0) {
-        reply = reply.replace(
-          `TID ${tid}\nसोइंग बदला`,
-          `TID ${tid}\n${crop} — *${fmt(expectedQty)}*\nसोइंग बदला`
-        );
-      }
       return {
-        reply,
+        reply: listed.reply || `TID ${tid}\nNo remaining sowing to load on this vehicle.`,
         sowingMenu: {
           candidates: listed.candidates || [],
           expectedQty,
@@ -1314,7 +1308,12 @@ export function takeFromBatches(batches, qty) {
 }
 
 /** Active sowings for varieties still short on this vehicle. */
-export async function listDispatchActiveSowings({ transportId, plant = "", variety = "" }) {
+export async function listDispatchActiveSowings({
+  transportId,
+  plant = "",
+  variety = "",
+  needLine = "",
+}) {
   const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
   if (!dispatchDoc) return { reply: `❌ Transport not found: ${transportId}`, candidates: [] };
   if (vehicleIsCancelled(dispatchDoc)) return { reply: cancelledFillReply(dispatchDoc), candidates: [] };
@@ -1415,7 +1414,10 @@ export async function listDispatchActiveSowings({ transportId, plant = "", varie
     };
   }
   return {
-    reply: formatCavitySowingList(dispatchDoc.transportId, shown, { bananaQty }),
+    reply: formatCavitySowingList(dispatchDoc.transportId, shown, {
+      bananaQty,
+      needLine,
+    }),
     candidates,
     dispatchId: String(dispatchDoc._id),
     transportId: String(dispatchDoc.transportId || transportId),
@@ -1706,9 +1708,11 @@ export function formatGapBatchPick({ transportId, qty, choices }) {
   return [
     `TID ${transportId}`,
     `कमी करा *${fmt(qty)}*`,
-    "कोणता बॅच?",
+    "सोइंग बदला",
     "",
-    ...(choices || []).map((row, index) => `${index + 1}) ${row.label} — *${fmt(row.plants)}*`),
+    ...(choices || []).map((row, index) => `${index + 1}) ${row.label} —> *${fmt(row.plants)}*`),
+    "",
+    "------",
   ].join("\n");
 }
 
@@ -1801,9 +1805,11 @@ export function formatGapAddPick({ transportId, qty, choices }) {
   return [
     `TID ${transportId}`,
     `वाढवा *${fmt(qty)}*`,
-    "कोणता बॅच?",
+    "सोइंग बदला",
     "",
-    ...(choices || []).map((row, index) => `${index + 1}) ${row.label} — *${fmt(row.plants)}*`),
+    ...(choices || []).map((row, index) => `${index + 1}) ${row.label} —> *${fmt(row.plants)}*`),
+    "",
+    "------",
   ].join("\n");
 }
 
@@ -1921,8 +1927,9 @@ function gapAddLine(choice, row, qty) {
 }
 
 /**
- * वाढवा + reply 2. One batch that can supply the difference is loaded.
- * Several batches wait for a number, then that difference is added.
+ * वाढवा + reply 2.
+ * Sowing crops: same numbered सोइंग बदला list as variety+qty (1 / 1-200 3-400).
+ * Banana / shed: batch pick as before.
  */
 export async function beginPositiveGapLoad({ transportId, qty = 0 }) {
   const dispatchDoc = await findDispatchActiveByIdOrTransport(transportId);
@@ -1937,9 +1944,40 @@ export async function beginPositiveGapLoad({ transportId, qty = 0 }) {
     isBananaPlantName(row.name) ||
     isBananaPlantName(row.subtypeName) ||
     !row.sowingAllowed;
-  const choices = banana ? await stockBatchChoices(row, want) : await sowingStockChoices(dispatchDoc, row, want);
   const transport = String(dispatchDoc.transportId || transportId);
   const dispatchId = String(dispatchDoc._id);
+
+  if (!banana) {
+    const crop = [row.plantName, row.subtypeName].filter(Boolean).join(" · ") || "Variety";
+    const listed = await listDispatchActiveSowings({
+      transportId: transport,
+      plant: row.plantName || "",
+      variety: row.subtypeName || "",
+      needLine: `${crop} — *${fmt(want)}*`,
+    });
+    if (!(listed.candidates || []).length) {
+      return {
+        skip: false,
+        reply: `TID ${transport}\nवाढवा *${fmt(want)}*\nएवढे रोपे सापडले नाहीत`,
+        transportId: transport,
+        dispatchId,
+      };
+    }
+    return {
+      skip: false,
+      sowingMenu: {
+        candidates: listed.candidates || [],
+        expectedQty: want,
+        plantRowIndex: row.plantRowIndex,
+      },
+      reply: listed.reply,
+      transportId: transport,
+      dispatchId: String(listed.dispatchId || dispatchId),
+      qty: want,
+    };
+  }
+
+  const choices = await stockBatchChoices(row, want);
   if (!choices.length) {
     return {
       skip: false,
