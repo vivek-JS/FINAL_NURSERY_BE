@@ -136,13 +136,23 @@ export async function virtualMetricsForEntries(entries) {
   if (!pairKeys.size) return new Map();
 
   const plantOids = [...plantIds].map((id) => new mongoose.Types.ObjectId(id));
-  const subtypeOids = [...subtypeIds].map((id) => new mongoose.Types.ObjectId(id));
   const sinceDate = virtualOutSinceDate();
+  // Exact plant+subtype pairs — avoid Cartesian $in × $in over-fetch.
+  const pairOr = [...pairKeys].map((key) => {
+    const [plantId, subtypeId] = key.split("|");
+    return {
+      plantId: new mongoose.Types.ObjectId(plantId),
+      subtypeId: new mongoose.Types.ObjectId(subtypeId),
+    };
+  });
+  const orderPairOr = pairOr.map((pair) => ({
+    plantName: pair.plantId,
+    plantSubtype: pair.subtypeId,
+  }));
 
   const [sowingDocs, openDocs, dispatchedDocs, plantDocs] = await Promise.all([
     SowingEntry.find({
-      plantId: { $in: plantOids },
-      subtypeId: { $in: subtypeOids },
+      $or: pairOr,
       isIrrelevant: { $ne: true },
       readyPlantsReceived: { $ne: false },
       shedName: { $not: /^pending/i },
@@ -150,20 +160,34 @@ export async function virtualMetricsForEntries(entries) {
       .select(SOWING_SELECT)
       .lean(),
     Order.find({
-      plantName: { $in: plantOids },
-      plantSubtype: { $in: subtypeOids },
+      $or: orderPairOr,
       orderStatus: { $in: OPEN_ORDER_STATUSES },
-      $or: [{ quotaSource: { $ne: "dealer" } }, { quotaSource: { $exists: false } }, { quotaSource: null }],
+      $and: [
+        {
+          $or: [
+            { quotaSource: { $ne: "dealer" } },
+            { quotaSource: { $exists: false } },
+            { quotaSource: null },
+          ],
+        },
+      ],
     })
       .select(ORDER_SELECT)
       .populate("farmer", "name")
       .lean(),
     Order.find({
-      plantName: { $in: plantOids },
-      plantSubtype: { $in: subtypeOids },
+      $or: orderPairOr,
       orderStatus: "DISPATCHED",
       updatedAt: { $gte: sinceDate },
-      $or: [{ quotaSource: { $ne: "dealer" } }, { quotaSource: { $exists: false } }, { quotaSource: null }],
+      $and: [
+        {
+          $or: [
+            { quotaSource: { $ne: "dealer" } },
+            { quotaSource: { $exists: false } },
+            { quotaSource: null },
+          ],
+        },
+      ],
     })
       .select(ORDER_SELECT)
       .populate("farmer", "name")

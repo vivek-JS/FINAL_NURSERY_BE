@@ -39,6 +39,7 @@ import {
   setSowingRemainingFromWhatsapp,
 } from "./whatsappSowingStock.service.js";
 import { latestPlantGapAlert, parsePlantGapNotice } from "./dispatchPlantGap.service.js";
+import { ensureHotPathIndexes } from "./ensureHotPathIndexes.service.js";
 import {
   applyCrateFollowLoad,
   applyLoadLinePicks,
@@ -850,6 +851,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
   // 3) List stock — all active Fresh/Old sowings for a variety (e.g. प्रचंड)
   const stockQuery = parseStockListQuery(text);
   if (stockQuery) {
+    ensureHotPathIndexes();
     const rows = await listActiveSowingsStock(stockQuery);
     const reply = formatActiveSowingsStockReply(stockQuery, rows);
     const candidates = (rows || [])

@@ -116,6 +116,9 @@ const sowingEntrySchema = new Schema(
 
 sowingEntrySchema.index({ plantId: 1, subtypeId: 1, sowDay: -1 });
 sowingEntrySchema.index({ sowDay: -1, requestNumber: -1 });
+sowingEntrySchema.index({ isIrrelevant: 1, plantId: 1, subtypeId: 1, sowDay: -1 });
+sowingEntrySchema.index({ isIrrelevant: 1, remainingPlants: -1, sowDay: -1 });
+sowingEntrySchema.index({ linkedOrderIds: 1, sowDay: -1 });
 
 const SowingEntry = model("SowingEntry", sowingEntrySchema);
 export default SowingEntry;

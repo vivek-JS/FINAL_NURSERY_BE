@@ -501,7 +501,7 @@ async function findSowingEntries(cmd) {
       { sowingDate: `${Number(day)}/${Number(month)}/${year}` },
     ];
   }
-  const rows = await SowingEntry.find(filter).limit(iso ? 60 : 200);
+  const rows = await SowingEntry.find(filter).limit(iso ? 80 : 200);
   return rows.filter((entry) => {
     if (cmd.action === "old" && (entry.oldBatch || /old|june|जुन/i.test(String(entry.sowingName || "")))) {
       return false;

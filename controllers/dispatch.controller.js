@@ -15,6 +15,7 @@ import {
   filterDispatchIdsWithOpenDue,
   hydrateDispatchesForList,
 } from "../services/dispatchListHydrate.service.js";
+import { ensureHotPathIndexes } from "../services/ensureHotPathIndexes.service.js";
 import Order from "../models/order.model.js";
 import Farmer from "../models/farmer.model.js";
 import AgriSalesOrder from "../models/agriSalesOrder.model.js";
@@ -2836,10 +2837,13 @@ const getDispatches = catchAsync(async (req, res, next) => {
     }
 
     // Loading lists stay open work only. A finalized trip can still be PENDING.
+    // Scope to recent trips so this is not a full-collection distinct.
     if (excludeCompleted || loadingTab) {
+      const since = new Date(Date.now() - 120 * 24 * 60 * 60 * 1000);
       const doneIds = await Trip.distinct("dispatchId", {
         status: "delivered",
         dispatchId: { $exists: true, $ne: null },
+        updatedAt: { $gte: since },
       });
       if (doneIds.length) constrainDispatchIds(listFilter, { $nin: doneIds });
     }
@@ -2849,6 +2853,7 @@ const getDispatches = catchAsync(async (req, res, next) => {
     );
 
     ensureDispatchListIndexes();
+    ensureHotPathIndexes();
 
     let pagination = null;
     let docs = [];

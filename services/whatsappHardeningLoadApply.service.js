@@ -4200,24 +4200,147 @@ function stockNameHintMatches(doc, hint) {
   return varietyLooseMatch(sowing, raw);
 }
 
+function stockNameHintMongo(hint) {
+  const raw = String(hint || "").trim();
+  if (!raw) return null;
+  if (/^fresh$/i.test(raw)) return { sowingName: /^fresh/i };
+  if (/^(?:old|june|जुने|जुना)$/i.test(raw)) {
+    return {
+      $or: [{ oldBatch: true }, { sowingName: /old|june|जुन/i }],
+    };
+  }
+  if (/^(?:mini[\s\-]*jumbo|minijumbo|मिनि[\s\-]*जम्बो)$/i.test(raw)) {
+    return { sowingName: /mini\s*jumbo/i };
+  }
+  if (/^(?:jumbo|जम्बो)$/i.test(raw)) {
+    return { sowingName: /^jumbo$/i };
+  }
+  if (/^(?:cup|कप)$/i.test(raw)) return { sowingName: /cup|कप/i };
+  return null;
+}
+
+let plantCmsStockCache = { at: 0, rows: null };
+const STOCK_LIST_CACHE = new Map();
+
+async function plantCmsForStock() {
+  if (plantCmsStockCache.rows && Date.now() - plantCmsStockCache.at < 60_000) {
+    return plantCmsStockCache.rows;
+  }
+  const rows = await PlantCms.find({})
+    .select("name subtypes._id subtypes.name")
+    .lean();
+  plantCmsStockCache = { at: Date.now(), rows };
+  return rows;
+}
+
+async function resolveStockEntryFilter({ plant = "", variety = "", nameHint = "", dateIso = "" } = {}) {
+  const filter = {
+    isIrrelevant: { $ne: true },
+    remainingPlants: { $gt: 0 },
+  };
+  const wantDay = String(dateIso || "").trim();
+  if (wantDay) {
+    const [year, month, day] = wantDay.split("-");
+    filter.$and = [
+      ...(filter.$and || []),
+      {
+        $or: [
+          { sowDay: wantDay },
+          { sowingDate: wantDay },
+          { sowingDate: `${day}-${month}-${year}` },
+          { sowingDate: `${Number(day)}-${Number(month)}-${year}` },
+          { sowingDate: `${Number(day)}/${Number(month)}/${year}` },
+        ],
+      },
+    ];
+  }
+  const hintFilter = stockNameHintMongo(nameHint);
+  if (hintFilter) {
+    filter.$and = [...(filter.$and || []), hintFilter];
+  }
+
+  const plantQ = String(plant || "").trim();
+  const varietyQ = String(variety || "").trim();
+  if (plantQ || varietyQ) {
+    const cms = await plantCmsForStock();
+    const plantIds = [];
+    const subtypeIds = [];
+    for (const row of cms) {
+      const plantHit = plantQ ? namesLooseMatch(row.name, plantQ) : true;
+      if (plantQ && !plantHit) continue;
+      if (plantQ && plantHit) plantIds.push(row._id);
+      for (const st of row.subtypes || []) {
+        if (!varietyQ) continue;
+        if (
+          varietyLooseMatch(st.name, varietyQ) ||
+          namesLooseMatch(st.name, varietyQ) ||
+          varietyLooseMatch(row.name, varietyQ)
+        ) {
+          subtypeIds.push(st._id);
+          if (!plantQ) plantIds.push(row._id);
+        }
+      }
+    }
+    const uniq = (ids) => {
+      const seen = new Set();
+      const out = [];
+      for (const id of ids) {
+        const key = String(id);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(id);
+      }
+      return out;
+    };
+    const plants = uniq(plantIds);
+    const subtypes = uniq(subtypeIds);
+    if (plantQ && !plants.length) return { filter: null };
+    if (varietyQ && !subtypes.length) {
+      // Fall back to name regex when CMS has no subtype match (typo / alias).
+    } else {
+      if (plants.length) filter.plantId = plants.length === 1 ? plants[0] : { $in: plants };
+      if (subtypes.length) filter.subtypeId = subtypes.length === 1 ? subtypes[0] : { $in: subtypes };
+    }
+  }
+  return { filter };
+}
+
 /**
  * List all active sowings (not irrelevant) matching plant/variety — Fresh + Old.
  * Variety-only query (e.g. प्रचंड) matches subtype across plants.
  * Optional nameHint (fresh/old/jumbo) and dateIso narrow to that sowing.
  */
 export async function listActiveSowingsStock({ plant = "", variety = "", nameHint = "", dateIso = "" } = {}) {
-  const docs = await SowingEntry.find({ isIrrelevant: { $ne: true } })
+  const cacheKey = JSON.stringify({
+    p: String(plant || "").toLowerCase(),
+    v: String(variety || "").toLowerCase(),
+    h: String(nameHint || "").toLowerCase(),
+    d: String(dateIso || ""),
+  });
+  const cached = STOCK_LIST_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.at < 15_000) return cached.rows;
+
+  const { filter } = await resolveStockEntryFilter({ plant, variety, nameHint, dateIso });
+  if (!filter) return [];
+
+  const docs = await SowingEntry.find(filter)
     .select(
       "sourceBatchId requestNumber plantName subtypeName sowingDate sowDay sowingName plantReadyDate out shedName plantsSowed remainingPlants dispatchedPlants plantsTransferredOut bufferPlants oldBatch isMixBatch readyPlants readyPlantsReceived"
     )
-    .sort({ sowingDate: -1, createdAt: -1 })
-    .limit(500)
+    .sort({ sowDay: -1, createdAt: -1 })
+    .limit(300)
     .lean();
 
   const wantDay = String(dateIso || "").trim();
   const rows = [];
   for (const doc of docs) {
-    if (plant && !namesLooseMatch(doc.plantName, plant)) continue;
+    if (
+      plant &&
+      !namesLooseMatch(doc.plantName, plant) &&
+      plantKey(doc.plantName) !== plantKey(plant)
+    ) {
+      continue;
+    }
     if (
       variety &&
       !varietyLooseMatch(doc.subtypeName, variety) &&
@@ -4277,7 +4400,11 @@ export async function listActiveSowingsStock({ plant = "", variety = "", nameHin
   }
 
   rows.sort(compareSowingList);
-
+  STOCK_LIST_CACHE.set(cacheKey, { at: Date.now(), rows });
+  if (STOCK_LIST_CACHE.size > 80) {
+    const oldest = STOCK_LIST_CACHE.keys().next().value;
+    STOCK_LIST_CACHE.delete(oldest);
+  }
   return rows;
 }
 

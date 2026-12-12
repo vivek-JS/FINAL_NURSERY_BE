@@ -117,6 +117,12 @@ export function ensureDispatchListIndexes() {
   dispatchListIndexOnce = Promise.all([
     Dispatch.collection.createIndex({ isDeleted: 1, createdAt: -1 }),
     Dispatch.collection.createIndex({ isDeleted: 1, transportStatus: 1, createdAt: -1 }),
+    Dispatch.collection.createIndex({
+      isDeleted: 1,
+      transportStatus: 1,
+      isInstantPickup: 1,
+      createdAt: -1,
+    }),
   ]).catch((err) => {
     dispatchListIndexOnce = null;
     console.error("dispatch list index ensure failed", err?.message || err);

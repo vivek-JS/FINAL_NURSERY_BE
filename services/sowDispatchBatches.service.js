@@ -898,9 +898,14 @@ export async function listSowBatchOptionsForDispatch(dispatchId, plantRowIndex =
     .map((id) => new mongoose.Types.ObjectId(String(id)));
 
   const [rawDocs, orderRows] = await Promise.all([
-    SowingEntry.find({ plantId: plantOid, subtypeId: subtypeMatch, isIrrelevant: { $ne: true } })
+    SowingEntry.find({
+      plantId: plantOid,
+      subtypeId: subtypeMatch,
+      isIrrelevant: { $ne: true },
+      remainingPlants: { $gt: 0 },
+    })
       .select(
-        "sourceBatchId sowingRequestId sowingDate sowDay sowingName plantReadyDate out shedName requestNumber plantsSowed orderCoveredPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve dispatchedPlants plantsTransferredOut linkedOrderIds isMixBatch oldBatch mixSources subtypeId subtypeName readyPlants readyPlantsReceived"
+        "sourceBatchId sowingRequestId sowingDate sowDay sowingName plantReadyDate out shedName requestNumber plantsSowed orderCoveredPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve dispatchedPlants plantsTransferredOut linkedOrderIds isMixBatch oldBatch mixSources subtypeId subtypeName readyPlants readyPlantsReceived remainingPlants"
       )
       .lean(),
     orderOids.length
