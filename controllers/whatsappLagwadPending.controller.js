@@ -76,7 +76,7 @@ export async function getWhatsAppPendingLagwads(_req, res) {
       DispatchBatch.find({ isActive: { $ne: false } })
         .select("_id batchNumber plantCmsId plantSubtypeId primaryPlantReadyDays secondaryPlantReadyDays")
         .sort({ createdAt: -1 })
-        .limit(200)
+        .limit(1000)
         .lean(),
       Shade.find({ isActive: { $ne: false } }).select("_id name").sort({ name: 1 }).lean(),
     ]);

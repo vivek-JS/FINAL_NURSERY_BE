@@ -55,13 +55,17 @@ export function parseLagwadDate(text) {
 }
 
 /**
- * Canonical batch tokens so "RB_1601", "RB-1601", and "1601 RB" all match each other.
+ * Canonical batch tokens so "RB_1601", "RB-1601", "1601 RB", and jammed
+ * forms like "12RB" / "RB12" all match each other.
  */
 export function normalizeBatchTokens(raw) {
   const s = String(raw || "")
     .replace(/मिक्स/g, " mix ")
     .trim()
-    .toUpperCase();
+    .toUpperCase()
+    // Split letter↔digit runs so "12RB" → "12 RB" and "RB12" → "RB 12"
+    .replace(/([A-Z]+)(\d+)/g, "$1 $2")
+    .replace(/(\d+)([A-Z]+)/g, "$1 $2");
   if (!s) return { compact: "", tokens: "" };
   const parts = s.split(/[^A-Z0-9]+/).filter(Boolean);
   return {

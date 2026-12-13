@@ -108,3 +108,12 @@ test("matches reordered batch formats like RB_1601 and 1601 RB", () => {
   assert.equal(batchNumbersMatch("RB-1601", "RB_1601"), true);
   assert.equal(batchNumbersMatch("RB_1601", "RB_1602"), false);
 });
+
+test("matches jammed batch codes like 12RB and RB12 with RB_12", () => {
+  assert.equal(batchNumbersMatch("12RB", "RB_12"), true);
+  assert.equal(batchNumbersMatch("RB12", "RB_12"), true);
+  assert.equal(batchNumbersMatch("12RB", "RB 12"), true);
+  assert.equal(batchNumbersMatch("12RB", "RB_13"), false);
+  assert.equal(batchNumbersMatch("12CB", "CB_12"), true);
+  assert.equal(batchNumbersMatch("12CB", "RB_12"), false);
+});
