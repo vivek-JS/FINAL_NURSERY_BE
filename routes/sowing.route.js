@@ -116,6 +116,7 @@ import {
   submitDirectSow,
   submitReadyPlantsSow,
   submitReadyPlantsReceive,
+  submitReadyPlantsReceiveComplete,
 } from "../controllers/adminDirectSow.controller.js";
 import { submitKombExcess } from "../controllers/kombExcess.controller.js";
 import {
@@ -230,7 +231,8 @@ router.get("/admin-direct-sow/orders", listDirectSowOrders); // Office/Super Adm
 router.post("/admin-direct-sow", submitDirectSow); // Office/Super Admin: sow entry bypassing packet issue
 router.post("/komb-excess", submitKombExcess); // Shed + office: komb count or leftover plants
 router.post("/ready-plants-sow", submitReadyPlantsSow); // Ready plants → sowing entry (+ pendingReceive)
-router.post("/ready-plants-receive", submitReadyPlantsReceive); // Truck: batch + qty + labour → received
+router.post("/ready-plants-receive", submitReadyPlantsReceive); // Truck: add qty on a pending sowing
+router.post("/ready-plants-receive-complete", submitReadyPlantsReceiveComplete); // Pending only: open the order size
 router.get("/order/:orderId/slot-excess", getOrderSlotExcess); // Preview saleable excess on delivery slot
 router.post("/order/:orderId/complete-from-excess", completeOrderFromSlotExcess); // Mark sow done from slot excess
 router.get("/excess-batches", getExcessBatches); // Booking preview: batch excess within delivery ±5d

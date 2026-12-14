@@ -1195,12 +1195,18 @@ export const getSowingCompletions = async (req, res) => {
     const entryFlags = await SowingEntry.find({
       sowingRequestId: { $in: rows.map((r) => r._id) },
     })
-      .select("sowingRequestId readyPlantsReceived shedName")
+      .select("sowingRequestId readyPlantsReceived shedName plantsReceived")
       .lean();
     const pendingByRequest = new Map(
       entryFlags.map((entry) => [
         String(entry.sowingRequestId),
         entry.readyPlantsReceived === false || /^pending/i.test(String(entry.shedName || "")),
+      ])
+    );
+    const receivedByRequest = new Map(
+      entryFlags.map((entry) => [
+        String(entry.sowingRequestId),
+        Math.max(0, Math.floor(Number(entry.plantsReceived) || 0)),
       ])
     );
 
@@ -1313,6 +1319,7 @@ export const getSowingCompletions = async (req, res) => {
         affectedSlot,
         readyPlantsReceived,
         readyPlantsPending: readyPlantsReceived === false,
+        plantsReceived: receivedByRequest.get(String(r._id)) || 0,
       };
     });
 

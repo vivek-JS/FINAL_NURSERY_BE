@@ -18,9 +18,22 @@ const sowingEntrySchema = new Schema(
     shedName: { type: String, default: "", trim: true },
     /** Truck batch stamped when ready plants are received. */
     batchNumber: { type: String, default: "", trim: true },
-    /** Ready-plants sowing. Pending until the truck is marked received. */
+    /** Ready-plants sowing. Pending until Received complete. */
     readyPlants: { type: Boolean, default: false },
     readyPlantsReceived: { type: Boolean, default: true },
+    /** Plants that arrived on trucks. The order size stays on plantsSowed. */
+    plantsReceived: { type: Number, default: 0, min: 0 },
+    receiveReceipts: [
+      {
+        at: { type: Date, default: Date.now },
+        plants: { type: Number, default: 0, min: 0 },
+        batchNumber: { type: String, default: "", trim: true },
+        shedName: { type: String, default: "", trim: true },
+        laboursLadies: { type: Number, default: 0, min: 0 },
+        laboursGents: { type: Number, default: 0, min: 0 },
+        by: { type: Schema.Types.ObjectId, ref: "User" },
+      },
+    ],
     year: { type: Number, index: true },
     sowingDate: { type: String, default: "" },
     /** YYYY-MM-DD for variety and overall date filters. */

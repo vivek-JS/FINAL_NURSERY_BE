@@ -108,6 +108,7 @@ export function toSowingEntryListItem(doc, orderPlants = null) {
     readyPlants: Boolean(doc?.readyPlants) || /^pending/i.test(String(doc?.shedName || "")),
     readyPlantsReceived: doc?.readyPlantsReceived !== false && !/^pending/i.test(String(doc?.shedName || "")),
     readyPlantsPending: doc?.readyPlantsReceived === false || /^pending/i.test(String(doc?.shedName || "")),
+    plantsReceived: Math.max(0, Math.floor(Number(doc?.plantsReceived) || 0)),
     year: doc?.year ?? null,
     sowingDate: doc?.sowDay || sowDayFrom(doc?.sowingDate),
     plantReadyDate: ready,

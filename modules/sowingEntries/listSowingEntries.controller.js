@@ -20,6 +20,7 @@ const SORT_KEYS = {
   out: ["dispatchedPlants"],
   remaining: ["remainingSort"],
   sowed: ["plantsSowed"],
+  received: ["plantsReceived"],
   expectedReady: ["expectedReady"],
   cover: ["coverSort"],
   excess: ["excessSort"],

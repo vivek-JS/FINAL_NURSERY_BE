@@ -241,6 +241,7 @@ const sowingRequestSchema = new mongoose.Schema(
             "SOW_COMPLETED",
             "SOW_ENTRY_EDITED",
             "READY_PLANTS_RECEIVED",
+            "READY_PLANTS_TRUCK",
             "MORTALITY_TO_EXCESS",
             "BATCH_DESTROYED",
             "BATCH_IRRELEVANT",

@@ -12,9 +12,7 @@ import {
   markOrdersSowed,
   recordExcessPlantsOnSlot,
   findSowBatchForRequest,
-  editSowEntryOnSlots,
 } from "./sowingCompleteHelpers.js";
-import { sowQtySlotImpact } from "../utility/lagwadSlotPlantsSplit.js";
 import {
   resolveCmsReadyDays,
   fmtDDMMYYYY,
@@ -22,15 +20,18 @@ import {
   parseLocalDate as parseLocalDateHelper,
   istTodayNoon,
   toSowYmd,
-  findSlotByPlantReadyDate,
 } from "./sowingSlotReadyHelpers.js";
 import { reportedExcess, sowCoverPool } from "../utility/lagwadSlotPlantsSplit.js";
 import { excessFieldsForBatch } from "../utility/sowingBatchExcessStamp.js";
 import { requestCoverOrderIds } from "../services/orderSowCover.plan.js";
 import { fetchSlotsBySubtype } from "../services/directSowSlotDays.service.js";
-import { upsertSowingEntryFromBatch } from "../modules/sowingEntries/saveSowingEntry.js";
-import { receiveReadyPlantsOnEntry } from "../modules/sowingEntries/receiveReadyPlantsEntry.js";
-import { sellablePlantsOf } from "../services/sowBatchStock.service.js";
+import {
+  addReadyPlantsTruck,
+  completeReadyPlantsEntry,
+  findReadyPlantsEntry,
+  readyPlantsReceipt,
+  recordReadyPlantsReceipt,
+} from "../modules/sowingEntries/receiveReadyPlantsEntry.js";
 import { scheduleAdminReadyPlantsWhatsApp } from "../utility/adminReadyPlantsWhatsApp.js";
 
 function isOfficeOrSuper(user) {
@@ -1102,8 +1103,18 @@ export const submitReadyPlantsSow = async (req, res) => {
       String(
         req.body.shedName || req.body.pollyhouse || req.body.shed || ""
       ).trim() || "";
-    // Pending (Gap) may omit shed — truck receive stamps the real shed.
-    if (!shedName && pendingReceive) {
+    const truckShed = shedName;
+    const truckQty = pendingReceive
+      ? Math.max(0, Math.floor(parseNum(req.body.plantsReceived, 0)))
+      : 0;
+    if (pendingReceive && truckQty > 0 && (!truckShed || /^pending/i.test(truckShed))) {
+      return res.status(400).json({
+        success: false,
+        message: "Select shed",
+      });
+    }
+    // The order stays pending. A truck shed is stored on the receipt only.
+    if (pendingReceive) {
       shedName = "Pending receive";
     }
     if (!shedName) {
@@ -1123,7 +1134,7 @@ export const submitReadyPlantsSow = async (req, res) => {
 
     const laboursLadies = Math.max(0, parseNum(req.body.laboursLadies));
     const laboursGents = Math.max(0, parseNum(req.body.laboursGents));
-    if (!pendingReceive && laboursLadies + laboursGents < 1) {
+    if ((!pendingReceive || truckQty > 0) && laboursLadies + laboursGents < 1) {
       return res.status(400).json({
         success: false,
         message: "Enter ladies or gents labour (≥ 1)",
@@ -1211,6 +1222,12 @@ export const submitReadyPlantsSow = async (req, res) => {
 
     const product = await resolveSeedProduct(plantId, subtypeId);
     const requestNumber = await SowingRequest.generateRequestNumber();
+    if (pendingReceive && truckQty > 0 && (!batchNumber || /^PENDING-/i.test(batchNumber))) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter the truck batch number",
+      });
+    }
     if (pendingReceive && !batchNumber) {
       batchNumber = `PENDING-${requestNumber}`;
     }
@@ -1312,18 +1329,59 @@ export const submitReadyPlantsSow = async (req, res) => {
 
     await request.saveWithUniqueRequestNumber();
 
+    const savedEntry = await SowingEntry.findOne({ sowingRequestId: request._id });
+    let plantsReceived = 0;
+    if (savedEntry && pendingReceive && truckQty > 0) {
+      plantsReceived = await recordReadyPlantsReceipt(
+        savedEntry,
+        readyPlantsReceipt({
+          plants: truckQty,
+          shedName: truckShed,
+          batchNumber,
+          ladies: laboursLadies,
+          gents: laboursGents,
+          by: userId,
+        })
+      );
+    } else if (savedEntry && !pendingReceive) {
+      plantsReceived = await recordReadyPlantsReceipt(
+        savedEntry,
+        readyPlantsReceipt({
+          plants: plantsSowed,
+          shedName,
+          batchNumber,
+          ladies: laboursLadies,
+          gents: laboursGents,
+          by: userId,
+        })
+      );
+    }
+
     scheduleAdminReadyPlantsWhatsApp({
       arrived: !pendingReceive,
       plant: plant.name,
       variety: subtype.name,
       plants: plantsSowed,
-      shed: shedName,
+      shed: pendingReceive ? "Pending receive" : shedName,
       batch: batchNumber,
       readyDate: slotResult.plantReadyDate,
       readyDays: slotResult.plantReadyDays ?? plantReadyDays,
       ladies: laboursLadies,
       gents: laboursGents,
     });
+    if (pendingReceive && truckQty > 0) {
+      scheduleAdminReadyPlantsWhatsApp({
+        vehicle: true,
+        plant: plant.name,
+        variety: subtype.name,
+        plants: truckQty,
+        shed: truckShed,
+        batch: batchNumber,
+        readyDate: slotResult.plantReadyDate,
+        ladies: laboursLadies,
+        gents: laboursGents,
+      });
+    }
 
     setImmediate(() => {
       import("./sowingCardsLite.controller.js")
@@ -1340,6 +1398,7 @@ export const submitReadyPlantsSow = async (req, res) => {
         requestId: request._id,
         requestNumber: request.requestNumber,
         plantsSowed,
+        plantsReceived,
         excessOnly: true,
         batchNumber,
         pendingReceive: Boolean(pendingReceive),
@@ -1368,8 +1427,8 @@ export const submitReadyPlantsSow = async (req, res) => {
 
 /**
  * POST /sowing/ready-plants-receive
- * Truck arrival: stamp batch number, received qty, ladies on a not-received
- * ready-plants sowing batch and flip readyPlantsReceived=true.
+ * One truck on a pending ready-plants sowing. Adds to plantsReceived.
+ * The order size stays, and the row stays pending until Received complete.
  */
 export const submitReadyPlantsReceive = async (req, res) => {
   try {
@@ -1377,18 +1436,14 @@ export const submitReadyPlantsReceive = async (req, res) => {
       req.body.requestId && mongoose.Types.ObjectId.isValid(req.body.requestId)
         ? String(req.body.requestId)
         : null;
-    const slotId =
-      req.body.slotId && mongoose.Types.ObjectId.isValid(req.body.slotId)
-        ? String(req.body.slotId)
-        : null;
     const batchId =
       req.body.batchId && mongoose.Types.ObjectId.isValid(req.body.batchId)
         ? String(req.body.batchId)
         : null;
-    if (!requestId && !(slotId && batchId)) {
+    if (!requestId && !batchId) {
       return res.status(400).json({
         success: false,
-        message: "requestId or (slotId + batchId) required",
+        message: "requestId or batchId required",
       });
     }
 
@@ -1427,380 +1482,116 @@ export const submitReadyPlantsReceive = async (req, res) => {
       });
     }
 
-    // Optional ready-date override (no plantReadyDays input — dates only).
-    const readyDateHintEarly = String(
-      req.body.readyDate || req.body.plantReadyDate || ""
+    const entry = await findReadyPlantsEntry({ requestId, batchId });
+    const added = await addReadyPlantsTruck({
+      entry,
+      plants,
+      shedName,
+      batchNumber,
+      ladies: laboursLadies,
+      gents: laboursGents,
+      by: req.user?._id || null,
+    });
+    if (added.status !== 200) {
+      return res.status(added.status).json(added.body);
+    }
+
+    const request = await SowingRequest.findById(entry.sowingRequestId || requestId);
+    if (request) {
+      pushEvent(request, {
+        type: "READY_PLANTS_TRUCK",
+        by: req.user?._id || null,
+        quantity: plants,
+        unit: "plants",
+        message: `Truck ${batchNumber}: ${plants} plants · received ${added.plantsReceived} of ${added.plantsSowed}`,
+        meta: {
+          readyPlantsReceived: false,
+          batchNumber,
+          plantsReceived: added.plantsReceived,
+          shedName,
+          laboursLadies,
+          laboursGents,
+        },
+      });
+      await request.save();
+    }
+
+    scheduleAdminReadyPlantsWhatsApp({
+      vehicle: true,
+      plant: request?.plantName || entry.plantName,
+      variety: request?.subtypeName || entry.subtypeName,
+      plants,
+      shed: shedName,
+      batch: batchNumber,
+      readyDate: entry.plantReadyDate,
+      ladies: laboursLadies,
+      gents: laboursGents,
+    });
+
+    setImmediate(() => {
+      import("./sowingCardsLite.controller.js")
+        .then((m) => m.bustTodaySowingCardsLiteCache?.())
+        .catch(() => {});
+    });
+
+    return res.status(200).json(added.body);
+  } catch (error) {
+    console.error("submitReadyPlantsReceive:", error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Failed to receive ready plants",
+      error: error.message,
+    });
+  }
+};
+
+/**
+ * POST /sowing/ready-plants-receive-complete
+ * Pending ready-plants only. Flips received. plantsSowed stays the order size.
+ */
+export const submitReadyPlantsReceiveComplete = async (req, res) => {
+  try {
+    const requestId =
+      req.body.requestId && mongoose.Types.ObjectId.isValid(req.body.requestId)
+        ? String(req.body.requestId)
+        : null;
+    const batchId =
+      req.body.batchId && mongoose.Types.ObjectId.isValid(req.body.batchId)
+        ? String(req.body.batchId)
+        : null;
+    if (!requestId && !batchId) {
+      return res.status(400).json({
+        success: false,
+        message: "requestId or batchId required",
+      });
+    }
+
+    const shedName = String(
+      req.body.shedName || req.body.pollyhouse || req.body.shed || ""
     ).trim();
-    const readyDateParsedEarly = parseLocalDate(readyDateHintEarly);
-
-    let slotDoc = null;
-    let stIdx = -1;
-    let slIdx = -1;
-    let batchIdx = -1;
-    let batch = null;
-
-    if (slotId && batchId) {
-      slotDoc = await PlantSlot.findOne({ "subtypeSlots.slots._id": slotId });
-      if (!slotDoc) {
-        return res.status(404).json({ success: false, message: "Slot not found" });
-      }
-      for (let i = 0; i < (slotDoc.subtypeSlots || []).length; i++) {
-        const st = slotDoc.subtypeSlots[i];
-        for (let j = 0; j < (st.slots || []).length; j++) {
-          if (String(st.slots[j]._id) !== slotId) continue;
-          const batches = st.slots[j].sowingBatches || [];
-          const bi = batches.findIndex((b) => String(b._id) === batchId);
-          if (bi >= 0) {
-            stIdx = i;
-            slIdx = j;
-            batchIdx = bi;
-            batch = batches[bi];
-          }
-        }
-      }
-    } else {
-      const rows = await findSowBatchForRequest(requestId);
-      const row =
-        (rows || []).find((r) => r.batch && r.batch.readyPlantsReceived === false) ||
-        (rows || [])[0];
-      if (!row?.batch || !row.slotId) {
-        const requestDoc = await SowingRequest.findById(requestId);
-        const received = requestDoc
-          ? await receiveReadyPlantsOnEntry({
-              request: requestDoc,
-              plants,
-              shedName,
-              batchNumber,
-              readyDate: readyDateHintEarly,
-            })
-          : null;
-        if (!received) {
-          return res.status(404).json({
-            success: false,
-            message: "Sowing batch not found for this request",
-          });
-        }
-        if (received.status !== 200) {
-          return res.status(received.status).json(received.body);
-        }
-        requestDoc.sowedQuantity = received.plants;
-        requestDoc.laboursLadies = laboursLadies;
-        requestDoc.laboursGents = laboursGents;
-        requestDoc.shedName = shedName;
-        requestDoc.completionNotes = `Ready plants received · batch ${batchNumber} · ${received.plants} plants · shed ${shedName} · ready ${received.plantReadyDate}`;
-        pushEvent(requestDoc, {
-          type: "SOW_COMPLETED",
-          by: req.user?._id || null,
-          quantity: received.plants,
-          unit: "plants",
-          message: `Ready plants received · batch ${batchNumber}: ${received.plants} plants · shed ${shedName} · ready ${received.plantReadyDate}`,
-          meta: {
-            readyPlantsReceived: true,
-            batchNumber,
-            entryId: received.body.data.entryId,
-            laboursLadies,
-            laboursGents,
-            shedName,
-            sowDate: received.sowingDate,
-            plantReadyDate: received.plantReadyDate,
-          },
-        });
-        await requestDoc.save();
-        scheduleAdminReadyPlantsWhatsApp({
-          vehicle: true,
-          plant: requestDoc.plantName,
-          variety: requestDoc.subtypeName,
-          plants: received.plants,
-          shed: shedName,
-          batch: batchNumber,
-          readyDate: received.plantReadyDate,
-          readyDays: received.readyDays,
-          ladies: laboursLadies,
-          gents: laboursGents,
-        });
-        setImmediate(() => {
-          import("./sowingCardsLite.controller.js")
-            .then((m) => m.bustTodaySowingCardsLiteCache?.())
-            .catch(() => {});
-        });
-        return res.status(200).json(received.body);
-      }
-      slotDoc = await PlantSlot.findById(row._id);
-      if (!slotDoc) {
-        slotDoc = await PlantSlot.findOne({
-          "subtypeSlots.slots._id": row.slotId,
-        });
-      }
-      if (!slotDoc) {
-        return res.status(404).json({ success: false, message: "Slot not found" });
-      }
-      const wantSlot = String(row.slotId);
-      const wantBatch = String(row.batch._id);
-      for (let i = 0; i < (slotDoc.subtypeSlots || []).length; i++) {
-        const st = slotDoc.subtypeSlots[i];
-        for (let j = 0; j < (st.slots || []).length; j++) {
-          if (String(st.slots[j]._id) !== wantSlot) continue;
-          const batches = st.slots[j].sowingBatches || [];
-          const bi = batches.findIndex((b) => String(b._id) === wantBatch);
-          if (bi >= 0) {
-            stIdx = i;
-            slIdx = j;
-            batchIdx = bi;
-            batch = batches[bi];
-          }
-        }
-      }
+    const entry = await findReadyPlantsEntry({ requestId, batchId });
+    const done = await completeReadyPlantsEntry({ entry, shedName });
+    if (done.status !== 200) {
+      return res.status(done.status).json(done.body);
     }
 
-    if (!batch || stIdx < 0 || slIdx < 0 || batchIdx < 0) {
-      return res.status(404).json({ success: false, message: "Batch not found on slot" });
-    }
-    if (batch.readyPlantsReceived !== false) {
-      return res.status(400).json({
-        success: false,
-        message: "This entry is already received",
+    const request = await SowingRequest.findById(entry.sowingRequestId || requestId);
+    if (request) {
+      request.shedName = done.shedName;
+      pushEvent(request, {
+        type: "READY_PLANTS_RECEIVED",
+        by: req.user?._id || null,
+        quantity: done.plantsSowed,
+        unit: "plants",
+        message: `Received complete · order ${done.plantsSowed} · trucks ${done.plantsReceived} · shed ${done.shedName}`,
+        meta: {
+          readyPlantsReceived: true,
+          plantsReceived: done.plantsReceived,
+          plantsSowed: done.plantsSowed,
+          shedName: done.shedName,
+        },
       });
-    }
-
-    // Keep order/sow date from the pending entry; ready date may change on receive.
-    const orderSowAt =
-      parseLocalDate(batch.sowingDate) ||
-      (batch.sowedAt ? new Date(batch.sowedAt) : null) ||
-      istTodayNoon();
-    const readyAt =
-      readyDateParsedEarly ||
-      parseLocalDate(batch.plantReadyDate) ||
-      orderSowAt;
-    const s0 = new Date(orderSowAt);
-    s0.setHours(0, 0, 0, 0);
-    const r0 = new Date(readyAt);
-    r0.setHours(0, 0, 0, 0);
-    if (r0.getTime() < s0.getTime()) {
-      return res.status(400).json({
-        success: false,
-        message: "readyDate cannot be before order/sow date",
-      });
-    }
-    const readyDays = Math.round((r0.getTime() - s0.getTime()) / 86400000);
-    const sowingDateStr = fmtDDMMYYYY(orderSowAt);
-    const plantReadyDateStr = fmtDDMMYYYY(readyAt);
-
-    // If ready date moved to another calendar window, reslot first.
-    const prevReadyStr = String(batch.plantReadyDate || "");
-    const reqOidForMove = batch.sowingRequestId || requestId;
-    if (
-      plantReadyDateStr !== prevReadyStr &&
-      reqOidForMove &&
-      mongoose.Types.ObjectId.isValid(String(reqOidForMove))
-    ) {
-      const curSlotId = String(slotDoc.subtypeSlots[stIdx].slots[slIdx]._id);
-      const requestForMove = await SowingRequest.findById(reqOidForMove);
-      const plantForSlot = requestForMove?.plantId || slotDoc.plantId;
-      const subtypeForSlot =
-        requestForMove?.subtypeId ||
-        slotDoc.subtypeSlots?.[stIdx]?.subtypeId;
-      const target = await findSlotByPlantReadyDate(
-        plantForSlot,
-        subtypeForSlot,
-        plantReadyDateStr
-      );
-      if (
-        requestForMove &&
-        target?.slotId &&
-        String(target.slotId) !== curSlotId
-      ) {
-        await editSowEntryOnSlots(requestForMove, {
-          by: req.user?._id || null,
-          sowDate: sowingDateStr,
-          plantReadyDate: plantReadyDateStr,
-          plantsSowed: plants,
-          reason: "READY_PLANTS_RECEIVE_READY_DATE",
-        });
-        await requestForMove.save();
-        // Reload batch on the new slot.
-        const rows = await findSowBatchForRequest(reqOidForMove);
-        const row = (rows || [])[0];
-        if (!row?.batch || !row.slotId) {
-          return res.status(404).json({
-            success: false,
-            message: "Batch not found after ready-date move",
-          });
-        }
-        slotDoc = await PlantSlot.findOne({
-          "subtypeSlots.slots._id": row.slotId,
-        });
-        if (!slotDoc) {
-          return res.status(404).json({
-            success: false,
-            message: "Slot not found after ready-date move",
-          });
-        }
-        stIdx = -1;
-        slIdx = -1;
-        batchIdx = -1;
-        batch = null;
-        const wantSlot = String(row.slotId);
-        const wantBatch = String(row.batch._id);
-        for (let i = 0; i < (slotDoc.subtypeSlots || []).length; i++) {
-          const st = slotDoc.subtypeSlots[i];
-          for (let j = 0; j < (st.slots || []).length; j++) {
-            if (String(st.slots[j]._id) !== wantSlot) continue;
-            const batches = st.slots[j].sowingBatches || [];
-            const bi = batches.findIndex((b) => String(b._id) === wantBatch);
-            if (bi >= 0) {
-              stIdx = i;
-              slIdx = j;
-              batchIdx = bi;
-              batch = batches[bi];
-            }
-          }
-        }
-        if (!batch) {
-          return res.status(404).json({
-            success: false,
-            message: "Batch not found after ready-date move",
-          });
-        }
-      } else if (requestForMove && plantReadyDateStr !== prevReadyStr) {
-        // Same slot window — still stamp new ready date / days on the request path below.
-        batch.plantReadyDate = plantReadyDateStr;
-        batch.plantReadyDays = readyDays;
-      }
-    }
-
-    // Recompute deltas after possible reslot (batch qty may already match plants).
-    const prevPlants2 = Math.max(0, Math.floor(Number(batch.plantsSowed) || 0));
-    const prevAvail2 = Math.max(
-      0,
-      Math.floor(Number(batch.availablePlantsApplied) || 0)
-    );
-    const prevActual2 = Math.max(
-      0,
-      Math.floor(Number(batch.actualPlantsApplied) || 0)
-    );
-    const prevMort2 = Math.max(
-      0,
-      Math.floor(Number(batch.expectedMortalityApplied) || 0)
-    );
-
-    // Ready plants: full qty is saleable excess — no expected mortality.
-    const impact = sowQtySlotImpact(plants, { isExcess: true, mortalityPct: 0 });
-    const deltaAvail = impact.availablePlants - prevAvail2;
-    const deltaActual = impact.actualPlants - prevActual2;
-    const deltaMort = impact.expectedMortality - prevMort2;
-    const deltaPlants = plants - prevPlants2;
-
-    batch.batchNumber = batchNumber;
-    batch.plantsSowed = plants;
-    batch.excessPlants = plants;
-    batch.shownExcess = plants;
-    batch.orderCoveredPlants = 0;
-    batch.availablePlantsApplied = impact.availablePlants;
-    batch.actualPlantsApplied = impact.actualPlants;
-    batch.expectedMortalityApplied = impact.expectedMortality;
-    batch.mortalityPct = 0;
-    batch.noMortalityReserve = true;
-    batch.sowingBufferPct = 0;
-    batch.bufferPlants = 0;
-    batch.laboursLadies = laboursLadies;
-    batch.laboursGents = laboursGents;
-    batch.readyPlantsReceived = true;
-    batch.readyPlantsReceivedAt = new Date();
-    // Keep order sow date; ready date is the excess day (editable on receive).
-    batch.sowedAt = orderSowAt;
-    batch.sowingDate = sowingDateStr;
-    batch.plantReadyDays = readyDays;
-    batch.plantReadyDate = plantReadyDateStr;
-    batch.shedName = shedName;
-
-    const slot = slotDoc.subtypeSlots[stIdx].slots[slIdx];
-    if (deltaPlants !== 0) {
-      slot.plantsSowed = Math.max(0, (Number(slot.plantsSowed) || 0) + deltaPlants);
-      slot.totalPlants = Math.max(0, (Number(slot.totalPlants) || 0) + deltaPlants);
-    }
-    if (deltaActual !== 0) {
-      slot.actualPlants = Math.max(0, (Number(slot.actualPlants) || 0) + deltaActual);
-    }
-    if (deltaMort !== 0) {
-      slot.expectedMortality = Math.max(
-        0,
-        (Number(slot.expectedMortality) || 0) + deltaMort
-      );
-    }
-    if (deltaAvail !== 0) {
-      slot.availablePlants = Math.max(
-        0,
-        (Number(slot.availablePlants) || 0) + deltaAvail
-      );
-      if (slot.excessiveSowing && typeof slot.excessiveSowing === "object") {
-        slot.excessiveSowing.plants = Math.max(
-          0,
-          (Number(slot.excessiveSowing.plants) || 0) + deltaAvail
-        );
-      }
-    }
-    slot.sowingDate = sowingDateStr;
-    slot.plantReadyDate = plantReadyDateStr;
-    slot.plantReadyDays = readyDays;
-
-    slotDoc.markModified("subtypeSlots");
-    await slotDoc.save();
-
-    await upsertSowingEntryFromBatch(batch, String(slot._id));
-    const arrived = sellablePlantsOf(batch);
-    await SowingEntry.updateOne(
-      {
-        sourceBatchId: batch._id,
-        $or: [
-          { dispatchedPlants: { $exists: false } },
-          { dispatchedPlants: { $lte: 0 } },
-        ],
-      },
-      { $set: { remainingPlants: arrived, readyPlantsReceived: true, readyPlants: true, shedName, batchNumber } }
-    );
-
-    const reqOid = batch.sowingRequestId || requestId;
-    if (reqOid && mongoose.Types.ObjectId.isValid(String(reqOid))) {
-      const request = await SowingRequest.findById(reqOid);
-      if (request) {
-        request.sowedQuantity = plants;
-        request.laboursLadies = laboursLadies;
-        request.laboursGents = laboursGents;
-        request.shedName = shedName;
-        request.sowingCompletedDate = orderSowAt;
-        request.completionNotes = `Ready plants received · batch ${batchNumber} · ${plants} plants · shed ${shedName} · ready ${plantReadyDateStr}`;
-        pushEvent(request, {
-          type: "SOW_COMPLETED",
-          by: req.user?._id || null,
-          quantity: plants,
-          unit: "plants",
-          message: `Ready plants received · batch ${batchNumber}: ${plants} plants · shed ${shedName} · ready ${plantReadyDateStr}`,
-          meta: {
-            readyPlantsReceived: true,
-            batchNumber,
-            batchId: String(batch._id),
-            slotId: String(slot._id),
-            laboursLadies,
-            laboursGents,
-            shedName,
-            sowDate: sowingDateStr,
-            plantReadyDate: plantReadyDateStr,
-          },
-        });
-        await request.save();
-        scheduleAdminReadyPlantsWhatsApp({
-          vehicle: true,
-          plant: request.plantName,
-          variety: request.subtypeName,
-          plants,
-          shed: shedName,
-          batch: batchNumber,
-          readyDate: plantReadyDateStr,
-          readyDays,
-          ladies: laboursLadies,
-          gents: laboursGents,
-        });
-      }
+      await request.save();
     }
 
     setImmediate(() => {
@@ -1809,28 +1600,12 @@ export const submitReadyPlantsReceive = async (req, res) => {
         .catch(() => {});
     });
 
-    return res.status(200).json({
-      success: true,
-      message: "Ready plants received",
-      data: {
-        batchId: String(batch._id),
-        slotId: String(slot._id),
-        batchNumber,
-        plants,
-        readyPlantsReceived: true,
-        laboursLadies,
-        laboursGents,
-        shedName,
-        sowingDate: sowingDateStr,
-        plantReadyDays: readyDays,
-        plantReadyDate: plantReadyDateStr,
-      },
-    });
+    return res.status(200).json(done.body);
   } catch (error) {
-    console.error("submitReadyPlantsReceive:", error);
+    console.error("submitReadyPlantsReceiveComplete:", error);
     return res.status(500).json({
       success: false,
-      message: error.message || "Failed to receive ready plants",
+      message: error.message || "Failed to complete ready plants receive",
       error: error.message,
     });
   }
