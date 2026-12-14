@@ -24,13 +24,88 @@ import {
   saveInboundCursor,
   useMongoAuthState,
 } from "./mongoAuthState.js";
-/** Group JIDs whose messages we decrypt & route (sowing group + approved load groups). */
+/** Discovered Mission 100% Booking group JID(s) — filled after connect via group list. */
+const discoveredVisitGroupJids = new Set();
+/** Discovered Booking-* / Mission groups for order + visit decrypt allowlist. */
+const discoveredBookingGroupJids = new Set();
+
+/** Only this WhatsApp group is used for sales farmer-visit captions. */
+export function isMissionBookingVisitGroupSubject(subject = "") {
+  return /mission\s*100\s*%?\s*booking/i.test(String(subject || ""));
+}
+
+/** Booking / Mission groups that may carry farmer orders (not Hardening/Sowing). */
+export function isBookingOrderGroupSubject(subject = "") {
+  const s = String(subject || "").trim();
+  if (!s) return false;
+  if (/hardening|sowing/i.test(s) && !/booking/i.test(s)) return false;
+  if (isMissionBookingVisitGroupSubject(s)) return true;
+  return /\bbookings?\b/i.test(s);
+}
+
+/** Group JIDs whose messages we decrypt & route (sowing / load / Mission / Booking groups). */
 function allowedGroupJids() {
-  return [process.env.WHATSAPP_ALLOWED_GROUP_JIDS, process.env.WHATSAPP_SOWING_GROUP_JID]
-    .join(",")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  return [
+    ...new Set(
+      [
+        process.env.WHATSAPP_ALLOWED_GROUP_JIDS,
+        process.env.WHATSAPP_SOWING_GROUP_JID,
+        process.env.WHATSAPP_LOAD_GROUP_JIDS,
+        process.env.WHATSAPP_FARMER_VISIT_GROUP_JIDS,
+        process.env.WHATSAPP_BOOKING_ORDER_GROUP_JIDS,
+        ...discoveredVisitGroupJids,
+        ...discoveredBookingGroupJids,
+      ]
+        .join(",")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    ),
+  ];
+}
+
+async function refreshMissionVisitGroupAllowlist(socket) {
+  if (!socket?.groupFetchAllParticipating) return [];
+  try {
+    const groups = await socket.groupFetchAllParticipating();
+    const found = [];
+    const bookingFound = [];
+    for (const g of Object.values(groups || {})) {
+      const id = String(g.id || "").trim();
+      if (!id) continue;
+      const subject = g.subject || "";
+      if (isMissionBookingVisitGroupSubject(subject)) {
+        discoveredVisitGroupJids.add(id);
+        discoveredBookingGroupJids.add(id);
+        found.push({ id, subject, size: Number(g.size ?? g.participants?.length ?? 0) });
+      } else if (isBookingOrderGroupSubject(subject)) {
+        discoveredBookingGroupJids.add(id);
+        bookingFound.push({ id, subject, size: Number(g.size ?? g.participants?.length ?? 0) });
+      }
+    }
+    if (found.length) {
+      for (const row of found) {
+        console.log(`📍 [WhatsApp] Farmer-visit group locked: "${row.subject}" (${row.id}) size=${row.size}`);
+      }
+    } else {
+      console.warn(
+        '[WhatsApp] Mission 100% Booking For season not found — add +' +
+          (state.linkedPhone || "linked number") +
+          " to that group"
+      );
+    }
+    if (bookingFound.length) {
+      console.log(
+        `📍 [WhatsApp] Booking order groups allowlisted: ${bookingFound.length} (${bookingFound
+          .map((r) => r.subject)
+          .join(", ")})`
+      );
+    }
+    return found;
+  } catch (err) {
+    console.warn("[WhatsApp] Could not refresh Mission visit group:", err?.message || err);
+    return [];
+  }
 }
 
 import {
@@ -270,8 +345,10 @@ async function openSocket() {
     logger,
     browser: Browsers.macOS(getWhatsAppDeviceName()),
     markOnlineOnConnect: false,
-    syncFullHistory: false,
-    // Groups are decrypted only when allowlisted (sowing / approved load groups); others stay ignored.
+    // Pull recent WhatsApp history so past farmer-visit captions can be backfilled.
+    syncFullHistory: process.env.WHATSAPP_SYNC_HISTORY !== "false",
+    shouldSyncHistoryMessage: () => process.env.WHATSAPP_SYNC_HISTORY !== "false",
+    // Groups are decrypted only when allowlisted (sowing / load / farmer-visit groups).
     shouldIgnoreJid: (jid) =>
       isJidBroadcast(jid) ||
       isJidNewsletter(jid) ||
@@ -314,9 +391,22 @@ async function openSocket() {
       setStatus("connected");
       setReady(true);
       console.log(`🟢 [WhatsApp] Connected as +${state.linkedPhone || "?"}`);
+      void refreshMissionVisitGroupAllowlist(socket);
     } else if (connection === "close") {
       void onConnectionClosed(lastDisconnect);
     }
+  });
+
+  socket.ev.on("messaging-history.set", ({ messages, isLatest, syncType, progress }) => {
+    if (socket !== sock) return;
+    const batch = Array.isArray(messages) ? messages : [];
+    if (!batch.length) return;
+    console.log(
+      `[WhatsApp] History sync batch messages=${batch.length} isLatest=${isLatest} syncType=${syncType ?? "?"} progress=${progress ?? "?"}`
+    );
+    void import("../whatsappFarmerVisitInbound.service.js")
+      .then(({ processFarmerVisitHistoryMessages }) => processFarmerVisitHistoryMessages(batch))
+      .catch((err) => console.error("[WhatsApp] Farmer visit history failed:", err?.message || err));
   });
 
   socket.ev.on("messages.upsert", ({ messages, type }) => {

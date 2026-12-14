@@ -42,12 +42,16 @@ async function routeInbound(raw) {
       { handleWorkOfInboundMessage },
       { handleVillageAttendanceInboundMessage },
       { handleSowingSlipInboundMessage },
+      { handleBookingOrderInboundMessage },
+      { handleFarmerVisitInboundMessage },
     ] = await Promise.all([
       import("../whatsappHardeningLoadInbound.service.js"),
       import("../whatsappLagwadInbound.service.js"),
       import("../whatsappWorkOfInbound.service.js"),
       import("../whatsappVillageAttendanceInbound.service.js"),
       import("../whatsappSowingInbound.service.js"),
+      import("../whatsappBookingOrderInbound.service.js"),
+      import("../whatsappFarmerVisitInbound.service.js"),
     ]);
     const hardening = await handleHardeningLoadInboundMessage(msg).catch(
       logError("Hardening load/return inbound")
@@ -59,6 +63,13 @@ async function routeInbound(raw) {
     if (workOf?.handled) return;
     const att = await handleVillageAttendanceInboundMessage(msg).catch(logError("Village attendance inbound"));
     if (att?.handled) return;
+    // Booking-group farmer orders before visit captions (photo + name/village).
+    const bookingOrder = await handleBookingOrderInboundMessage(msg).catch(
+      logError("Booking order inbound")
+    );
+    if (bookingOrder?.handled) return;
+    const farmerVisit = await handleFarmerVisitInboundMessage(msg).catch(logError("Farmer visit inbound"));
+    if (farmerVisit?.handled) return;
     await handleSowingSlipInboundMessage(msg).catch(logError("Sowing slip inbound"));
     return;
   }

@@ -440,6 +440,8 @@ import whatsappOrderBotRoute from "./routes/whatsappOrderBot.route.js";
 import whatsappAlertRoute from "./routes/whatsappAlert.route.js";
 import gadVillageAttendanceRoute from "./routes/gadVillageAttendance.route.js";
 import whatsappWorkOfRoute from "./routes/whatsappWorkOf.route.js";
+import whatsappFarmerVisitRoute from "./routes/whatsappFarmerVisit.route.js";
+import whatsappOrderPendingRoute from "./routes/whatsappOrderPending.route.js";
 import folioExpenseRoute from "./routes/folioExpense.route.js";
 import whatsappCampaignBridgeRoute from "./routes/whatsappCampaignBridge.route.js";
 import whatsappConnectionRoute from "./routes/whatsappConnection.route.js";
@@ -994,6 +996,8 @@ server.use("/api/v1/finance", authenticateToken, financeRoute);
 server.use("/api/v1/whatsapp-alert", authenticateToken, whatsappAlertRoute);
 server.use("/api/v1/gad-village-attendance", authenticateToken, gadVillageAttendanceRoute);
 server.use("/api/v1/nursery-work-of", authenticateToken, whatsappWorkOfRoute);
+server.use("/api/v1/farmer-visits", authenticateToken, whatsappFarmerVisitRoute);
+server.use("/api/v1/whatsapp-order-pending", authenticateToken, whatsappOrderPendingRoute);
 server.use(
   "/api/v1/folio-expenses",
   authenticateToken,
