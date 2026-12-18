@@ -33,6 +33,19 @@ function phone10FromJid(from) {
   return digits.slice(-10);
 }
 
+/** Group chats put the group id in `msg.from`. The employee is `senderPhone`. */
+export function inboundSenderPhone10(msg) {
+  const chatJid = String(msg?.chatJid || "").trim();
+  const groupPhone = chatJid.endsWith("@g.us") ? phone10FromJid(chatJid) : "";
+  const candidates = [msg?.senderPhone, msg?.author];
+  for (const value of candidates) {
+    const phone = phone10FromJid(value);
+    if (phone && phone !== groupPhone) return phone;
+  }
+  if (!chatJid.endsWith("@g.us")) return phone10FromJid(msg?.from);
+  return "";
+}
+
 function messageTimestampDate(value) {
   if (value == null || value === "") return new Date();
   const raw = typeof value === "object" && typeof value.toNumber === "function" ? value.toNumber() : Number(value);
@@ -108,6 +121,38 @@ async function resolveEmployee(phone10) {
   return user;
 }
 
+/** A visit saved under the group id has no employee. Put it on the real sender. */
+async function reassignVisitEmployee(existing, { phone10, employeeUser, employeeName }) {
+  if (!existing?._id || !phone10) return false;
+  if (existing.employeeUserId && existing.employeePhone10 && existing.employeePhone10 !== phone10) {
+    return false;
+  }
+  if (existing.employeePhone10 === phone10 && existing.employeeName) return false;
+  const name = String(employeeUser?.name || employeeName || existing.employeeName || "").trim();
+  const uniqueKey = buildVisitUniqueKey({
+    visitDate: existing.visitDate,
+    employeePhone10: phone10,
+    farmerName: existing.farmerName,
+    villageName: existing.villageName,
+  });
+  if (uniqueKey !== existing.uniqueKey) {
+    const clash = await WhatsAppFarmerVisit.findOne({ uniqueKey }).select("_id").lean();
+    if (clash && String(clash._id) !== String(existing._id)) return false;
+  }
+  await WhatsAppFarmerVisit.updateOne(
+    { _id: existing._id },
+    {
+      $set: {
+        employeePhone10: phone10,
+        employeeUserId: employeeUser?._id || existing.employeeUserId || null,
+        employeeName: name,
+        uniqueKey,
+      },
+    }
+  );
+  return true;
+}
+
 export async function recordFarmerVisitFromParsed({
   parsed,
   visitDate = todayIstYmd(),
@@ -119,10 +164,12 @@ export async function recordFarmerVisitFromParsed({
   groupSubject = "",
   source = "whatsapp",
   rawMessage = "",
+  employeeName = "",
 }) {
   const phone10 = String(employeePhone10 || "").replace(/\D/g, "").slice(-10);
   if (!phone10) throw new Error("employee phone required");
   if (!parsed?.farmerName) throw new Error("farmer name required");
+  const displayName = String(employeeUser?.name || employeeName || "").trim();
 
   const uniqueKey = buildVisitUniqueKey({
     visitDate,
@@ -138,7 +185,14 @@ export async function recordFarmerVisitFromParsed({
 
   if (whatsappMessageId) {
     const byMsg = await WhatsAppFarmerVisit.findOne({ whatsappMessageId }).lean();
-    if (byMsg) return { created: false, duplicate: true, visit: byMsg };
+    if (byMsg) {
+      const reassigned = await reassignVisitEmployee(byMsg, {
+        phone10,
+        employeeUser,
+        employeeName: displayName,
+      });
+      return { created: false, duplicate: !reassigned, reassigned, visit: byMsg };
+    }
   }
 
   const visit = await WhatsAppFarmerVisit.create({
@@ -149,7 +203,7 @@ export async function recordFarmerVisitFromParsed({
     dealerName: parsed.dealerName || "",
     uniqueKey,
     employeeUserId: employeeUser?._id || null,
-    employeeName: employeeUser?.name || "",
+    employeeName: displayName,
     employeePhone10: phone10,
     hasPhoto: Boolean(hasPhoto),
     caption: parsed.caption || rawMessage || "",
@@ -193,8 +247,9 @@ export async function handleFarmerVisitInboundMessage(msg) {
   const msgId = String(msg.id?._serialized || msg.id?.id || msg.id || "").trim();
   if (msgId && seenMessageIds.has(msgId)) return { handled: true, reason: "duplicate" };
 
-  const phone10 = phone10FromJid(msg.from);
+  const phone10 = inboundSenderPhone10(msg);
   if (!phone10) return { handled: false, reason: "no_sender_phone" };
+  const pushName = String(msg._data?.notifyName || msg._data?.pushname || "").trim();
 
   const parsedList = parseFarmerVisitCaptions(caption).filter((row) => row.ok && row.farmerName);
   if (!parsedList.length) return { handled: false, reason: "parse_failed" };
@@ -213,6 +268,7 @@ export async function handleFarmerVisitInboundMessage(msg) {
         visitDate,
         employeePhone10: phone10,
         employeeUser: employee,
+        employeeName: pushName,
         hasPhoto: hasMedia,
         // Only first farmer keeps the WhatsApp message id (unique sparse index).
         whatsappMessageId: i === 0 ? msgId : "",
@@ -280,6 +336,20 @@ export async function handleFarmerVisitInboundMessage(msg) {
  * Backfill from WhatsApp history-sync / on-demand history batches.
  * Quietly saves visits (no group replies) for every past photo caption that looks like a farmer meet.
  */
+async function phoneFromHistoryMessage(waMessage) {
+  const direct = senderPhone10FromHistoryMessage(waMessage);
+  if (direct) return direct;
+  const lid = String(waMessage?.key?.participant || "");
+  if (!lid || !isLidUser(lid)) return "";
+  try {
+    const { getActiveSocket } = await import("./whatsapp/connection.js");
+    const pn = await getActiveSocket()?.signalRepository?.lidMapping?.getPNForLID(lid);
+    return phone10FromJid(pn);
+  } catch {
+    return "";
+  }
+}
+
 export async function processFarmerVisitHistoryMessages(messages = [], { groupSubjects = {} } = {}) {
   const allowed = new Set(visitGroupJids());
   let scanned = 0;
@@ -321,7 +391,7 @@ export async function processFarmerVisitHistoryMessages(messages = [], { groupSu
         continue;
       }
 
-      const phone10 = senderPhone10FromHistoryMessage(waMessage);
+      const phone10 = await phoneFromHistoryMessage(waMessage);
       if (!phone10) {
         skipped += 1;
         continue;
@@ -332,6 +402,7 @@ export async function processFarmerVisitHistoryMessages(messages = [], { groupSu
       const visitDate = todayIstYmd(when);
       const employee = await resolveEmployee(phone10);
       const msgId = String(waMessage?.key?.id || "").trim();
+      const pushName = String(waMessage?.pushName || "").trim();
 
       for (let i = 0; i < parsedList.length; i += 1) {
         const result = await recordFarmerVisitFromParsed({
@@ -339,6 +410,7 @@ export async function processFarmerVisitHistoryMessages(messages = [], { groupSu
           visitDate,
           employeePhone10: phone10,
           employeeUser: employee,
+          employeeName: pushName,
           hasPhoto: hasMedia,
           whatsappMessageId: i === 0 ? msgId : "",
           groupJid: chatJid,

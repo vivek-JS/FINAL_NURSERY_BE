@@ -34,6 +34,11 @@ function extractText(content, type) {
   );
 }
 
+function phone10(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : "";
+}
+
 async function resolvePhoneJid(key, socket) {
   const remote = key.remoteJid || "";
   if (!isLidUser(remote)) return jidNormalizedUser(remote);
@@ -46,6 +51,32 @@ async function resolvePhoneJid(key, socket) {
     /* fall through to LID */
   }
   return remote;
+}
+
+/** Group sender's phone. WhatsApp often sends a LID in `participant` and the number in `participantAlt`. */
+async function resolveGroupSender(key, socket) {
+  const candidates = [key.participantAlt, key.participantPn, key.senderPn, key.participant];
+  for (const value of candidates) {
+    const jid = String(value || "");
+    if (!jid || isLidUser(jid) || jid.endsWith("@g.us") || jid.endsWith("@broadcast")) continue;
+    const normalized = jidNormalizedUser(jid) || jid;
+    const senderPhone = phone10(normalized);
+    if (senderPhone) return { author: normalized, senderPhone };
+  }
+  const lid = String(key.participant || "");
+  if (lid && isLidUser(lid)) {
+    try {
+      const pn = await socket?.signalRepository?.lidMapping?.getPNForLID(lid);
+      if (pn && !isLidUser(pn)) {
+        const normalized = jidNormalizedUser(pn) || pn;
+        const senderPhone = phone10(normalized);
+        if (senderPhone) return { author: normalized, senderPhone };
+      }
+    } catch {
+      /* keep the LID */
+    }
+  }
+  return { author: lid, senderPhone: "" };
 }
 
 function messageTimestampDate(value) {
@@ -69,6 +100,9 @@ export async function toInboundMessage(raw, { socket, sendText }) {
   const from = await resolvePhoneJid(key, socket);
   const user = jidDecode(from)?.user || "";
   const pushName = raw?.pushName || "";
+  const sender = String(chatJid).endsWith("@g.us")
+    ? await resolveGroupSender(key, socket)
+    : { author: from, senderPhone: isLidUser(from) ? "" : phone10(user || from) };
 
   const ctx =
     (type && content?.[type]?.contextInfo) ||
@@ -82,6 +116,8 @@ export async function toInboundMessage(raw, { socket, sendText }) {
     id: { id: key.id, _serialized: key.id },
     from,
     chatJid,
+    author: sender.author,
+    senderPhone: sender.senderPhone,
     body: extractText(content, type),
     fromMe: Boolean(key.fromMe),
     isStatus: isJidStatusBroadcast(chatJid),

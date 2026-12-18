@@ -7,14 +7,21 @@ import Farmer from "../models/farmer.model.js";
 import Order from "../models/order.model.js";
 import WhatsAppOrderPending from "../models/whatsappOrderPending.model.js";
 import { todayIstYmd } from "./farmerVisitSummary.service.js";
+import { inboundSenderPhone10 } from "./whatsappFarmerVisitInbound.service.js";
+import { extractUpiReceiptFromBuffer } from "../controllers/ocr.controller.js";
+import { uploadImageToLocalStorage } from "../utils/localStorageUtils.js";
+import { addPaymentsToOrder } from "./orderPayment.service.js";
 import {
   draftFromParsed,
   isBookingOrderGroupSubject,
   isSystemGeneratedWhatsAppMessage,
+  isPlaceableBookingDraft,
   looksLikeBookingOrderMessage,
   mergeOrderFollowUp,
+  mergeSlipPayment,
   orderParseConfidence,
   parseWhatsAppOrder,
+  paymentFieldsFromUpiOcr,
 } from "./bookingWhatsappOrderParser.service.js";
 
 const seenMessageIds = new Set();
@@ -294,12 +301,138 @@ async function openThreadPending(threadKey) {
   }).sort({ updatedAt: -1 });
 }
 
-async function pendingByQuotedId(quotedId) {
+/** Quote-reply can land on a pending slip or on one already placed in ERP. */
+async function slipByQuotedId(quotedId) {
   if (!quotedId) return null;
   return WhatsAppOrderPending.findOne({
-    status: "pending",
+    status: { $in: ["pending", "placed"] },
     $or: [{ whatsappMessageId: quotedId }, { messageIds: quotedId }],
   });
+}
+
+function inr(amount) {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return "";
+  return `₹${n.toLocaleString("en-IN")}`;
+}
+
+async function replySlip(msg, text) {
+  try {
+    await msg.reply?.(text);
+  } catch (err) {
+    console.warn("[WhatsAppOrderPending] slip reply failed:", err?.message || err);
+  }
+}
+
+function phone10(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : "";
+}
+
+/** A typed order for a different farmer must not inherit the quoted order's payment. */
+function captionIsDifferentFarmer(captionPhone, existingPhone) {
+  const next = phone10(captionPhone);
+  const prev = phone10(existingPhone);
+  return Boolean(next && prev && next !== prev);
+}
+
+/**
+ * Google Pay / PhonePe screenshot. `ok` is false when the image is not that slip,
+ * so a farmer photo can still fall through to the visit handler.
+ */
+async function readPaySlipImage(msg) {
+  let media = null;
+  try {
+    media = await msg.downloadMedia();
+  } catch (err) {
+    console.warn("[WhatsAppOrderPending] slip download failed:", err?.message || err);
+  }
+  if (!media?.buffer?.length) return { ok: false, reason: "download" };
+
+  let ocr;
+  try {
+    ocr = await extractUpiReceiptFromBuffer(media.buffer, media.mimetype || "image/jpeg");
+  } catch (err) {
+    console.warn("[WhatsAppOrderPending] slip OCR failed:", err?.message || err);
+    return { ok: false, reason: "ocr" };
+  }
+
+  const probe = paymentFieldsFromUpiOcr(ocr);
+  if (!probe.slip) return { ok: false, reason: "not_slip" };
+
+  const uploaded = await uploadImageToLocalStorage(media.buffer, "whatsapp-receipts", {
+    mimetype: media.mimetype || "image/jpeg",
+  });
+  const fields = paymentFieldsFromUpiOcr(ocr, { receiptUrl: uploaded?.success ? uploaded.url : "" });
+  return { ok: true, fields };
+}
+
+function orderSlipReply(slip) {
+  if (!slip?.fields?.advance) return "ऑर्डर वाचली. स्लिपवरील रक्कम दिसत नाही.";
+  return slipReplyLines(slip.fields, { withOrder: true }).join("\n");
+}
+
+function slipReplyLines(fields, { withOrder = false, placedCode = null } = {}) {
+  const app = fields.receiptApp || "UPI";
+  const utrBit = fields.utrNumber ? `UTR ${fields.utrNumber}` : "UTR दिसत नाही";
+  if (placedCode != null) {
+    const label = String(placedCode).trim();
+    return [
+      `पेमेंट ऑर्डर${label ? ` #${label}` : ""} मध्ये जोडले`,
+      `${inr(fields.advance)} · ${app}`,
+      utrBit,
+      "पडताळणी बाकी",
+    ];
+  }
+  return [
+    ...(withOrder ? ["ऑर्डर वाचली"] : []),
+    `पेमेंट वाचले ${inr(fields.advance)} · ${app}`,
+    utrBit,
+    "ऑर्डर फॉर्म उघडल्यावर हे पेमेंट भरले जाईल.",
+  ];
+}
+
+/** Payment screenshot onto an order that is already in ERP. */
+async function payPlacedOrder(target, fields, msg, phone10arg) {
+  const app = fields.receiptApp || "UPI";
+  if (!fields.utrNumber) {
+    await replySlip(msg, `रक्कम ${inr(fields.advance)} वाचली. UTR दिसत नाही, पेमेंट जोडले नाही.`);
+    return { handled: true, reason: "slip_no_utr", pendingId: target._id };
+  }
+  const employee = await resolveEmployee(phone10arg);
+  const actorId = employee?._id || target.employeeId;
+  const actor = actorId ? await User.findById(actorId).select("_id name jobTitle role").lean() : null;
+  if (!actor?._id) {
+    await replySlip(msg, `पेमेंट वाचले ${inr(fields.advance)}. स्टाफ नंबर नाही, ऑर्डरमध्ये जोडले नाही.`);
+    return { handled: true, reason: "slip_no_actor", pendingId: target._id };
+  }
+  try {
+    await addPaymentsToOrder(
+      String(target.placedOrderId),
+      [
+        {
+          paidAmount: Number(fields.advance),
+          paymentDate: fields.paymentDate || todayIstYmd(),
+          modeOfPayment: "UPI",
+          transactionId: fields.transactionId || fields.utrNumber,
+          utrNumber: fields.utrNumber,
+          receiptPhoto: fields.receiptPhoto,
+          receiptPayeeName: fields.receiptPayeeName,
+          paymentStatus: "PENDING",
+          isWalletPayment: false,
+          remark: app,
+        },
+      ],
+      actor
+    );
+  } catch (err) {
+    await replySlip(msg, err?.message || "पेमेंट जोडता आले नाही");
+    return { handled: true, reason: "slip_payment_failed", pendingId: target._id };
+  }
+  const order = await Order.findById(target.placedOrderId).select("orderId publicOrderCode").lean();
+  const code = order?.publicOrderCode || order?.orderId || "";
+  await replySlip(msg, slipReplyLines(fields, { placedCode: code }).join("\n"));
+  return { handled: true, reason: "slip_paid", pendingId: target._id };
 }
 
 function appendRaw(doc, { msgId, body, quotedId }) {
@@ -342,9 +475,10 @@ export async function handleBookingOrderInboundMessage(msg) {
   }
 
   const body = String(msg.body || "").trim();
-  if (!body) return { handled: false, reason: "empty" };
+  const isPayImage = msg.type === "image";
+  if (!body && !isPayImage) return { handled: false, reason: "empty" };
   // Ignore ERP/bot confirmations & slips that people forward into booking groups.
-  if (isSystemGeneratedWhatsAppMessage(body)) {
+  if (body && isSystemGeneratedWhatsAppMessage(body)) {
     return { handled: true, reason: "system_generated_ignored" };
   }
 
@@ -362,13 +496,82 @@ export async function handleBookingOrderInboundMessage(msg) {
     }
   }
 
-  const phone10 = phone10FromJid(msg.from);
+  // Group chats put the group JID in msg.from — use senderPhone/author (e.g. 7447766452).
+  const phone10 = inboundSenderPhone10(msg);
   if (!phone10) return { handled: false, reason: "no_sender_phone" };
 
   const threadKey = threadKeyFor(chatJid, phone10);
   const quotedId = String(msg.quotedId || "").trim();
-  let target = quotedId ? await pendingByQuotedId(quotedId) : null;
+  const quotedDoc = quotedId ? await slipByQuotedId(quotedId) : null;
+  let target = quotedDoc?.status === "pending" ? quotedDoc : null;
   if (!target) target = await openThreadPending(threadKey);
+
+  // A full order typed under the screenshot. Short follow-ups ("भाव 12") are not a new order.
+  const standaloneOrder = Boolean(body) && looksLikeBookingOrderMessage(body, { hasOpenThread: false, isReply: false });
+  const captionPhone = standaloneOrder ? parseWhatsAppOrder(body).phone : "";
+  const linked = quotedDoc || target;
+  const newFarmer = captionIsDifferentFarmer(captionPhone, linked?.parsed?.phone);
+
+  let slip = null;
+  if (isPayImage && (linked || standaloneOrder)) {
+    slip = await readPaySlipImage(msg);
+  }
+
+  // Screenshot only, or the same farmer's order retyped: pay the order we already have.
+  if (slip?.ok && linked?.status === "placed" && !newFarmer) {
+    if (!slip.fields.advance) {
+      await replySlip(msg, "रक्कम दिसत नाही. स्पष्ट स्लिप पुन्हा पाठवा.");
+      markSeen(msgId);
+      return { handled: true, reason: "slip_no_amount", pendingId: linked._id };
+    }
+    const saved = draftFromParsed(mergeSlipPayment(linked.parsed, slip.fields));
+    appendRaw(linked, {
+      msgId,
+      body: body || [slip.fields.receiptApp || "UPI", slip.fields.advance, slip.fields.utrNumber].filter(Boolean).join(" · "),
+      quotedId,
+    });
+    linked.parsed = saved;
+    await linked.save();
+    markSeen(msgId);
+    return payPlacedOrder(linked, slip.fields, msg, phone10);
+  }
+
+  // Quoted a known order with a photo that is not a pay slip.
+  if (isPayImage && quotedDoc && !slip?.ok && !standaloneOrder) {
+    const text =
+      slip?.reason === "not_slip"
+        ? "Google Pay किंवा PhonePe स्लिप पाठवा."
+        : "स्लिप वाचता आली नाही. स्पष्ट Google Pay किंवा PhonePe फोटो पुन्हा पाठवा.";
+    await replySlip(msg, text);
+    markSeen(msgId);
+    return { handled: true, reason: slip?.reason || "slip_failed", pendingId: quotedDoc._id };
+  }
+
+  if (slip?.ok && !slip.fields.advance && !standaloneOrder && linked) {
+    await replySlip(msg, "रक्कम दिसत नाही. स्पष्ट स्लिप पुन्हा पाठवा.");
+    markSeen(msgId);
+    return { handled: true, reason: "slip_no_amount", pendingId: linked._id };
+  }
+
+  // Whole message names another farmer: start that order, and keep the payment on it.
+  if (newFarmer) target = null;
+
+  if (isPayImage && !body && !slip?.ok) return { handled: false, reason: "empty" };
+
+  // Screenshot alone on the open order. The typed message, if any, is handled below.
+  if (slip?.ok && !standaloneOrder && target) {
+    const saved = draftFromParsed(mergeSlipPayment(target.parsed, slip.fields));
+    appendRaw(target, {
+      msgId,
+      body: [slip.fields.receiptApp || "UPI", slip.fields.advance, slip.fields.utrNumber].filter(Boolean).join(" · "),
+      quotedId,
+    });
+    target.parsed = saved;
+    await target.save();
+    markSeen(msgId);
+    await replySlip(msg, slipReplyLines(slip.fields).join("\n"));
+    return { handled: true, reason: "slip_saved", pendingId: target._id };
+  }
 
   const hasOpenThread = Boolean(target);
   const isReply = Boolean(quotedId);
@@ -402,7 +605,7 @@ export async function handleBookingOrderInboundMessage(msg) {
         },
         body
       );
-      const draft = draftFromParsed(mergedParsed);
+      const draft = draftFromParsed(slip?.ok ? mergeSlipPayment(mergedParsed, slip.fields) : mergedParsed);
       const confidence = orderParseConfidence(mergedParsed);
       appendRaw(target, { msgId, body, quotedId });
       target.parsed = draft;
@@ -424,11 +627,16 @@ export async function handleBookingOrderInboundMessage(msg) {
       }
       await target.save();
       markSeen(msgId);
+      if (slip?.ok) await replySlip(msg, orderSlipReply(slip));
       return { handled: true, reason: "merged", pendingId: target._id };
     }
 
     const parsed = parseWhatsAppOrder(body);
-    const draft = draftFromParsed(parsed);
+    const draft = draftFromParsed(slip?.ok ? mergeSlipPayment(parsed, slip.fields) : parsed);
+    // Same bar as WhatsApp Order Paste — skip chat / payment gossip without a placeable order.
+    if (!isPlaceableBookingDraft(draft) && !slip?.ok) {
+      return { handled: false, reason: "not_placeable_booking" };
+    }
     const confidence = orderParseConfidence(parsed);
     const dup = await findDuplicateHints(draft);
     const aiHint = await maybeAiHint(parsed, confidence, body);
@@ -458,6 +666,7 @@ export async function handleBookingOrderInboundMessage(msg) {
     });
 
     markSeen(msgId);
+    if (slip?.ok) await replySlip(msg, orderSlipReply(slip));
     return { handled: true, reason: "created", pendingId: doc._id };
   } catch (err) {
     if (err?.code === 11000) {
