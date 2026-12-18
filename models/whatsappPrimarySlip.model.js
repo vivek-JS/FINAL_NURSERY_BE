@@ -24,6 +24,7 @@ const rawSchema = new Schema(
 const whatsappPrimarySlipSchema = new Schema(
   {
     kind: { type: String, enum: ["receive", "lagwad", "dispatch"], required: true },
+    status: { type: String, enum: ["pending", "accepted", "rejected"], default: "accepted" },
     messageIds: { type: [String], default: [] },
     rawMessages: { type: [rawSchema], default: [] },
     groupJid: { type: String, default: "" },
@@ -42,6 +43,7 @@ const whatsappPrimarySlipSchema = new Schema(
 );
 
 whatsappPrimarySlipSchema.index({ messageIds: 1 });
+whatsappPrimarySlipSchema.index({ status: 1, createdAt: 1 });
 whatsappPrimarySlipSchema.index({ updatedAt: -1 });
 
 const WhatsAppPrimarySlip = model("WhatsAppPrimarySlip", whatsappPrimarySlipSchema);

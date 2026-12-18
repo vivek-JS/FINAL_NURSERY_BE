@@ -10,6 +10,11 @@ import {
   sowBottles,
   sowMany,
 } from "../services/primaryBatchLedger.service.js";
+import {
+  acceptPrimaryWhatsappSlip,
+  listPendingPrimarySlips,
+  rejectPrimaryWhatsappSlip,
+} from "../services/whatsappPrimaryInbound.service.js";
 
 function canSeePrimaryLagwad(user) {
   if (canUsePrimaryShed(user)) return true;
@@ -28,6 +33,30 @@ export const getPrimaryLagwadEntries = catchAsync(async (req, res, next) => {
   }
   const data = await listPrimaryLagwadEntries();
   res.status(200).json(generateResponse("Success", "Primary lagwad", data));
+});
+
+export const getPendingPrimarySlips = catchAsync(async (req, res, next) => {
+  if (!canSeePrimaryLagwad(req.user)) {
+    return next(new AppError("Primary lagwad is only for admin or primary", 403));
+  }
+  const pending = await listPendingPrimarySlips();
+  res.status(200).json({ success: true, pending });
+});
+
+export const postAcceptPrimarySlip = catchAsync(async (req, res, next) => {
+  if (!canSeePrimaryLagwad(req.user)) {
+    return next(new AppError("Primary lagwad is only for admin or primary", 403));
+  }
+  const slip = await acceptPrimaryWhatsappSlip(req.params.id);
+  res.status(200).json({ success: true, message: "Accepted", pending: slip });
+});
+
+export const postRejectPrimarySlip = catchAsync(async (req, res, next) => {
+  if (!canSeePrimaryLagwad(req.user)) {
+    return next(new AppError("Primary lagwad is only for admin or primary", 403));
+  }
+  const slip = await rejectPrimaryWhatsappSlip(req.params.id);
+  res.status(200).json({ success: true, message: "Rejected", pending: slip });
 });
 
 export const postPrimaryReceive = catchAsync(async (req, res) => {

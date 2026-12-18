@@ -98,10 +98,13 @@ import {
 import { optionalVehicleLoadPhotosUpload, vehicleLoadPhotosUpload } from "../middleware/vehicleLoadPhotos.middleware.js";
 import {
   getPrimaryBoard,
+  getPendingPrimarySlips,
   getPrimaryLagwadEntries,
+  postAcceptPrimarySlip,
   postPrimaryReceive,
   postPrimarySend,
   postPrimarySow,
+  postRejectPrimarySlip,
 } from "../controllers/primaryBatchLedger.controller.js";
 import { requirePrimaryJob } from "../utility/primaryShedNotice.js";
 import {
@@ -152,6 +155,9 @@ router.post(
   secondaryInwardToSecondaryOutward
 );
 router.get("/primary/board", requirePrimaryJob, getPrimaryBoard);
+router.get("/primary/lagwad/pending", getPendingPrimarySlips);
+router.post("/primary/lagwad/:id/accept", postAcceptPrimarySlip);
+router.post("/primary/lagwad/:id/reject", postRejectPrimarySlip);
 router.get("/primary/lagwad", getPrimaryLagwadEntries);
 router.post("/primary/receive", requirePrimaryJob, postPrimaryReceive);
 router.post("/primary/sow", requirePrimaryJob, postPrimarySow);
