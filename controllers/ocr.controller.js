@@ -243,6 +243,12 @@ function sendOcrError(res, err) {
   });
 }
 
+/** Same scan as the order-form receipt upload. Returns the legacy UPI payload. */
+export async function extractUpiReceiptFromBuffer(buffer, mimeType) {
+  const { ocrText, parsed } = await runOcrPipeline(buffer, mimeType);
+  return buildSuccessPayload(canonicalToLegacyRaw(parsed, ocrText));
+}
+
 export async function extractUpiReceipt(req, res) {
   try {
     if (!req.file?.buffer) {

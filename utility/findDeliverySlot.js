@@ -139,6 +139,92 @@ export async function getSlotWindowsByIds(slotIds = []) {
   return windows;
 }
 
+/**
+ * Order-list stages that fill `bookingSlotDetails`.
+ * Sowing-allowed plants keep sowings on sowingentries, so their orders do not open plantslots.
+ * Other plants use the slot id index and return only that slot's dates.
+ */
+export function orderListBookingSlotStages() {
+  return [
+    {
+      $addFields: {
+        _slotLookupId: {
+          $cond: [
+            {
+              $eq: [
+                {
+                  $ifNull: [
+                    { $arrayElemAt: ["$plantName.sowingAllowed", 0] },
+                    false,
+                  ],
+                },
+                true,
+              ],
+            },
+            null,
+            "$bookingSlot",
+          ],
+        },
+      },
+    },
+    {
+      $lookup: {
+        from: "plantslots",
+        localField: "_slotLookupId",
+        foreignField: "subtypeSlots.slots._id",
+        as: "_slotDocs",
+      },
+    },
+    {
+      $addFields: {
+        bookingSlotDetails: {
+          $let: {
+            vars: {
+              matched: {
+                $reduce: {
+                  input: {
+                    $ifNull: [
+                      { $arrayElemAt: ["$_slotDocs.subtypeSlots", 0] },
+                      [],
+                    ],
+                  },
+                  initialValue: [],
+                  in: {
+                    $concatArrays: [
+                      "$$value",
+                      {
+                        $map: {
+                          input: {
+                            $filter: {
+                              input: { $ifNull: ["$$this.slots", []] },
+                              as: "slot",
+                              cond: { $eq: ["$$slot._id", "$_slotLookupId"] },
+                            },
+                          },
+                          as: "slot",
+                          in: {
+                            slotId: "$$slot._id",
+                            startDay: "$$slot.startDay",
+                            endDay: "$$slot.endDay",
+                            subtypeId: "$$this.subtypeId",
+                            month: "$$slot.month",
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+            in: { $slice: ["$$matched", 1] },
+          },
+        },
+      },
+    },
+    { $unset: ["_slotDocs", "_slotLookupId"] },
+  ];
+}
+
 /** Shape returned on each order as `bookingSlotDetails` (GET /order/getOrders slot-week drill-down). */
 export async function getBookingSlotDetailsForOrderList({
   slotId,
