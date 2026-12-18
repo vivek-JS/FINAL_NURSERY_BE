@@ -9,6 +9,7 @@ const BOTTLES_PER_TRAY = 30;
 function clean(line) {
   return devanagariToAsciiDigits(String(line || ""))
     .replace(/\*/g, "")
+    .replace(/(\d),(?=\d)/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
 }
