@@ -98,6 +98,7 @@ import {
 import { optionalVehicleLoadPhotosUpload, vehicleLoadPhotosUpload } from "../middleware/vehicleLoadPhotos.middleware.js";
 import {
   getPrimaryBoard,
+  getPrimaryLagwadEntries,
   postPrimaryReceive,
   postPrimarySend,
   postPrimarySow,
@@ -151,6 +152,7 @@ router.post(
   secondaryInwardToSecondaryOutward
 );
 router.get("/primary/board", requirePrimaryJob, getPrimaryBoard);
+router.get("/primary/lagwad", getPrimaryLagwadEntries);
 router.post("/primary/receive", requirePrimaryJob, postPrimaryReceive);
 router.post("/primary/sow", requirePrimaryJob, postPrimarySow);
 router.post("/primary/send", requirePrimaryJob, postPrimarySend);

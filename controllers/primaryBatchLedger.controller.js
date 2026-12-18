@@ -1,16 +1,33 @@
 import catchAsync from "../utility/catchAsync.js";
+import AppError from "../utility/appError.js";
 import generateResponse from "../utility/responseFormat.js";
+import { canUsePrimaryShed, normalizeJob } from "../utility/primaryShedNotice.js";
 import {
   listPrimaryBoard,
+  listPrimaryLagwadEntries,
   receiveLabLine,
   sendPlants,
   sowBottles,
   sowMany,
 } from "../services/primaryBatchLedger.service.js";
 
+function canSeePrimaryLagwad(user) {
+  if (canUsePrimaryShed(user)) return true;
+  const keys = [normalizeJob(user?.role), normalizeJob(user?.jobTitle)];
+  return keys.some((key) => key === "ADMIN" || key === "OFFICEADMIN");
+}
+
 export const getPrimaryBoard = catchAsync(async (req, res) => {
   const data = await listPrimaryBoard();
   res.status(200).json(generateResponse("Success", "Primary board", data));
+});
+
+export const getPrimaryLagwadEntries = catchAsync(async (req, res, next) => {
+  if (!canSeePrimaryLagwad(req.user)) {
+    return next(new AppError("Primary lagwad is only for admin or primary", 403));
+  }
+  const data = await listPrimaryLagwadEntries();
+  res.status(200).json(generateResponse("Success", "Primary lagwad", data));
 });
 
 export const postPrimaryReceive = catchAsync(async (req, res) => {

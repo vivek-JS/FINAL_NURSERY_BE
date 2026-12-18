@@ -4,6 +4,7 @@ import DispatchBatch from "../models/dispatchBatch.model.js";
 import PlantCms from "../models/plantCms.model.js";
 import PlantOutward from "../models/plantOutward.model.js";
 import PrimaryBatchLedger from "../models/primaryBatchLedger.model.js";
+import WhatsAppPrimarySlip from "../models/whatsappPrimarySlip.model.js";
 import {
   BOTTLES_PER_TRAY,
   applySend,
@@ -395,4 +396,99 @@ export async function sendPlants({ batchId, sowId, plants }) {
   } finally {
     session.endSession();
   }
+}
+
+/** One row per primary sow, with the lab bottles it used and any secondary inward that came from it. */
+export async function listPrimaryLagwadEntries() {
+  const ledgers = await PrimaryBatchLedger.find().lean();
+  const batchIds = ledgers.map((row) => row.batchId).filter(Boolean);
+  const [labels, slips, outwards] = await Promise.all([
+    labelsFor(batchIds),
+    WhatsAppPrimarySlip.find({ kind: "lagwad" }).select("shed supervisorName lines.sowId").lean(),
+    PlantOutward.find({ batchId: { $in: batchIds } })
+      .select(
+        "primaryOutward._id primaryOutward.ledgerSowId primaryOutward.totalQuantity primaryOutward.isReceived primaryOutward.secondaryAcknowledgedAt secondaryInward.sourcePrimaryOutwardId secondaryInward.totalQuantity secondaryInward.pollyhouse"
+      )
+      .lean(),
+  ]);
+
+  const slipBySow = new Map();
+  for (const slip of slips) {
+    for (const line of slip.lines || []) {
+      if (!line.sowId) continue;
+      slipBySow.set(String(line.sowId), {
+        shed: slip.shed || "",
+        supervisorName: slip.supervisorName || "",
+      });
+    }
+  }
+
+  const secondaryByOutward = new Map();
+  for (const doc of outwards) {
+    for (const row of doc.secondaryInward || []) {
+      if (!row.sourcePrimaryOutwardId) continue;
+      const key = String(row.sourcePrimaryOutwardId);
+      const prev = secondaryByOutward.get(key) || { plants: 0, shed: "" };
+      prev.plants += Math.floor(Number(row.totalQuantity) || 0);
+      if (row.pollyhouse) prev.shed = row.pollyhouse;
+      secondaryByOutward.set(key, prev);
+    }
+  }
+
+  const sentBySow = new Map();
+  for (const doc of outwards) {
+    for (const row of doc.primaryOutward || []) {
+      if (!row.ledgerSowId) continue;
+      const key = String(row.ledgerSowId);
+      const secondary = secondaryByOutward.get(String(row._id)) || { plants: 0, shed: "" };
+      const list = sentBySow.get(key) || [];
+      list.push({
+        plants: Math.floor(Number(row.totalQuantity) || 0),
+        received: Boolean(row.isReceived),
+        acknowledged: Boolean(row.secondaryAcknowledgedAt),
+        secondaryPlants: secondary.plants,
+        secondaryShed: secondary.shed,
+      });
+      sentBySow.set(key, list);
+    }
+  }
+
+  const entries = [];
+  for (const ledger of ledgers) {
+    const label = labels.get(String(ledger.batchId)) || {};
+    for (const sow of ledger.sows || []) {
+      const id = String(sow._id);
+      const slip = slipBySow.get(id) || {};
+      const sends = sentBySow.get(id) || [];
+      const plantsSent = Math.floor(Number(sow.plantsSent) || 0);
+      const expectedPlants = Math.floor(Number(sow.expectedPlants) || 0);
+      const dispatchablePlants = Math.floor(Number(sow.mortalityExpectedPlants) || 0);
+      const secondaryPlants = sends.reduce((sum, row) => sum + row.secondaryPlants, 0);
+      entries.push({
+        id,
+        batchId: String(ledger.batchId),
+        batchNumber: label.batchNumber || "",
+        plant: label.plant || "",
+        subtype: label.subtype || "",
+        shed: slip.shed || "",
+        supervisorName: slip.supervisorName || "",
+        size: sow.size || "",
+        sowDate: sow.sowDate,
+        readyDate: sow.readyDate,
+        bottlesUsed: Math.floor(Number(sow.bottlesUsed) || 0),
+        expectedPlants,
+        dispatchablePlants,
+        plantsSent,
+        plantsNotSent: plantsNotSent(dispatchablePlants, plantsSent),
+        laboursLadies: Math.floor(Number(sow.laboursLadies) || 0),
+        laboursGents: Math.floor(Number(sow.laboursGents) || 0),
+        secondaryPlants,
+        secondaryShed: sends.map((row) => row.secondaryShed).find(Boolean) || "",
+        acknowledged: sends.some((row) => row.acknowledged),
+        stage: secondaryPlants > 0 ? "secondary" : plantsSent > 0 ? "sent" : "primary",
+      });
+    }
+  }
+  entries.sort((a, b) => new Date(b.sowDate) - new Date(a.sowDate) || String(a.size).localeCompare(String(b.size)));
+  return { entries };
 }
