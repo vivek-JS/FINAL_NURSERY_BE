@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Order from "../../models/order.model.js";
 import { isOfficeOrSuper } from "../../controllers/orderSowFromExcess.controller.js";
+import { canCoverSowingOrder } from "../../utils/orderUpdatePermissions.js";
 import { ExcessCoverError } from "../../services/orderExcessBatchCover.service.js";
 import { coverOrderFromMortality, previewMortalityCover } from "./coverFromMortality.service.js";
 
@@ -12,10 +13,10 @@ async function assertCanCover(req, orderId) {
   const order = await Order.findById(orderId).select("salesPerson").lean();
   if (!order) throw new ExcessCoverError("ORDER_NOT_FOUND", "Order not found", 404);
   const isOwner = String(order.salesPerson || "") === String(req.user?._id || "");
-  if (!isOfficeOrSuper(req.user) && !isOwner) {
+  if (!canCoverSowingOrder(req.user) && !isOfficeOrSuper(req.user) && !isOwner) {
     throw new ExcessCoverError(
       "FORBIDDEN",
-      "Only Office Admin, Super Admin or the order's salesperson can cover this order",
+      "Only Office Admin, Super Admin, Dispatch Manager, or the order's salesperson can cover this order",
       403
     );
   }

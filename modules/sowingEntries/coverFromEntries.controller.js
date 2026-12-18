@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Order from "../../models/order.model.js";
 import { isOfficeOrSuper } from "../../controllers/orderSowFromExcess.controller.js";
+import { canCoverSowingOrder } from "../../utils/orderUpdatePermissions.js";
 import { ExcessCoverError } from "../../services/orderExcessBatchCover.service.js";
 import { coverOrderFromEntries } from "./coverFromEntries.service.js";
 
@@ -16,10 +17,11 @@ export async function postCoverFromEntries(req, res) {
       .lean();
     if (!order) return res.status(404).json({ success: false, message: "Order not found" });
     const isOwner = String(order.salesPerson || "") === String(req.user?._id || "");
-    if (!isOfficeOrSuper(req.user) && !isOwner) {
+    if (!canCoverSowingOrder(req.user) && !isOfficeOrSuper(req.user) && !isOwner) {
       return res.status(403).json({
         success: false,
-        message: "Only Office Admin, Super Admin or the order's salesperson can cover this order",
+        message:
+          "Only Office Admin, Super Admin, Dispatch Manager, or the order's salesperson can cover this order",
       });
     }
     if (order.dealerOrder || order.productMappingId) {

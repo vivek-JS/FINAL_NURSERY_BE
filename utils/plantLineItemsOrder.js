@@ -142,6 +142,20 @@ export async function enrichPlantLineSnapshots(lines, session) {
   return lines;
 }
 
+/**
+ * One-line orders store the plant count on the line and on the root.
+ * A later save rolls the root back to the line, so a root-only edit looks like
+ * the quantity never changed. Returns a $set patch, or null when there is
+ * nothing to mirror.
+ */
+export function singleLinePlantQtySet(lines, nextBooked) {
+  if (!Array.isArray(lines) || lines.length !== 1) return null;
+  const next = Math.floor(Number(nextBooked));
+  if (!Number.isFinite(next) || next < 1) return null;
+  if (Math.floor(Number(lines[0]?.numberOfPlants) || 0) === next) return null;
+  return { "plantLineItems.0.numberOfPlants": next };
+}
+
 /** Apply first-line + sum rollup onto a plain orderData object (pre-save). */
 export function applyPlantLineRollupToOrderData(orderData, lines, totalPlants) {
   if (!lines?.length) return orderData;

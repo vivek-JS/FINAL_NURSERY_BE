@@ -51,6 +51,7 @@ import { resolveSlotBufferFields } from "../utility/bufferUtils.js";
 import {
   slotWindowToDeliveryUtcRange,
   getBookingSlotDetailsForOrderList,
+  orderListBookingSlotStages,
 } from "../utility/findDeliverySlot.js";
 import { appendFastOrderExportStages } from "../services/orderExportList.service.js";
 import {
@@ -64,7 +65,9 @@ import {
   normalizePlantLineItemsForCreate,
   applyPlantLineRollupToOrderData,
   enrichPlantLineSnapshots,
+  singleLinePlantQtySet,
 } from "../utils/plantLineItemsOrder.js";
+import { bookingSlotId, sameBookingSlot } from "../utils/bookingSlotId.js";
 import {
   isDealerUser,
   lookupCommissionRateForPlantSubtype,
@@ -2233,11 +2236,11 @@ const updateOne = (Model, modelName, allowedFields) =>
         }
       }
 
-      // Special handling for deliveryChanges - track booking slot changes
+      // Special handling for deliveryChanges - track booking slot changes.
+      // A missing stored slot must not throw (sowing orders can have no slot).
       if (
         filteredBody.bookingSlot &&
-        filteredBody.bookingSlot.toString() !==
-          existingDoc.bookingSlot.toString()
+        !sameBookingSlot(filteredBody.bookingSlot, existingDoc.bookingSlot)
       ) {
         // Get the original and new booking slot details
         const oldSlotDetails = await mongoose
@@ -2680,6 +2683,13 @@ const updateOne = (Model, modelName, allowedFields) =>
         const delta =
           Number(filteredBody.numberOfPlants) - Number(existingDoc.numberOfPlants);
         filteredBody.remainingPlants = Math.max(0, baseRem + delta);
+        // Keep the single plant line in step with the root. A later save rolls
+        // the root back to the line total, which made 3000 → 3300 look unchanged.
+        const lineQty = singleLinePlantQtySet(
+          existingDoc.plantLineItems,
+          filteredBody.numberOfPlants
+        );
+        if (lineQty) Object.assign(filteredBody, lineQty);
       }
 
       // Handle dealer wallet updates for rejected orders
@@ -3693,10 +3703,8 @@ const handleSlotUpdatesWithSession = async (
       return updateResult;
     };
 
-    if (
-      bookingSlot &&
-      bookingSlot.toString() !== existingDoc.bookingSlot.toString()
-    ) {
+    const previousSlotId = bookingSlotId(existingDoc.bookingSlot);
+    if (bookingSlot && !sameBookingSlot(bookingSlot, existingDoc.bookingSlot)) {
       // Check new slot availability before switching
       await checkSlotAvailability(
         bookingSlot,
@@ -3706,20 +3714,23 @@ const handleSlotUpdatesWithSession = async (
       // Variety change moves two slots on the same plant-year document.
       // Parallel updates inside this transaction write-conflict and abort it
       // (the failure shows up after a sown order's batch release, which is slow).
-      await updateSlotWithSession(
-        existingDoc.bookingSlot,
-        existingDoc.numberOfPlants,
-        "add",
-        existingDoc._id
-      );
+      if (previousSlotId) {
+        await updateSlotWithSession(
+          existingDoc.bookingSlot,
+          existingDoc.numberOfPlants,
+          "add",
+          existingDoc._id
+        );
+      }
       await updateSlotWithSession(
         bookingSlot,
         numberOfPlants || existingDoc.numberOfPlants,
         "subtract",
         existingDoc._id
       );
-    } else if (numberOfPlants) {
-      const quantityDifference = numberOfPlants - existingDoc.numberOfPlants;
+    } else if (numberOfPlants && previousSlotId) {
+      const quantityDifference =
+        Number(numberOfPlants) - Number(existingDoc.numberOfPlants || 0);
       if (quantityDifference > 0) {
         // Only check availability if increasing quantity
         await checkSlotAvailability(
@@ -3797,26 +3808,31 @@ const handleSlotUpdates = async (existingDoc, filteredBody, user = null) => {
       }
     };
 
-    if (
-      bookingSlot &&
-      bookingSlot.toString() !== existingDoc.bookingSlot.toString()
-    ) {
+    const previousSlotId = bookingSlotId(existingDoc.bookingSlot);
+    if (bookingSlot && !sameBookingSlot(bookingSlot, existingDoc.bookingSlot)) {
       // Check new slot availability before switching
       await checkSlotAvailability(
         bookingSlot,
         numberOfPlants || existingDoc.numberOfPlants
       );
 
-      await Promise.all([
-        updateSlot(existingDoc.bookingSlot, existingDoc.numberOfPlants, "add"),
+      const slotWrites = [];
+      if (previousSlotId) {
+        slotWrites.push(
+          updateSlot(existingDoc.bookingSlot, existingDoc.numberOfPlants, "add")
+        );
+      }
+      slotWrites.push(
         updateSlot(
           bookingSlot,
           numberOfPlants || existingDoc.numberOfPlants,
           "subtract"
-        ),
-      ]);
-    } else if (numberOfPlants) {
-      const quantityDifference = numberOfPlants - existingDoc.numberOfPlants;
+        )
+      );
+      await Promise.all(slotWrites);
+    } else if (numberOfPlants && previousSlotId) {
+      const quantityDifference =
+        Number(numberOfPlants) - Number(existingDoc.numberOfPlants || 0);
       if (quantityDifference > 0) {
         // Only check availability if increasing quantity
         await checkSlotAvailability(
@@ -5070,38 +5086,8 @@ const getAll = (Model, modelName) =>
         },
       });
     } else {
-      // Standard booking slot lookup keyed on each order's bookingSlot
-      pipeline.push({
-        $lookup: {
-          from: "plantslots",
-          let: { bookingSlotId: "$bookingSlot" },
-          pipeline: [
-            { $unwind: "$subtypeSlots" },
-            { $unwind: "$subtypeSlots.slots" },
-            {
-              $match: {
-                $expr: {
-                  $eq: [
-                    { $toString: "$subtypeSlots.slots._id" },
-                    { $toString: "$$bookingSlotId" },
-                  ],
-                },
-              },
-            },
-            {
-              $project: {
-                _id: 0,
-                slotId: "$subtypeSlots.slots._id",
-                startDay: "$subtypeSlots.slots.startDay",
-                endDay: "$subtypeSlots.slots.endDay",
-                subtypeId: "$subtypeSlots.subtypeId",
-                month: "$subtypeSlots.slots.month",
-              },
-            },
-          ],
-          as: "bookingSlotDetails",
-        },
-      });
+      // Sowing-allowed plants read sowingentries, so they skip plantslots.
+      pipeline.push(...orderListBookingSlotStages());
     }
 
     // Enrich plantSubtype details (name and ID)

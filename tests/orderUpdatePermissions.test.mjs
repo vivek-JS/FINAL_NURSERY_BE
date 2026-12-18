@@ -5,6 +5,7 @@ import {
   DISPATCH_MANAGER_ALLOWED_STATUSES,
   isDispatchManagerAllowedStatus,
   canApplyRateDirectly,
+  canCoverSowingOrder,
 } from "../utils/orderUpdatePermissions.js";
 
 describe("orderUpdatePermissions", () => {
@@ -73,6 +74,14 @@ describe("orderUpdatePermissions", () => {
   it("DISPATCH_MANAGER_ALLOWED_STATUSES includes expected values", () => {
     assert.equal(DISPATCH_MANAGER_ALLOWED_STATUSES.has("READY_FOR_DISPATCH"), true);
     assert.equal(DISPATCH_MANAGER_ALLOWED_STATUSES.has("DISPATCH_PROCESS"), true);
+  });
+
+  it("dispatch manager can cover a sowing quantity increase", () => {
+    assert.equal(canCoverSowingOrder({ role: "DISPATCH_MANAGER", jobTitle: "Manager" }), true);
+    assert.equal(canCoverSowingOrder({ role: "FARMER", jobTitle: "DISPATCH_MANAGER" }), true);
+    assert.equal(canCoverSowingOrder({ jobTitle: "OFFICE_ADMIN" }), true);
+    assert.equal(canCoverSowingOrder({ role: "SALES" }), false);
+    assert.equal(canCoverSowingOrder(null), false);
   });
 
   it("office admin and super admin apply rate directly", () => {

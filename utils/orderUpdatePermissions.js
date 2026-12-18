@@ -74,6 +74,27 @@ export function isDispatchManagerAllowedStatus(orderStatus) {
   return DISPATCH_MANAGER_ALLOWED_STATUSES.has(orderStatus);
 }
 
+const SOWING_COVER_ROLES = new Set([
+  "SUPER_ADMIN",
+  "SUPERADMIN",
+  "OFFICE_ADMIN",
+  "OFFICEADMIN",
+]);
+
+/**
+ * Who may preview or apply sowing / mortality cover while editing an order.
+ * Dispatch managers change plant counts from the dispatch board, so they need
+ * the same cover check as office admin.
+ */
+export function canCoverSowingOrder(user) {
+  if (!user) return false;
+  if (getOrderUpdateUserContext(user).isDispatchManagerUser) return true;
+  return (
+    SOWING_COVER_ROLES.has(normalizeRoleKey(user.role)) ||
+    SOWING_COVER_ROLES.has(normalizeRoleKey(user.jobTitle))
+  );
+}
+
 /** Normalize role/jobTitle for comparisons (case + spacing). */
 function normalizeRoleKey(r) {
   if (r == null || r === "") return "";
