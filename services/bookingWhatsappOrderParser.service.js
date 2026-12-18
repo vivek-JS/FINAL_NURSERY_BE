@@ -810,12 +810,59 @@ export function isSystemGeneratedWhatsAppMessage(raw = "") {
   return false
 }
 
+/**
+ * Status / gossip lines that mention "booking" but are not a placeable order
+ * (procedure updates, "payment done at rate", no farmer mobile / plant qty).
+ */
+export function isBookingChatterNotOrder(raw = "") {
+  const text = String(raw || "").trim()
+  if (!text) return false
+  const parsed = parseWhatsAppOrder(text)
+  const hasCore =
+    Boolean(parsed.phone) ||
+    (Boolean(parsed.quantity) && Boolean(parsed.plantHint || parsed.subtypeHint || parsed.varietyRaw)) ||
+    (Boolean(parsed.quantity) && Boolean(parsed.name))
+  if (hasCore) return false
+  // Payment / rate-only notes without a plant order block
+  if (
+    /(?:पूर्ण\s*पेमेंट|पेमेंट\s*जमा|जमा\s*\*?NIL\*?|प्रमाणे\s*पूर्ण)/i.test(text) &&
+    !parsed.quantity &&
+    !parsed.phone
+  ) {
+    return true
+  }
+  // Procedural chatter
+  if (
+    /(?:प्रोसिजर|procedure|शक्यता|माहिती\s*मिळाली|चालू\s*झाली\s*नाही|विदाउट\s*ट्रान्सपोर्ट|without\s*transport)/i.test(
+      text
+    ) &&
+    !parsed.phone &&
+    !parsed.quantity
+  ) {
+    return true
+  }
+  return false
+}
+
+/** True when a brand-new pending row is worth creating (paste-quality booking). */
+export function isPlaceableBookingDraft(parsed) {
+  if (!parsed) return false
+  const phone = String(parsed.phone || "").replace(/\D/g, "").slice(-10)
+  const qty = Number(parsed.quantity) || 0
+  const plant = parsed.plantHint || parsed.subtypeHint || parsed.varietyRaw
+  if (phone.length === 10 && qty > 0) return true
+  if (qty > 0 && plant && (parsed.name || parsed.villageRaw)) return true
+  if (orderParseConfidence(parsed) === "high") return true
+  return false
+}
+
 /** True when text looks like a farmer booking order (or a short follow-up). */
 export function looksLikeBookingOrderMessage(raw, { hasOpenThread = false, isReply = false } = {}) {
   const text = String(raw || "").trim()
   if (!text) return false
   if (isSystemGeneratedWhatsAppMessage(text)) return false
   if (OPS_NOISE.test(text)) return false
+  if (isBookingChatterNotOrder(text) && !hasOpenThread && !isReply) return false
   if (/^n$/i.test(text) && (hasOpenThread || isReply)) return true
   if (hasOpenThread || isReply) {
     if (
@@ -830,13 +877,20 @@ export function looksLikeBookingOrderMessage(raw, { hasOpenThread = false, isRep
   const labeled = /(?:नाव|name|नंबर|मोबाईल|mobile|गाव|village|रोप|variety|भाव|rate|डिलिव्हरी|delivery|संख्या|qty)\s*[-:–.]/i.test(
     text
   )
-  if (labeled) return true
   const parsed = parseWhatsAppOrder(text)
+  if (labeled) {
+    // Labeled paste (WhatsApp copy format) — still need something placeable.
+    return isPlaceableBookingDraft(parsed) || Boolean(parsed.phone) || Boolean(parsed.quantity)
+  }
   const scoreBits = [parsed.phone, parsed.quantity, parsed.plantHint || parsed.subtypeHint || parsed.varietyRaw].filter(
     Boolean
   )
   if (scoreBits.length >= 2) return true
-  if (parsed.quantity && (parsed.name || parsed.villageRaw)) return true
+  if (parsed.quantity && (parsed.name || parsed.villageRaw) && (parsed.plantHint || parsed.subtypeHint || parsed.varietyRaw || parsed.phone)) {
+    return true
+  }
+  // Standalone: require paste-quality core fields (same bar as WhatsApp Order Paste).
+  if (!hasOpenThread && !isReply) return isPlaceableBookingDraft(parsed)
   return false
 }
 
@@ -891,6 +945,88 @@ export function mergeOrderFollowUp(baseParsed, followUpRaw) {
   return base
 }
 
+const OCR_MONTHS = {
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+}
+
+/** Google Pay and PhonePe receipts, including the Marathi names on the screenshot. */
+export function isGooglePayOrPhonePe(data) {
+  const blob = `${data?.app_name || ""}\n${data?.raw_text || ""}`
+  return /google\s*pay|\bgpay\b|phone\s*pe|\bphonepe\b|फोन\s*पे|गूगल\s*पे/i.test(blob)
+}
+
+function paymentDateFromOcr(raw) {
+  const s = String(raw || "").trim()
+  if (!s) return ""
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`
+  const dmy = s.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/)
+  if (dmy) {
+    const year = dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3]
+    const month = Number(dmy[2])
+    const day = Number(dmy[1])
+    if (month < 1 || month > 12 || day < 1 || day > 31) return ""
+    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`
+  }
+  const named = s.match(/(\d{1,2})\s+([A-Za-z]{3,})\s+(\d{4})/)
+  if (!named) return ""
+  const month = OCR_MONTHS[named[2].slice(0, 3).toLowerCase()]
+  if (!month) return ""
+  return `${named[3]}-${String(month).padStart(2, "0")}-${String(named[1]).padStart(2, "0")}`
+}
+
+/**
+ * Map the order-form UPI OCR payload onto the booking draft.
+ * `slip` is true only for a Google Pay or PhonePe screenshot.
+ */
+export function paymentFieldsFromUpiOcr(data, { receiptUrl = "" } = {}) {
+  const amountRaw = data?.amount != null ? String(data.amount).replace(/[^\d.]/g, "") : ""
+  const amount = Number(amountRaw)
+  const utr = String(data?.utr_number || "").replace(/\s/g, "").trim()
+  const tid = String(data?.transaction_id || "").replace(/\s/g, "").trim()
+  const payee = String(data?.name || "").trim()
+  const app = String(data?.app_name || "").trim()
+  return {
+    slip: isGooglePayOrPhonePe(data),
+    advance: Number.isFinite(amount) && amount > 0 ? String(amount) : "",
+    advanceMode: "UPI",
+    utrNumber: utr,
+    transactionId: tid && utr && tid !== utr ? tid : utr || tid,
+    receiptPayeeName: payee,
+    paymentDate: paymentDateFromOcr(data?.date),
+    receiptPhoto: receiptUrl ? [receiptUrl] : [],
+    receiptApp: app,
+  }
+}
+
+/** Keep a scanned slip on the draft. Empty OCR fields do not wipe a previous slip. */
+export function mergeSlipPayment(parsed, fields) {
+  const base = { ...(parsed || {}) }
+  const next = fields || {}
+  if (next.advance) {
+    base.advance = next.advance
+    base.advanceMode = "UPI"
+  }
+  if (next.utrNumber) base.utrNumber = next.utrNumber
+  if (next.transactionId) base.transactionId = next.transactionId
+  if (next.receiptPayeeName) base.receiptPayeeName = next.receiptPayeeName
+  if (next.paymentDate) base.paymentDate = next.paymentDate
+  if (Array.isArray(next.receiptPhoto) && next.receiptPhoto.length) base.receiptPhoto = next.receiptPhoto
+  if (next.receiptApp) base.receiptApp = next.receiptApp
+  return base
+}
+
 export function draftFromParsed(parsed) {
   const p = parsed || {}
   return {
@@ -909,6 +1045,12 @@ export function draftFromParsed(parsed) {
     rate: p.rate || "",
     advance: p.advance || "",
     advanceMode: p.advanceMode || "",
+    utrNumber: p.utrNumber || "",
+    transactionId: p.transactionId || "",
+    receiptPayeeName: p.receiptPayeeName || "",
+    paymentDate: p.paymentDate || "",
+    receiptPhoto: Array.isArray(p.receiptPhoto) ? p.receiptPhoto.filter(Boolean) : [],
+    receiptApp: p.receiptApp || "",
     media: p.media || "",
     cavityCount: p.cavityCount || "",
     deliveryDate: p.deliveryDate instanceof Date ? p.deliveryDate.toISOString() : p.deliveryDate || null,
