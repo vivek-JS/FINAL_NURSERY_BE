@@ -2,7 +2,9 @@
  * Inbound primary receive, lagwad, and dispatch slips.
  * A quote-reply to any message in the slip chain replaces that slip.
  */
+import mongoose from "mongoose";
 import AppError from "../utility/appError.js";
+import DispatchBatch from "../models/dispatchBatch.model.js";
 import WhatsAppPrimarySlip from "../models/whatsappPrimarySlip.model.js";
 import WhatsAppStockLog from "../models/whatsappStockLog.model.js";
 import { allowedGroupJids, sendWhatsAppText } from "./whatsapp/transport.js";
@@ -251,13 +253,72 @@ export async function listPendingPrimarySlips() {
   return WhatsAppPrimarySlip.find({ status: "pending" }).sort({ createdAt: 1 }).lean();
 }
 
-export async function acceptPrimaryWhatsappSlip(slipId) {
+function whole(value, fallback) {
+  if (value == null || value === "") return fallback;
+  const n = Math.floor(Number(String(value).replace(/,/g, "")));
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+function shedLabel(value, fallback) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return fallback || "";
+  const numbered = raw.match(/^(?:primary\s*)?(\d+)$/i);
+  if (numbered) return `Primary ${parseInt(numbered[1], 10)}`;
+  return raw;
+}
+
+async function batchForAccept(slip, overrides) {
+  if (overrides.batchId && mongoose.isValidObjectId(String(overrides.batchId))) {
+    const byId = await DispatchBatch.findOne({ _id: overrides.batchId, isActive: { $ne: false } })
+      .select("_id batchNumber")
+      .lean();
+    if (!byId) throw new AppError("Batch not found", 400);
+    return byId;
+  }
+  if (overrides.batchNumber) {
+    const byNumber = await resolvePrimaryBatch(overrides.batchNumber);
+    if (!byNumber) throw new AppError("Batch not found", 400);
+    return byNumber;
+  }
+  if (slip.batchId) {
+    const current = await DispatchBatch.findById(slip.batchId).select("_id batchNumber").lean();
+    if (current) return current;
+  }
+  throw new AppError("Batch not found", 400);
+}
+
+function linesForAccept(parsed, overrides) {
+  const incoming = Array.isArray(overrides.lines) ? overrides.lines : null;
+  if (!incoming) return parsed.lines;
+  const bySize = new Map(
+    incoming.map((line) => [String(line?.size || "").trim().toUpperCase(), line])
+  );
+  const next = parsed.lines.map((line) => {
+    const edit = bySize.get(line.size);
+    if (!edit) return line;
+    return {
+      ...line,
+      plants: whole(edit.plants, line.plants),
+      bottles: whole(edit.bottles, line.bottles),
+    };
+  });
+  const kept = next.filter((line) => (parsed.kind === "receive" ? line.bottles > 0 : line.plants > 0));
+  if (!kept.length) throw new AppError("Enter a quantity", 400);
+  return kept;
+}
+
+export async function acceptPrimaryWhatsappSlip(slipId, overrides = {}) {
   const slip = await WhatsAppPrimarySlip.findById(slipId);
   if (!slip || slip.status !== "pending") throw new AppError("That slip is not waiting", 400);
+  const batch = await batchForAccept(slip, overrides);
   const parsed = parsedFromSlip(slip);
-  await assertPrimarySlipApplicable(parsed, slip.batchId, null);
-  const lines = await applyPrimarySlip(parsed, slip.batchId);
-  fillSlip(slip, parsed, { _id: slip.batchId, batchNumber: slip.batchNumber }, lines);
+  parsed.shed = shedLabel(overrides.shed, parsed.shed);
+  parsed.lines = linesForAccept(parsed, overrides);
+  parsed.totalPlants = parsed.lines.reduce((sum, line) => sum + line.plants, 0);
+  parsed.totalBottles = parsed.lines.reduce((sum, line) => sum + line.bottles, 0);
+  await assertPrimarySlipApplicable(parsed, batch._id, null);
+  const lines = await applyPrimarySlip(parsed, batch._id);
+  fillSlip(slip, parsed, batch, lines);
   slip.status = "accepted";
   await remember(slip, "", "");
   await writeLines(slip);

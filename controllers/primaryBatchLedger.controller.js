@@ -47,7 +47,12 @@ export const postAcceptPrimarySlip = catchAsync(async (req, res, next) => {
   if (!canSeePrimaryLagwad(req.user)) {
     return next(new AppError("Primary lagwad is only for admin or primary", 403));
   }
-  const slip = await acceptPrimaryWhatsappSlip(req.params.id);
+  const slip = await acceptPrimaryWhatsappSlip(req.params.id, {
+    batchId: req.body?.batchId,
+    batchNumber: req.body?.batchNumber,
+    shed: req.body?.shed,
+    lines: req.body?.lines,
+  });
   res.status(200).json({ success: true, message: "Accepted", pending: slip });
 });
 
