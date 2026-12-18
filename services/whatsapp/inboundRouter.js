@@ -29,8 +29,7 @@ async function routeInbound(raw) {
   const komb = await handleKombWhatsappInboundMessage(msg).catch(logError("Komb inbound"));
   if (komb?.handled) return;
 
-  // Group chats: GH unload → rope-return → Lagwad → Work-of diary → Village Attendance → Sowing.
-  // Lagwad, daily work, and sowing stay on separate handlers.
+  // Group chats: GH unload → rope-return → primary ledger → secondary lagwad → work diary → attendance → sowing.
   if (String(msg.chatJid || "").endsWith("@g.us")) {
     const { handleGhWhatsappInboundMessage } = await import("../whatsappGhInbound.service.js");
     const gh = await handleGhWhatsappInboundMessage(msg).catch(logError("GH inbound"));
@@ -38,6 +37,7 @@ async function routeInbound(raw) {
 
     const [
       { handleHardeningLoadInboundMessage },
+      { handlePrimaryWhatsappInboundMessage },
       { handleLagwadSlipInboundMessage },
       { handleWorkOfInboundMessage },
       { handleVillageAttendanceInboundMessage },
@@ -46,6 +46,7 @@ async function routeInbound(raw) {
       { handleFarmerVisitInboundMessage },
     ] = await Promise.all([
       import("../whatsappHardeningLoadInbound.service.js"),
+      import("../whatsappPrimaryInbound.service.js"),
       import("../whatsappLagwadInbound.service.js"),
       import("../whatsappWorkOfInbound.service.js"),
       import("../whatsappVillageAttendanceInbound.service.js"),
@@ -57,6 +58,8 @@ async function routeInbound(raw) {
       logError("Hardening load/return inbound")
     );
     if (hardening?.handled) return;
+    const primary = await handlePrimaryWhatsappInboundMessage(msg).catch(logError("Primary slip inbound"));
+    if (primary?.handled) return;
     const lagwad = await handleLagwadSlipInboundMessage(msg).catch(logError("Lagwad slip inbound"));
     if (lagwad?.handled) return;
     const workOf = await handleWorkOfInboundMessage(msg).catch(logError("Work-of inbound"));
