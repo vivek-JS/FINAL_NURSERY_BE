@@ -56,6 +56,12 @@ import DealerWallet from "../models/dealerWallet.js";
 import { appendStatusChangeToUpdate } from "../utils/orderStatusAuditHelper.js";
 import Shade from "../models/shadeSchema.model.js";
 import {
+  AT_SHED_LOAD_SHADE,
+  AT_SHED_LOAD_SHADE_NAME,
+  isRealMongoObjectId,
+  resolveQuickAddShadeInput,
+} from "../utility/quickAddShade.js";
+import {
   applyWalletForDispatchNewPayments,
   buildDispatchCompletePaymentSubdocs,
   formatOrderWalletDescriptionContext,
@@ -2039,10 +2045,12 @@ const mergePlantsDetailsForQuickAdd = (
   }
 ) => {
   const list = JSON.parse(JSON.stringify(plantsDetails || []));
-  const shadeOid = new mongoose.Types.ObjectId(String(shadeId));
+  const shadeValue = isRealMongoObjectId(shadeId)
+    ? String(shadeId)
+    : AT_SHED_LOAD_SHADE;
   const pickupLine = {
-    shade: shadeOid,
-    shadeName: shadeName || "",
+    shade: shadeValue,
+    shadeName: shadeName || (shadeValue === AT_SHED_LOAD_SHADE ? AT_SHED_LOAD_SHADE_NAME : ""),
     quantity: Number(qty),
     cavity: new mongoose.Types.ObjectId(String(tray._id)),
     cavityName: tray.name || "",
@@ -2364,12 +2372,10 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
   }
 
   const explicitCavityId = cavityIdRaw || trayIdRaw;
-  if (!explicitCavityId || !mongoose.isValidObjectId(String(explicitCavityId))) {
+  if (!explicitCavityId || !isRealMongoObjectId(explicitCavityId)) {
     return next(new AppError("cavityId (tray _id) is required for quick add to dispatch", 400));
   }
-  if (!shadeIdRaw || !mongoose.isValidObjectId(String(shadeIdRaw))) {
-    return next(new AppError("shadeId is required for quick add to dispatch", 400));
-  }
+  const shadeInput = resolveQuickAddShadeInput(shadeIdRaw);
 
   const session = await mongoose.startSession();
   session.startTransaction();
@@ -2417,11 +2423,16 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
       throw new AppError("Invalid cavity (tray) id", 400);
     }
 
-    const shadeDoc = await Shade.findById(shadeIdRaw).session(session).lean();
-    if (!shadeDoc) {
-      throw new AppError("Invalid shade id", 400);
+    let shadeIdForPickup = shadeInput.shadeId;
+    let shadeDisplayName = shadeNameBody || shadeInput.shadeName || "";
+    if (shadeInput.kind === "lookup") {
+      const shadeDoc = await Shade.findById(shadeInput.shadeId).session(session).lean();
+      if (!shadeDoc) {
+        throw new AppError("Invalid shade id", 400);
+      }
+      shadeIdForPickup = String(shadeDoc._id);
+      shadeDisplayName = shadeDoc.name || shadeNameBody || "";
     }
-    const shadeDisplayName = shadeDoc.name || shadeNameBody || "";
 
     const trayForOrder = {
       id: trayLean._id,
@@ -2483,7 +2494,7 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
         displayName,
         qty,
         tray: trayLean,
-        shadeId: shadeIdRaw,
+        shadeId: shadeIdForPickup,
         shadeName: shadeDisplayName,
         newCrates: cratesForOrder,
       }
