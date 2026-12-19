@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  freightFieldsFromDispatchRow,
   normalizeFreightInput,
   resolveFarmerFreightShare,
 } from "../utils/orderFreight.js";
@@ -46,6 +47,36 @@ describe("orderFreight", () => {
       150
     );
     assert.equal(resolveFarmerFreightShare({ freightCharges: 80 }), 80);
+  });
+
+  it("dispatch row freight saves the farmer share and reopens payment when needed", () => {
+    assert.equal(freightFieldsFromDispatchRow({ orderId: "a" }), null);
+    const saved = freightFieldsFromDispatchRow(
+      { freightCharges: 250 },
+      {
+        order: {
+          rate: 10,
+          numberOfPlants: 100,
+          additionalPlants: 0,
+          payment: [{ paidAmount: 1000, paymentStatus: "COLLECTED" }],
+        },
+      }
+    );
+    assert.equal(saved.freightCharges, 250);
+    assert.equal(saved.freight.farmerShareAmount, 250);
+    assert.equal(saved.orderPaymentStatus, "PENDING");
+    const zero = freightFieldsFromDispatchRow(
+      { freightCharges: 0 },
+      {
+        order: {
+          rate: 10,
+          numberOfPlants: 100,
+          payment: [{ paidAmount: 1000, paymentStatus: "COLLECTED" }],
+        },
+      }
+    );
+    assert.equal(zero.freightCharges, 0);
+    assert.equal(zero.orderPaymentStatus, "COMPLETED");
   });
 });
 

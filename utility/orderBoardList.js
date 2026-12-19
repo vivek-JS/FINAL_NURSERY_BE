@@ -17,6 +17,8 @@ const LIST_FIELDS = [
   "totalPlants",
   "remainingPlants",
   "rate",
+  "freightCharges",
+  "freight",
   "payment.paidAmount",
   "payment.paymentStatus",
   "payment.remark",
@@ -137,7 +139,8 @@ const COLLECTED_PAYMENT = new Set(["COLLECTED", "BANK_VERIFIED"]);
 
 function paymentSummary(doc, plants, extra) {
   const rate = Number(doc.rate) || 0;
-  const total = Math.max(0, rate * (plants + extra));
+  const freight = Math.max(0, Number(doc.freightCharges) || 0);
+  const total = Math.max(0, rate * (plants + extra) + freight);
   const rows = Array.isArray(doc.payment) ? doc.payment : [];
   const collected = rows.reduce((sum, row) => {
     if (!COLLECTED_PAYMENT.has(String(row?.paymentStatus || "").toUpperCase())) return sum;
@@ -179,6 +182,8 @@ function toBoardRow(doc) {
     totalPlants: doc.totalPlants != null ? doc.totalPlants : plants + extra,
     remainingPlants: doc.remainingPlants,
     rate: doc.rate,
+    freightCharges: Math.max(0, Number(doc.freightCharges) || 0),
+    freight: doc.freight || null,
     payment: pay.payment,
     orderPaymentStatus: pay.orderPaymentStatus,
     paymentCollected: pay.collected,

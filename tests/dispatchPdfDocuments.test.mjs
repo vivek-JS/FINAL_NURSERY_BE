@@ -77,6 +77,74 @@ test("resolveChallanInvoiceLabelForPdf prefers official then manual then history
   );
 });
 
+test("partial dispatch prints dispatched qty on the challan and invoice", () => {
+  const orderId = "507f1f77bcf86cd799439099";
+  const dispatch = {
+    _id: dispatchId,
+    driverName: "Mohit Dhake",
+    vehicleName: "MH19CY9825",
+    orderDispatchDetails: [
+      {
+        orderId,
+        dispatchQuantity: 1800,
+        crates: [{ cavityName: "8 Cavity", crateCount: 75, plantCount: 1800 }],
+      },
+    ],
+    orderIds: [
+      {
+        _id: orderId,
+        orderId: 4694,
+        rate: 10,
+        numberOfPlants: 2000,
+        plantName: { name: "Banana" },
+        farmer: { name: "Devidas", village: "Amode", mobileNumber: "9000000001" },
+      },
+    ],
+  };
+  const [page] = mapDispatchToChallanPages(dispatch);
+  assert.equal(page.dispatchQty, 1800);
+  assert.equal(page.plantAmount, 18000);
+  assert.equal(page.orderCrates[0].plantCount, 1800);
+  assert.equal(page.orderCrates[0].crateCount, 75);
+  const html = renderDeliveryChallanDocument([page]);
+  assert.match(html, /1,800/);
+  assert.match(html, /8 Cavity/);
+  assert.doesNotMatch(html, /2,000/);
+  assert.doesNotMatch(html, /20,000/);
+
+  const [invoice] = mapDispatchToRamInvoicePages(dispatch);
+  assert.equal(invoice.items[0].quantity, "1800");
+  assert.equal(invoice.items[0].amount, "18,000.00");
+});
+
+test("delivery challan prints farmer freight saved on the order", () => {
+  const orderId = "507f1f77bcf86cd799439088";
+  const dispatch = {
+    _id: dispatchId,
+    driverName: "Akash",
+    vehicleName: "MH19CY6610",
+    orderDispatchDetails: [{ orderId, dispatchQuantity: 1800 }],
+    orderIds: [
+      {
+        _id: orderId,
+        orderId: 5011,
+        rate: 10,
+        numberOfPlants: 1800,
+        freightCharges: 350,
+        plantName: { name: "Banana" },
+        farmer: { name: "Yogita", village: "Karanj", mobileNumber: "9699723816" },
+        payment: [],
+      },
+    ],
+  };
+  const [page] = mapDispatchToChallanPages(dispatch);
+  assert.equal(page.freightCharges, 350);
+  assert.equal(page.dispatchTotal, 18350);
+  const html = renderDeliveryChallanDocument([page]);
+  assert.match(html, /वाहतूक \/ Freight/);
+  assert.match(html, /350/);
+});
+
 test("mapDispatchToChallanPages produces per-order props", () => {
   const pages = mapDispatchToChallanPages(sampleDispatch);
   assert.equal(pages.length, 1);

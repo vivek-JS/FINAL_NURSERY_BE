@@ -98,3 +98,33 @@ export function applyFreightChargesMirror(doc) {
     doc.freightCharges = money(doc.freight.farmerShareAmount);
   }
 }
+
+/**
+ * Freight entered on a create-dispatch order row.
+ * Omitted rows leave the order freight unchanged. `0` is a real save.
+ */
+export function freightFieldsFromDispatchRow(row, { userId, order } = {}) {
+  if (!row || (row.freight === undefined && row.freightCharges === undefined)) {
+    return null;
+  }
+  const raw =
+    row.freight !== undefined && row.freight !== null ? row.freight : row.freightCharges;
+  const normalized = normalizeFreightInput(raw, { userId });
+  if (!normalized) return null;
+
+  const collected = (order?.payment || []).reduce((sum, payment) => {
+    if (String(payment?.paymentStatus || "").toUpperCase() !== "COLLECTED") return sum;
+    return sum + (Number(payment.paidAmount) || 0);
+  }, 0);
+  const extraPlants = Math.max(0, Number(order?.additionalPlants) || 0);
+  const plants = (Number(order?.numberOfPlants) || 0) + extraPlants;
+  const totalAmount = money((Number(order?.rate) || 0) * plants + normalized.freightCharges);
+  const paid = collected >= totalAmount;
+
+  return {
+    freight: normalized.freight,
+    freightCharges: normalized.freightCharges,
+    orderPaymentStatus: paid ? "COMPLETED" : "PENDING",
+    paymentCompleted: paid,
+  };
+}

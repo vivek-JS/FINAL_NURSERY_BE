@@ -20,6 +20,7 @@ import {
   emitDispatchCompletedEvent,
   emitPlantOrderUpdateEvents,
 } from "../utils/orderEventDualWrite.js";
+import { freightFieldsFromDispatchRow } from "../utils/orderFreight.js";
 
 const CONTEXT = "create_dispatch_split_update";
 
@@ -100,6 +101,13 @@ export async function applyCreateDispatchOrderUpdates({
       driverName,
       vehicleName,
     };
+    const freightFields = freightFieldsFromDispatchRow(row, {
+      userId,
+      order: {
+        ...order,
+        additionalPlants: Number(order.additionalPlants || 0) + extraPlants,
+      },
+    });
     const setFields = {
       remainingPlants: newRemainingPlants,
       orderStatus: newStatus,
@@ -108,6 +116,7 @@ export async function applyCreateDispatchOrderUpdates({
       ...(extraPlants > 0
         ? { additionalPlants: Number(order.additionalPlants || 0) + extraPlants }
         : {}),
+      ...(freightFields || {}),
     };
     const updateOperation = {
       $set: setFields,
