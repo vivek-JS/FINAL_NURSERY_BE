@@ -141,7 +141,7 @@ test("delivery challan prints farmer freight saved on the order", () => {
   assert.equal(page.freightCharges, 350);
   assert.equal(page.dispatchTotal, 18350);
   const html = renderDeliveryChallanDocument([page]);
-  assert.match(html, /वाहतूक \/ Freight/);
+  assert.match(html, /शेतकऱ्याकडून घेणे/);
   assert.match(html, /350/);
 });
 

@@ -60,6 +60,7 @@ import {
 } from "../utils/paymentTiming.js";
 import { normalizeOrderForLocationFields } from "../utils/orderForNormalize.js";
 import { sanitizeVoiceNotes } from "../utils/voiceNotes.js";
+import { freightFieldsFromDispatchRow } from "../utils/orderFreight.js";
 import {
   parsePlantLineItemsInput,
   normalizePlantLineItemsForCreate,
@@ -1900,6 +1901,21 @@ const updateOne = (Model, modelName, allowedFields) =>
       }
       if (filteredBody.quantity !== undefined) {
         delete filteredBody.quantity;
+      }
+
+      if (filteredBody.freight !== undefined || filteredBody.freightCharges !== undefined) {
+        const freightFields = freightFieldsFromDispatchRow(filteredBody, {
+          userId: req.user?._id,
+          order: {
+            ...((existingDoc.toObject && existingDoc.toObject()) || existingDoc),
+            numberOfPlants:
+              filteredBody.numberOfPlants !== undefined
+                ? filteredBody.numberOfPlants
+                : existingDoc.numberOfPlants,
+            rate: filteredBody.rate !== undefined ? filteredBody.rate : existingDoc.rate,
+          },
+        });
+        if (freightFields) Object.assign(filteredBody, freightFields);
       }
 
       // Resolve tray/cavity on update (same as create — accepts tray _id or numeric cavity count).

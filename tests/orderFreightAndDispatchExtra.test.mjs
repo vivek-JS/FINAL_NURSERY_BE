@@ -78,6 +78,23 @@ describe("orderFreight", () => {
     assert.equal(zero.freightCharges, 0);
     assert.equal(zero.orderPaymentStatus, "COMPLETED");
   });
+
+  it("order edit freight writes both the split and the farmer share", () => {
+    const saved = freightFieldsFromDispatchRow(
+      { freightCharges: 400, freight: 400 },
+      {
+        userId: "u1",
+        order: {
+          rate: 10,
+          numberOfPlants: 50,
+          payment: [{ paidAmount: 200, paymentStatus: "COLLECTED" }],
+        },
+      }
+    );
+    assert.equal(saved.freight.farmerShareAmount, 400);
+    assert.equal(saved.freightCharges, 400);
+    assert.equal(saved.orderPaymentStatus, "PENDING");
+  });
 });
 
 describe("orderDiscountPayment", () => {
