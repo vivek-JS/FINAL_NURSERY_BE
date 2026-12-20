@@ -3,9 +3,13 @@ import assert from "node:assert/strict";
 import {
   buildDispatchSchedule,
   decadeOf,
+  dispatchedPlantsOn,
   listWindows,
+  orderCoverLabel,
+  orderDispatchDays,
   parseScheduleWindowDays,
   scheduleCropKey,
+  weekendDispatchDays,
 } from "../utility/dispatchSchedule.js";
 
 const ist = (ymd) => new Date(`${ymd}T00:00:00+05:30`);
@@ -131,6 +135,7 @@ test("past ready is ready now on the current period only, and future ready stays
   assert.equal(current.overdueDays[0].orders[0].village, "Wadgaon");
   assert.equal(current.overdueDays[0].orders[0].taluka, "Haveli");
   assert.equal(current.overdueDays[0].orders[0].district, "Pune");
+  assert.equal(current.overdueDays[0].orders[0].cover, "Not covered");
   assert.equal(current.readyStock[0].kind, "lagwad");
   assert.equal(current.readyStock[0].plants, 1000);
   assert.ok(current.days.every((day) => day.alreadyReady === 0));
@@ -166,4 +171,40 @@ test("past ready is ready now on the current period only, and future ready stays
   );
   assert.equal(melon.days.find((day) => day.label === "9 Dec").stock[0].kind, "sowing");
   assert.ok(schedule.crops.find((crop) => crop.key === "banana").varieties.every((variety) => variety.subtypeName !== "Vasai"));
+});
+
+test("Friday and Saturday are the latest weekend, and cover follows sowing", () => {
+  assert.deepEqual(weekendDispatchDays("2026-12-20"), { friday: "2026-12-18", saturday: "2026-12-19" });
+  assert.deepEqual(weekendDispatchDays("2026-12-18"), { friday: "2026-12-18", saturday: "2026-12-19" });
+  assert.deepEqual(weekendDispatchDays("2026-12-19"), { friday: "2026-12-18", saturday: "2026-12-19" });
+  assert.deepEqual(weekendDispatchDays("2026-12-17"), { friday: "2026-12-11", saturday: "2026-12-12" });
+
+  assert.equal(orderCoverLabel({ sowingDone: true, numberOfPlants: 100 }), "Covered");
+  assert.equal(orderCoverLabel({ numberOfPlants: 100, sowingCoverSources: [{ plants: 100 }] }), "Covered");
+  assert.equal(orderCoverLabel({ numberOfPlants: 100, sowingPartialCover: [{ plants: 40 }] }), "Not covered");
+  assert.equal(orderCoverLabel({ numberOfPlants: 100 }), "Not covered");
+  assert.equal(
+    orderCoverLabel({ numberOfPlants: 100, sowingCoverSources: [{ plants: 100 }], sowingCoverReversedAt: new Date() }),
+    "Not covered"
+  );
+
+  const friday = {
+    numberOfPlants: 500,
+    dispatchHistory: [
+      { date: ist("2026-12-18"), quantity: 300, source: "VEHICLE" },
+      { date: ist("2026-12-19"), quantity: 200, source: "VEHICLE" },
+      { date: ist("2026-12-19"), quantity: 50, source: "SECONDARY_SHED_UNLOAD" },
+    ],
+  };
+  assert.deepEqual(orderDispatchDays(friday).sort(), ["2026-12-18", "2026-12-19"]);
+  assert.equal(dispatchedPlantsOn(friday, "2026-12-18"), 300);
+  assert.equal(dispatchedPlantsOn(friday, "2026-12-19"), 150);
+
+  const fallback = {
+    numberOfPlants: 80,
+    additionalPlants: 20,
+    statusChanges: [{ newStatus: "DISPATCHED", createdAt: ist("2026-12-18") }],
+  };
+  assert.deepEqual(orderDispatchDays(fallback), ["2026-12-18"]);
+  assert.equal(dispatchedPlantsOn(fallback, "2026-12-18"), 100);
 });

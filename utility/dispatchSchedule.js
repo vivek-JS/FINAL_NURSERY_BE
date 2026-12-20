@@ -150,7 +150,70 @@ function presentOrder(order, plants, ymd, today) {
     deliveryDate: ymd,
     plants,
     pastDue: Boolean(ymd && ymd < today),
+    cover: orderCoverLabel(order),
   };
+}
+
+const positivePlants = (value) => Math.max(0, Math.floor(Number(value) || 0));
+
+function coveredPlants(order) {
+  const partial = (order?.sowingPartialCover || []).reduce((sum, row) => sum + positivePlants(row?.plants), 0);
+  if (order?.sowingCoverReversedAt) return partial;
+  const fromSources = (order?.sowingCoverSources || []).reduce((sum, row) => sum + positivePlants(row?.plants), 0);
+  if (fromSources > 0) return fromSources;
+  return partial;
+}
+
+/** Covered when sowing is done, or the covered plants meet the booked plants. */
+export function orderCoverLabel(order) {
+  if (order?.sowingDone) return "Covered";
+  const booked = positivePlants(order?.numberOfPlants) + positivePlants(order?.additionalPlants);
+  if (booked > 0 && coveredPlants(order) >= booked) return "Covered";
+  return "Not covered";
+}
+
+/** Latest Friday on or before today, and the Saturday after it. */
+export function weekendDispatchDays(today) {
+  const day = moment(today, YMD, true);
+  if (!day.isValid()) return null;
+  const friday = day.clone().subtract((day.isoWeekday() + 2) % 7, "days");
+  return { friday: friday.format(YMD), saturday: friday.clone().add(1, "day").format(YMD) };
+}
+
+function istYmd(value) {
+  if (!value) return "";
+  return deliveryDateToIstMoment(value)?.format(YMD) || "";
+}
+
+/** Days this order actually left, from dispatch history or the dispatched status change. */
+export function orderDispatchDays(order) {
+  const days = new Set();
+  for (const leg of order?.dispatchHistory || []) {
+    if (!leg?.date || leg.source === "SECONDARY_SHED_UNLOAD") continue;
+    if (positivePlants(leg.quantity) < 1) continue;
+    const ymd = istYmd(leg.date);
+    if (ymd) days.add(ymd);
+  }
+  if (days.size) return [...days];
+  for (const change of order?.statusChanges || []) {
+    if (!["DISPATCHED", "COMPLETED"].includes(change?.newStatus) || !change?.createdAt) continue;
+    const ymd = istYmd(change.createdAt);
+    if (ymd) days.add(ymd);
+  }
+  return [...days];
+}
+
+export function dispatchedPlantsOn(order, ymd) {
+  let qty = 0;
+  let sawLeg = false;
+  for (const leg of order?.dispatchHistory || []) {
+    if (!leg?.date || istYmd(leg.date) !== ymd) continue;
+    sawLeg = true;
+    const plants = positivePlants(leg.quantity);
+    qty += leg.source === "SECONDARY_SHED_UNLOAD" ? -plants : plants;
+  }
+  if (sawLeg) return Math.max(0, qty);
+  return positivePlants(order?.numberOfPlants) + positivePlants(order?.additionalPlants);
 }
 
 function presentStock(entry) {
@@ -439,3 +502,5 @@ export function buildDispatchSchedule({
 
   return { today: bounds.today, from: bounds.from, to: bounds.to, windowDays: size, crops: payload };
 }
+
+export const WEEKEND_DISPATCH_STATUSES = ["DISPATCHED", "COMPLETED", "PARTIALLY_COMPLETED"];

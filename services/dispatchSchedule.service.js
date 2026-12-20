@@ -14,10 +14,15 @@ import { istDay } from "../utility/dispatchLagwadBuckets.js";
 import { sowDayFrom } from "../modules/sowingEntries/mapSowingEntry.js";
 import {
   buildDispatchSchedule,
+  dispatchedPlantsOn,
+  orderCoverLabel,
+  orderDispatchDays,
   parseScheduleWindowDays,
   scheduleBounds,
   scheduleCropKey,
   SCHEDULE_DUE_STATUSES,
+  weekendDispatchDays,
+  WEEKEND_DISPATCH_STATUSES,
 } from "../utility/dispatchSchedule.js";
 import { physicalCountAsOn } from "./actualStock.service.js";
 
@@ -59,7 +64,7 @@ async function loadScheduleOrders({ plantIds, rangeStart, rangeEnd }) {
     $or: [{ quotaSource: { $ne: "dealer" } }, { quotaSource: { $exists: false } }],
   })
     .select(
-      "orderId farmer orderFor deliveryDate plantName plantSubtype orderStatus numberOfPlants additionalPlants remainingPlants quotaSource vehicleLoaded vehicleLoadedQuantity"
+      "orderId farmer orderFor deliveryDate plantName plantSubtype orderStatus numberOfPlants additionalPlants remainingPlants quotaSource vehicleLoaded vehicleLoadedQuantity sowingDone sowingPartialCover sowingCoverSources sowingCoverReversedAt"
     )
     .lean();
 
@@ -131,7 +136,13 @@ export async function loadDispatchSchedule(now = moment().utcOffset(IST_OFFSET),
   const bounds = scheduleBounds(today);
   const plants = await PlantCms.find({}).select("name sowingAllowed subtypes._id subtypes.name").lean();
   const matched = plants.filter((plant) => scheduleCropKey(plant.name));
-  if (!matched.length) return buildDispatchSchedule({ today, crops: [], orders: [], lines: [], windowDays: size });
+  if (!matched.length) {
+    const weekend = weekendDispatchDays(today);
+    return {
+      ...buildDispatchSchedule({ today, crops: [], orders: [], lines: [], windowDays: size }),
+      weekendDispatched: { friday: weekend?.friday || "", saturday: weekend?.saturday || "", orders: [] },
+    };
+  }
 
   const fromYear = Number(bounds.from.slice(0, 4));
   const toYear = Number(bounds.to.slice(0, 4));
@@ -182,7 +193,16 @@ export async function loadDispatchSchedule(now = moment().utcOffset(IST_OFFSET),
   const liveCountByPlant = {};
   for (const plant of matched) liveCountByPlant[plant.name] = physicalCountAsOn(plant.name);
 
-  return buildDispatchSchedule({
+  const weekend = weekendDispatchDays(today);
+  const weekendDispatched = weekend
+    ? await loadWeekendDispatched({
+        plants: matched,
+        friday: weekend.friday,
+        saturday: weekend.saturday,
+      })
+    : { friday: "", saturday: "", orders: [] };
+
+  const schedule = buildDispatchSchedule({
     today,
     windowDays: size,
     crops: matched.map((plant) => ({
@@ -208,4 +228,69 @@ export async function loadDispatchSchedule(now = moment().utcOffset(IST_OFFSET),
     })),
     liveCountByPlant,
   });
+  return { ...schedule, weekendDispatched };
+}
+
+async function loadWeekendDispatched({ plants, friday, saturday }) {
+  const plantIds = plants.map((plant) => plant._id);
+  if (!plantIds.length) return { friday, saturday, orders: [] };
+  const start = istDay(friday).utc().toDate();
+  const end = istDay(saturday).endOf("day").utc().toDate();
+  const rows = await Order.find({
+    plantName: { $in: plantIds.map(oid) },
+    orderStatus: { $in: WEEKEND_DISPATCH_STATUSES },
+    $or: [{ quotaSource: { $ne: "dealer" } }, { quotaSource: { $exists: false } }],
+    $and: [
+      {
+        $or: [
+          { dispatchHistory: { $elemMatch: { date: { $gte: start, $lte: end } } } },
+          { statusChanges: { $elemMatch: { newStatus: { $in: ["DISPATCHED", "COMPLETED"] }, createdAt: { $gte: start, $lte: end } } } },
+        ],
+      },
+    ],
+  })
+    .select(
+      "orderId farmer orderFor deliveryDate plantName plantSubtype orderStatus numberOfPlants additionalPlants sowingDone sowingPartialCover sowingCoverSources sowingCoverReversedAt dispatchHistory statusChanges"
+    )
+    .lean();
+
+  const farmerIds = [...new Set(rows.map((row) => String(row.farmer || "")).filter(isObjectId))];
+  const farmers = farmerIds.length
+    ? await Farmer.find({ _id: { $in: farmerIds } }).select("name village taluka talukaName district districtName").lean()
+    : [];
+  const farmerById = new Map(farmers.map((row) => [String(row._id), row]));
+  const villageIds = [...new Set(farmers.map((row) => text(row.village)).filter(isObjectId))];
+  const villages = villageIds.length ? await Village.find({ _id: { $in: villageIds } }).select("village").lean() : [];
+  const villageName = new Map(villages.map((row) => [String(row._id), row.village]));
+
+  const plantById = new Map(plants.map((plant) => [String(plant._id), plant]));
+  const wanted = new Set([friday, saturday]);
+  const orders = [];
+  for (const row of rows) {
+    const plant = plantById.get(String(row.plantName));
+    const subtype = (plant?.subtypes || []).find((item) => String(item._id) === String(row.plantSubtype || ""));
+    const place = orderPlace(row, farmerById.get(String(row.farmer || "")), villageName);
+    for (const day of orderDispatchDays(row)) {
+      if (!wanted.has(day)) continue;
+      const plantsOut = dispatchedPlantsOn(row, day);
+      if (!plantsOut) continue;
+      orders.push({
+        orderId: row.orderId ?? "",
+        day,
+        dayLabel: day === friday ? "Friday" : "Saturday",
+        crop: scheduleCropKey(plant?.name) || "",
+        plantName: plant?.name || "",
+        subtypeName: subtype?.name || "Variety",
+        farmerName: place.farmerName,
+        village: place.village,
+        taluka: place.taluka,
+        district: place.district,
+        plants: plantsOut,
+        sowingAllowed: plant?.sowingAllowed === true,
+        cover: orderCoverLabel(row),
+      });
+    }
+  }
+  orders.sort((a, b) => a.day.localeCompare(b.day) || a.plantName.localeCompare(b.plantName) || String(a.farmerName).localeCompare(String(b.farmerName)));
+  return { friday, saturday, orders };
 }
