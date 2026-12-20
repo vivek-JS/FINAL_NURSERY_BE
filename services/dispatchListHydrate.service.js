@@ -107,6 +107,7 @@ const ORDER_LIST_SELECT = [
   "deliveryChallanPdfUrl",
   "deliveryChallanPdfGeneratedAt",
   "deliveryChallanPdfHistory",
+  "printAdvanceOnDc",
 ].join(" ");
 
 let dispatchListIndexOnce = null;
@@ -261,6 +262,7 @@ async function loadSummaryOrders(ids) {
         officialDeliveryChallanNumber: 1,
         officialNonBillableDeliveryChallanNumber: 1,
         deliveryChallanPdfUrl: 1,
+        printAdvanceOnDc: 1,
         plantLineItems: {
           $map: {
             input: { $ifNull: ["$plantLineItems", []] },
@@ -458,6 +460,7 @@ function shapeOrder(order, lookup) {
     deliveryChallanPdfUrl: order.deliveryChallanPdfUrl || "",
     deliveryChallanPdfGeneratedAt: order.deliveryChallanPdfGeneratedAt || null,
     deliveryChallanPdfHistory: order.deliveryChallanPdfHistory || [],
+    printAdvanceOnDc: order.printAdvanceOnDc !== false,
     plantDetails: defined({ name: plantName, subtypeName }),
     farmerName: farmer?.name || "",
     contact: farmer?.mobileNumber,
@@ -496,6 +499,8 @@ function shapeOrder(order, lookup) {
       officialDeliveryChallanNumber: order.officialDeliveryChallanNumber,
       officialNonBillableDeliveryChallanNumber:
         order.officialNonBillableDeliveryChallanNumber || "",
+      printAdvanceOnDc: order.printAdvanceOnDc !== false,
+      deliveryChallanPdfUrl: order.deliveryChallanPdfUrl || "",
       bookingSlot,
       plantID: plantNameId,
       plantSubtypeID: plantSubtypeId,

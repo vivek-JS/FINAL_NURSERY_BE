@@ -343,6 +343,24 @@ test("renderDeliveryChallanDocument includes Marathi header", () => {
   assert.equal(pages[0].remaining, pages[0].dispatchTotal - pages[0].totalPaid);
 });
 
+test("unchecked printAdvanceOnDc omits payment rows and keeps remaining", () => {
+  const dispatch = {
+    ...sampleDispatch,
+    orderIds: [
+      {
+        ...sampleDispatch.orderIds[0],
+        printAdvanceOnDc: false,
+      },
+    ],
+  };
+  const pages = mapDispatchToChallanPages(dispatch);
+  assert.equal(pages[0].paymentEntries.length, 0);
+  assert.equal(pages[0].totalPaid, 500);
+  assert.equal(pages[0].remaining, pages[0].dispatchTotal - 500);
+  const html = renderDeliveryChallanDocument(pages, "Test");
+  assert.doesNotMatch(html, /पेमेंट तपशील/);
+});
+
 test("renderRamBiotechInvoiceDocument includes company and terms", () => {
   const pages = mapDispatchToRamInvoicePages(sampleDispatch);
   const html = renderRamBiotechInvoiceDocument(pages, "Test");

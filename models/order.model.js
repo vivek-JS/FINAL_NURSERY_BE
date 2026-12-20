@@ -1346,6 +1346,14 @@ const orderSchema = new Schema(
       default: "",
       trim: true,
     },
+    /**
+     * When false, the delivery challan omits this order's payment/advance lines.
+     * Missing/undefined prints advance (legacy default).
+     */
+    printAdvanceOnDc: {
+      type: Boolean,
+      default: true,
+    },
     deliveryChallanPdfGeneratedAt: {
       type: Date,
       default: null,

@@ -1689,6 +1689,16 @@ const createOne = (Model, modelName) =>
   });
 const { isValidObjectId } = mongoose;
 
+/** Same rule as orderDeliveryChallanPdf.service isFinalDcPdf — keep factory off the PDF stack. */
+function isFinalOrderDcPdf(url) {
+  const value = String(url || "").trim();
+  if (!/^https?:\/\//i.test(value)) return false;
+  if (/mock-reports\.example\.com|example\.com|YOUR_DOMAIN|localhost|127\.0\.0\.1/i.test(value)) {
+    return false;
+  }
+  return true;
+}
+
 const updateOne = (Model, modelName, allowedFields) =>
   catchAsync(async (req, res, next) => {
     const { id } = req.body;
@@ -2630,6 +2640,59 @@ const updateOne = (Model, modelName, allowedFields) =>
                 normalized ?? "—"
               }`,
             });
+          }
+        }
+      }
+
+      if (filteredBody.printAdvanceOnDc !== undefined) {
+        if (!canEditOrderCore) {
+          rejectedFields.push({
+            field: "printAdvanceOnDc",
+            reason: "INSUFFICIENT_PERMISSION",
+            detail:
+              "Only OFFICE_ADMIN, SUPER_ADMIN, ACCOUNTANT, or DISPATCH_MANAGER may change whether advance prints on the delivery challan.",
+            value: filteredBody.printAdvanceOnDc,
+          });
+          delete filteredBody.printAdvanceOnDc;
+        } else if (isFinalOrderDcPdf(existingDoc.deliveryChallanPdfUrl)) {
+          rejectedFields.push({
+            field: "printAdvanceOnDc",
+            reason: "DC_ALREADY_GENERATED",
+            detail:
+              "This delivery challan is already generated. It cannot be edited or regenerated.",
+            value: filteredBody.printAdvanceOnDc,
+          });
+          delete filteredBody.printAdvanceOnDc;
+        } else {
+          const raw = filteredBody.printAdvanceOnDc;
+          const next =
+            raw === true || raw === "true" || raw === 1 || raw === "1"
+              ? true
+              : raw === false || raw === "false" || raw === 0 || raw === "0"
+                ? false
+                : null;
+          if (next === null) {
+            rejectedFields.push({
+              field: "printAdvanceOnDc",
+              reason: "INVALID_VALUE",
+              detail: "printAdvanceOnDc must be true or false.",
+              value: raw,
+            });
+            delete filteredBody.printAdvanceOnDc;
+          } else {
+            const prev = existingDoc.printAdvanceOnDc !== false;
+            filteredBody.printAdvanceOnDc = next;
+            if (next !== prev) {
+              editHistoryEntries.push({
+                field: "printAdvanceOnDc",
+                previousValue: prev,
+                newValue: next,
+                changedBy: req.user ? req.user._id : null,
+                notes: `Delivery challan print advance changed from ${prev ? "yes" : "no"} to ${
+                  next ? "yes" : "no"
+                }`,
+              });
+            }
           }
         }
       }
@@ -5268,6 +5331,7 @@ const getAll = (Model, modelName) =>
           deliveryChallanPdfUrl: 1,
           deliveryChallanPdfGeneratedAt: 1,
           deliveryChallanPdfHistory: 1,
+          printAdvanceOnDc: { $ifNull: ["$printAdvanceOnDc", true] },
           orderId: 1,
           rate: 1,
           farmReadyDate: 1,

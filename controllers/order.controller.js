@@ -1239,6 +1239,7 @@ const updateOrder = updateOne(Order, "Order", [
   "expectedNursery", // Nursery site code from CMS (RB, GH, …)
   "batchNumber", // Lot / batch from complete-delivery form or manual edit
   "deliveryChallanInvoiceNumber", // Legacy / manual DC label when dispatch legs have no sequenced invoice #
+  "printAdvanceOnDc", // Whether the delivery challan prints this order's advance
   "freightCharges", // Per-order freight at delivery complete (legacy farmer-share mirror)
   "freight", // Split freight object (total / farmer / company / paidBy)
 ]);
