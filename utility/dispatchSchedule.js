@@ -3,6 +3,12 @@ import { deliveryDateToIstMoment } from "./istSlotDate.js";
 import { lagwadBoardQty, orderDueQty } from "./dispatchLagwadBuckets.js";
 
 export const SCHEDULE_MONTHS = 6;
+export const DEFAULT_WINDOW_DAYS = 10;
+export const MIN_WINDOW_DAYS = 1;
+export const MAX_WINDOW_DAYS = 30;
+/** Orders still waiting to go out. Dispatch process is left out for now. */
+export const SCHEDULE_DUE_STATUSES = ["ACCEPTED", "PENDING", "FARM_READY", "READY_FOR_DISPATCH"];
+const SCHEDULE_DUE_SET = new Set(SCHEDULE_DUE_STATUSES);
 const YMD = "YYYY-MM-DD";
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -25,10 +31,27 @@ export function varietyKey(plantId, subtypeId) {
   return `${plantId || ""}|${subtypeId || ""}`;
 }
 
+/** Whole days from 1 to 30. Missing or invalid values stay on the 10-day default. */
+export function parseScheduleWindowDays(value) {
+  const days = Math.floor(Number(value));
+  if (!Number.isFinite(days) || days < MIN_WINDOW_DAYS) return DEFAULT_WINDOW_DAYS;
+  return Math.min(MAX_WINDOW_DAYS, days);
+}
+
 function periodLabel(start, end, todayYear) {
-  const month = MONTHS[start.month()];
-  const span = `${start.date()}–${end.date()} ${month}`;
-  return start.year() === todayYear ? span : `${span} ${start.year()}`;
+  if (start.isSame(end, "day")) {
+    const one = `${start.date()} ${MONTHS[start.month()]}`;
+    return start.year() === todayYear ? one : `${one} ${start.year()}`;
+  }
+  if (start.month() === end.month() && start.year() === end.year()) {
+    const span = `${start.date()}–${end.date()} ${MONTHS[start.month()]}`;
+    return start.year() === todayYear ? span : `${span} ${start.year()}`;
+  }
+  const left = `${start.date()} ${MONTHS[start.month()]}`;
+  const right = `${end.date()} ${MONTHS[end.month()]}`;
+  if (start.year() === todayYear && end.year() === todayYear) return `${left}–${right}`;
+  if (start.year() === end.year()) return `${left}–${right} ${start.year()}`;
+  return `${left} ${start.year()}–${right} ${end.year()}`;
 }
 
 /** Calendar decade containing this day: 1–10, 11–20, or 21 through month end. */
@@ -48,13 +71,15 @@ export function decadeOf(ymd, todayYear) {
   };
 }
 
-/** Current decade through the decade that contains today plus `months`. */
+/** Today through today plus `months`. */
 export function scheduleBounds(todayYmd, months = SCHEDULE_MONTHS) {
   const today = moment(todayYmd, YMD, true);
   if (!today.isValid()) return null;
-  const current = decadeOf(today.format(YMD), today.year());
-  const last = decadeOf(today.clone().add(months, "months").format(YMD), today.year());
-  return { today: today.format(YMD), from: current.from, to: last.to };
+  return {
+    today: today.format(YMD),
+    from: today.format(YMD),
+    to: today.clone().add(months, "months").format(YMD),
+  };
 }
 
 export function listDecades(fromYmd, toYmd, todayYear) {
@@ -70,6 +95,32 @@ export function listDecades(fromYmd, toYmd, todayYear) {
   return periods;
 }
 
+/** Contiguous windows of `windowDays` from `fromYmd` through `toYmd`. */
+export function listWindows(fromYmd, toYmd, windowDays, todayYear) {
+  const periods = [];
+  let cursor = moment(fromYmd, YMD, true);
+  const end = moment(toYmd, YMD, true);
+  const size = parseScheduleWindowDays(windowDays);
+  const year = todayYear || cursor.year();
+  while (cursor.isValid() && !cursor.isAfter(end, "day")) {
+    const start = cursor.clone();
+    const last = moment.min(start.clone().add(size - 1, "days"), end);
+    periods.push({
+      key: start.format(YMD),
+      from: start.format(YMD),
+      to: last.format(YMD),
+      label: periodLabel(start, last, year),
+    });
+    cursor = last.clone().add(1, "day");
+  }
+  return periods;
+}
+
+function windowFor(ymd, periods) {
+  if (!ymd) return null;
+  return periods.find((period) => ymd >= period.from && ymd <= period.to) || null;
+}
+
 function ymdOf(value) {
   if (!value) return "";
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
@@ -77,7 +128,7 @@ function ymdOf(value) {
 }
 
 function emptyCell() {
-  return { delivery: 0, willBeReady: 0, alreadyReady: 0, overdue: 0 };
+  return { delivery: 0, willBeReady: 0, alreadyReady: 0, overdue: 0, orders: [], stock: [] };
 }
 
 function hasPlants(cell) {
@@ -89,7 +140,31 @@ function dayLabel(ymd) {
   return `${day.date()} ${MONTHS[day.month()]}`;
 }
 
-function present(cell, days) {
+function presentOrder(order, plants, ymd, today) {
+  return {
+    orderId: order.orderId ?? "",
+    farmerName: order.farmerName || "Farmer",
+    village: order.village || "",
+    taluka: order.taluka || "",
+    district: order.district || "",
+    deliveryDate: ymd,
+    plants,
+    pastDue: Boolean(ymd && ymd < today),
+  };
+}
+
+function presentStock(entry) {
+  return {
+    kind: entry.kind,
+    title: entry.title || "",
+    subtitle: entry.subtitle || "",
+    readyDate: entry.readyDate || "",
+    shed: entry.shed || "",
+    plants: entry.plants,
+  };
+}
+
+function present(cell, days, overdueDays, readyStock) {
   return {
     delivery: cell.delivery,
     willBeReady: cell.willBeReady,
@@ -97,6 +172,8 @@ function present(cell, days) {
     overdue: cell.overdue,
     position: cell.alreadyReady + cell.willBeReady - cell.delivery,
     days,
+    overdueDays,
+    readyStock,
   };
 }
 
@@ -107,20 +184,42 @@ function liveCountFor(line, crops, liveCountByPlant) {
   return liveCountByPlant[plant?.plantName] || liveCountByPlant[line.plantId] || null;
 }
 
+function eachDay(fromYmd, toYmd) {
+  const days = [];
+  let cursor = moment(fromYmd, YMD, true);
+  const end = moment(toYmd, YMD, true);
+  while (cursor.isValid() && !cursor.isAfter(end, "day")) {
+    days.push(cursor.format(YMD));
+    cursor.add(1, "day");
+  }
+  return days;
+}
+
 /**
  * Period rows for banana, papaya, and watermelon.
- * Delivery before the current decade rolls into that decade. Ready-on-or-before today
- * is ready now on the current decade only. Later ready dates stay on their own day.
+ * Delivery before today rolls into the current window. Ready-on-or-before today
+ * is ready now on the current window only. Later ready dates stay on their own day.
  */
-export function buildDispatchSchedule({ today, crops, orders, lines, sowings, liveCountByPlant, months = SCHEDULE_MONTHS }) {
+export function buildDispatchSchedule({
+  today,
+  crops,
+  orders,
+  lines,
+  sowings,
+  liveCountByPlant,
+  months = SCHEDULE_MONTHS,
+  windowDays = DEFAULT_WINDOW_DAYS,
+}) {
   const bounds = scheduleBounds(today, months);
-  if (!bounds) return { today: "", from: "", to: "", crops: [] };
+  if (!bounds) return { today: "", from: "", to: "", windowDays: parseScheduleWindowDays(windowDays), crops: [] };
+  const size = parseScheduleWindowDays(windowDays);
   const todayYear = Number(bounds.today.slice(0, 4));
-  const periods = listDecades(bounds.from, bounds.to, todayYear);
-  const knownPeriods = new Set(periods.map((period) => period.key));
-  const current = decadeOf(bounds.today, todayYear);
+  const periods = listWindows(bounds.from, bounds.to, size, todayYear);
+  const current = periods[0] || null;
   const cells = new Map();
   const daysByVariety = new Map();
+  const overdueByVariety = new Map();
+  const readyStockByVariety = new Map();
 
   const prepared = (crops || []).map((crop) => ({
     ...crop,
@@ -155,45 +254,69 @@ export function buildDispatchSchedule({ today, crops, orders, lines, sowings, li
   function dayFor(key, ymd) {
     if (!daysByVariety.has(key)) daysByVariety.set(key, new Map());
     const days = daysByVariety.get(key);
-    if (!days.has(ymd)) days.set(ymd, { delivery: 0, willBeReady: 0 });
+    if (!days.has(ymd)) days.set(ymd, { delivery: 0, willBeReady: 0, orders: [], stock: [] });
     return days.get(ymd);
   }
 
+  function overdueFor(key, ymd) {
+    if (!overdueByVariety.has(key)) overdueByVariety.set(key, new Map());
+    const days = overdueByVariety.get(key);
+    if (!days.has(ymd)) days.set(ymd, { delivery: 0, orders: [] });
+    return days.get(ymd);
+  }
+
+  function pushReadyStock(key, entry) {
+    if (!readyStockByVariety.has(key)) readyStockByVariety.set(key, []);
+    readyStockByVariety.get(key).push(entry);
+  }
+
   for (const order of orders || []) {
-    const qty = orderDueQty(order);
+    const qty = SCHEDULE_DUE_SET.has(order.orderStatus) ? orderDueQty(order) : 0;
     const subtypeId = String(order.subtypeId || order.plantSubtype || "");
     if (!qty || !order.plantId || !subtypeId) continue;
     ensureSubtype(order.plantId, subtypeId);
     const key = varietyKey(order.plantId, subtypeId);
     const ymd = ymdOf(order.deliveryDate);
     if (!ymd || ymd > bounds.to) continue;
+    const shown = presentOrder(order, qty, ymd, bounds.today);
     if (ymd < bounds.from) {
+      if (!current) continue;
       const cell = cellFor(current.key, key);
       cell.delivery += qty;
       cell.overdue += qty;
+      const day = overdueFor(key, ymd);
+      day.delivery += qty;
+      day.orders.push(shown);
       continue;
     }
-    const decade = decadeOf(ymd, todayYear);
-    if (!decade || !knownPeriods.has(decade.key)) continue;
-    const cell = cellFor(decade.key, key);
+    const period = windowFor(ymd, periods);
+    if (!period) continue;
+    const cell = cellFor(period.key, key);
     cell.delivery += qty;
     if (ymd < bounds.today) cell.overdue += qty;
-    dayFor(key, ymd).delivery += qty;
+    const day = dayFor(key, ymd);
+    day.delivery += qty;
+    day.orders.push(shown);
   }
 
-  function placeStock(plantId, subtypeId, ymd, qty) {
+  function placeStock(plantId, subtypeId, ymd, qty, entry) {
     if (!qty || !plantId || !subtypeId) return;
     ensureSubtype(plantId, subtypeId);
     const key = varietyKey(plantId, subtypeId);
+    const stock = presentStock({ ...entry, plants: qty, readyDate: ymd || bounds.today });
     if (!ymd || ymd <= bounds.today) {
+      if (!current) return;
       cellFor(current.key, key).alreadyReady += qty;
+      pushReadyStock(key, stock);
       return;
     }
     if (ymd > bounds.to) return;
-    const decade = decadeOf(ymd, todayYear);
-    if (!decade || !knownPeriods.has(decade.key)) return;
-    cellFor(decade.key, key).willBeReady += qty;
-    dayFor(key, ymd).willBeReady += qty;
+    const period = windowFor(ymd, periods);
+    if (!period) return;
+    cellFor(period.key, key).willBeReady += qty;
+    const day = dayFor(key, ymd);
+    day.willBeReady += qty;
+    day.stock.push(stock);
   }
 
   for (const line of lines || []) {
@@ -203,7 +326,13 @@ export function buildDispatchSchedule({ today, crops, orders, lines, sowings, li
       line.plantId,
       subtypeId,
       ymdOf(line.expectedReadyDate),
-      lagwadBoardQty(line, liveCountFor(line, prepared, liveCountByPlant))
+      lagwadBoardQty(line, liveCountFor(line, prepared, liveCountByPlant)),
+      {
+        kind: "lagwad",
+        title: line.batchNumber ? `Batch ${line.batchNumber}` : "Lagwad",
+        subtitle: line.shed || "",
+        shed: line.shed || "",
+      }
     );
   }
 
@@ -211,7 +340,13 @@ export function buildDispatchSchedule({ today, crops, orders, lines, sowings, li
   for (const sowing of sowings || []) {
     const subtypeId = String(sowing.subtypeId || "");
     if (!sowingPlantIds.has(String(sowing.plantId))) continue;
-    placeStock(sowing.plantId, subtypeId, ymdOf(sowing.expectedReadyDate), Math.floor(Number(sowing.plants) || 0));
+    const sown = sowing.sowingDate || sowing.sowDay || "";
+    placeStock(sowing.plantId, subtypeId, ymdOf(sowing.expectedReadyDate), Math.floor(Number(sowing.plants) || 0), {
+      kind: "sowing",
+      title: sowing.requestNumber || sowing.sowingName || "Sowing",
+      subtitle: sown ? `Sown ${sown}` : "",
+      shed: sowing.shedName || sowing.shed || "",
+    });
   }
 
   const payload = [];
@@ -225,6 +360,7 @@ export function buildDispatchSchedule({ today, crops, orders, lines, sowings, li
           plantName: crop.plantName,
           subtypeId: subtype.subtypeId,
           subtypeName: subtype.subtypeName,
+          sowingAllowed: crop.sowingAllowed,
           key: varietyKey(crop.plantId, subtype.subtypeId),
         }))
       )
@@ -234,20 +370,17 @@ export function buildDispatchSchedule({ today, crops, orders, lines, sowings, li
     const periodRows = periods
       .filter((period) => {
         if (!varieties.length) return false;
-        if (period.key === current.key) return true;
+        if (period.key === current?.key) return true;
         return varieties.some((variety) => hasPlants(cells.get(period.key)?.get(variety.key) || emptyCell()));
       })
       .map((period) => {
         const byVariety = {};
+        const span = eachDay(period.from, period.to);
         for (const variety of varieties) {
           const cell = cells.get(period.key)?.get(variety.key) || emptyCell();
-          const days = [];
-          for (const [date, day] of [...(daysByVariety.get(variety.key) || new Map()).entries()].sort((a, b) =>
-            a[0].localeCompare(b[0])
-          )) {
-            if (date < period.from || date > period.to) continue;
-            if (!day.delivery && !day.willBeReady) continue;
-            days.push({
+          const days = span.map((date) => {
+            const day = daysByVariety.get(variety.key)?.get(date) || { delivery: 0, willBeReady: 0, orders: [], stock: [] };
+            return {
               date,
               label: dayLabel(date),
               delivery: day.delivery,
@@ -255,16 +388,35 @@ export function buildDispatchSchedule({ today, crops, orders, lines, sowings, li
               alreadyReady: 0,
               overdue: 0,
               position: day.willBeReady - day.delivery,
-            });
-          }
-          byVariety[variety.key] = present(cell, days);
+              orders: day.orders,
+              stock: day.stock,
+            };
+          });
+          const overdueDays =
+            period.key === current?.key
+              ? [...(overdueByVariety.get(variety.key) || new Map()).entries()]
+                  .sort((a, b) => a[0].localeCompare(b[0]))
+                  .map(([date, day]) => ({
+                    date,
+                    label: dayLabel(date),
+                    delivery: day.delivery,
+                    willBeReady: 0,
+                    alreadyReady: 0,
+                    overdue: day.delivery,
+                    position: -day.delivery,
+                    orders: day.orders,
+                    stock: [],
+                  }))
+              : [];
+          const readyStock = period.key === current?.key ? readyStockByVariety.get(variety.key) || [] : [];
+          byVariety[variety.key] = present(cell, days, overdueDays, readyStock);
         }
         return {
           key: period.key,
           from: period.from,
           to: period.to,
           label: period.label,
-          current: period.key === current.key,
+          current: period.key === current?.key,
           varieties: byVariety,
         };
       });
@@ -273,15 +425,17 @@ export function buildDispatchSchedule({ today, crops, orders, lines, sowings, li
       key: spec.key,
       label: spec.label,
       plantName: matches.length === 1 ? matches[0].plantName : spec.label,
-      varieties: varieties.map(({ key, plantId, subtypeId, subtypeName }) => ({
+      sowingAllowed: matches.some((crop) => crop.sowingAllowed),
+      varieties: varieties.map(({ key, plantId, subtypeId, subtypeName, sowingAllowed }) => ({
         key,
         plantId,
         subtypeId,
         subtypeName,
+        sowingAllowed,
       })),
       periods: periodRows,
     });
   }
 
-  return { today: bounds.today, from: bounds.from, to: bounds.to, crops: payload };
+  return { today: bounds.today, from: bounds.from, to: bounds.to, windowDays: size, crops: payload };
 }

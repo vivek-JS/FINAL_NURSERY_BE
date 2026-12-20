@@ -1,10 +1,14 @@
 import mongoose from "mongoose";
 import moment from "moment";
 import Order from "../models/order.model.js";
+import Village from "../models/village.model.js";
+import PlantCms from "../models/plantCms.model.js";
+import SowingEntry from "../models/sowingEntry.model.js";
 import { IST_OFFSET, deliveryDateToIstMoment } from "../utility/istSlotDate.js";
 import { OVERDUE_LOOKBACK_DAYS } from "../utility/capacityBoardMetrics.js";
 import { DISPATCH_DUE_STATUSES, istDay, lagwadBoardQty, orderDueQty } from "../utility/dispatchLagwadBuckets.js";
 import { lagwadInSlot, orderInSlot } from "../utility/dispatchSlotWindow.js";
+import { sowDayFrom } from "../modules/sowingEntries/mapSowingEntry.js";
 import { physicalCountAsOn } from "./actualStock.service.js";
 import { loadSlotIdSet, loadSlotLagwadLines, resolveCropContext } from "./dispatchLagwadSources.js";
 
@@ -15,10 +19,30 @@ function ymdOf(value) {
   return value ? deliveryDateToIstMoment(value)?.format(YMD) || "" : "";
 }
 
+const isObjectId = (value) => /^[a-f\d]{24}$/i.test(String(value || ""));
+const text = (value) => String(value || "").trim();
+
 function farmerName(order) {
+  const booked = text(order?.orderFor?.name);
+  if (booked) return booked;
   const farmer = order?.farmer;
   if (farmer && typeof farmer === "object" && farmer.name) return String(farmer.name).trim();
   return "Farmer";
+}
+
+function placeOf(order, villageName) {
+  const farmer = order?.farmer && typeof order.farmer === "object" ? order.farmer : {};
+  const booked = order?.orderFor && typeof order.orderFor === "object" ? order.orderFor : {};
+  const rawVillage = text(farmer.village);
+  return {
+    village: text(booked.village) || villageName.get(rawVillage) || (isObjectId(rawVillage) ? "" : rawVillage),
+    taluka: text(booked.talukaName) || text(booked.taluka) || text(farmer.talukaName) || (isObjectId(farmer.taluka) ? "" : text(farmer.taluka)),
+    district:
+      text(booked.districtName) ||
+      text(booked.district) ||
+      text(farmer.districtName) ||
+      (isObjectId(farmer.district) ? "" : text(farmer.district)),
+  };
 }
 
 /**
@@ -45,13 +69,33 @@ export async function getDispatchSlotDetail({ plantId, subtypeId, from, to, incl
   };
   if (subtypeId) filter.plantSubtype = asId(subtypeId);
 
-  const [orderRows, lineRows] = await Promise.all([
+  const plant = await PlantCms.findById(plantId).select("sowingAllowed").lean();
+  const sowingAllowed = plant?.sowingAllowed === true;
+  const [orderRows, lineRows, sowingRows] = await Promise.all([
     Order.find(filter)
-      .select("orderId farmer deliveryDate orderStatus numberOfPlants additionalPlants remainingPlants quotaSource vehicleLoaded vehicleLoadedQuantity")
-      .populate("farmer", "name")
+      .select(
+        "orderId farmer orderFor deliveryDate orderStatus numberOfPlants additionalPlants remainingPlants quotaSource vehicleLoaded vehicleLoadedQuantity"
+      )
+      .populate("farmer", "name village taluka talukaName district districtName")
       .lean(),
-    loadSlotLagwadLines(slotIds),
+    sowingAllowed ? [] : loadSlotLagwadLines(slotIds),
+    sowingAllowed
+      ? SowingEntry.find({
+          plantId: asId(plantId),
+          ...(subtypeId ? { subtypeId: asId(subtypeId) } : {}),
+          isIrrelevant: { $ne: true },
+          remainingPlants: { $gt: 0 },
+          readyPlantsReceived: { $ne: false },
+        })
+          .select("requestNumber sowingDate sowDay sowingName shedName plantReadyDate remainingPlants")
+          .lean()
+      : [],
   ]);
+  const villageIds = [
+    ...new Set(orderRows.map((order) => text(order?.farmer?.village)).filter(isObjectId)),
+  ];
+  const villages = villageIds.length ? await Village.find({ _id: { $in: villageIds } }).select("village").lean() : [];
+  const villageName = new Map(villages.map((row) => [String(row._id), row.village]));
 
   const window = { from, to, includeOverdue, lookbackStart };
   const orders = [];
@@ -63,6 +107,7 @@ export async function getDispatchSlotDetail({ plantId, subtypeId, from, to, incl
     orders.push({
       orderId: order.orderId,
       farmerName: farmerName(order),
+      ...placeOf(order, villageName),
       deliveryDate,
       plants,
       pastDue: Boolean(deliveryDate && deliveryDate < today),
@@ -77,6 +122,7 @@ export async function getDispatchSlotDetail({ plantId, subtypeId, from, to, incl
     const readyDate = ymdOf(line.expectedReadyDate);
     if (!lagwadInSlot(readyDate, window)) continue;
     lines.push({
+      kind: "lagwad",
       readyDate,
       quantity,
       batchNumber: line.batchNumber || "",
@@ -84,13 +130,32 @@ export async function getDispatchSlotDetail({ plantId, subtypeId, from, to, incl
     });
   }
 
+  const sowings = [];
+  for (const entry of sowingRows) {
+    const quantity = Math.floor(Number(entry.remainingPlants) || 0);
+    if (!quantity) continue;
+    const readyDate = sowDayFrom(entry.plantReadyDate);
+    if (!lagwadInSlot(readyDate, window)) continue;
+    sowings.push({
+      kind: "sowing",
+      readyDate,
+      quantity,
+      requestNumber: entry.requestNumber || entry.sowingName || "",
+      sowingDate: entry.sowDay || sowDayFrom(entry.sowingDate) || entry.sowingDate || "",
+      shed: entry.shedName || "",
+    });
+  }
+
+  const stock = sowingAllowed ? sowings : lines;
   return {
     from,
     to,
     today,
+    sowingAllowed,
     orders,
-    lines,
+    lines: stock,
+    sowings,
     stillToGive: orders.reduce((sum, order) => sum + order.plants, 0),
-    plants: lines.reduce((sum, line) => sum + line.quantity, 0),
+    plants: stock.reduce((sum, line) => sum + line.quantity, 0),
   };
 }
