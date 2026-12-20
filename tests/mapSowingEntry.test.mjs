@@ -2,6 +2,21 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { sowDayFrom, sowingNameOf, toSowingEntryListItem } from "../modules/sowingEntries/mapSowingEntry.js";
 
+test("nursery ready plants list excess ignores plants still on the way", () => {
+  const item = toSowingEntryListItem({
+    subtypeName: "Pandurang",
+    nurseryCode: "gh",
+    plantsSowed: 20040,
+    plantsReceived: 8000,
+    orderCoveredPlants: 12000,
+    noMortalityReserve: true,
+    excessPlants: 20040,
+  });
+  assert.equal(item.nurseryCode, "GH");
+  assert.equal(item.excessPlants, 0);
+  assert.equal(item.sowedQuantity, 20040);
+});
+
 test("june and जुने are the sowing name Old/June, and the date stays", () => {
   assert.equal(sowingNameOf("june"), "Old/June");
   assert.equal(sowingNameOf("जुने"), "Old/June");

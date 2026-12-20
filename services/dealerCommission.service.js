@@ -458,8 +458,7 @@ export async function fetchDealerOrders(dealerId, { startDate, endDate } = {}) {
       {
         $or: [
           { orderBookingDate: dateFilter },
-          { createdAt: dateFilter },
-          { updatedAt: dateFilter },
+          { orderBookingDate: null, createdAt: dateFilter },
         ],
       },
     ];

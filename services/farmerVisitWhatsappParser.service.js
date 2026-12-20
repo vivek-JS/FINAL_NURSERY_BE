@@ -10,8 +10,20 @@
  *   "Padsthal, ( Indapur)\nMahesh Kolekar & Dealer Prakash Madakar"
  */
 
-const ORDERISH =
-  /\b(order|ऑर्डर|रोप|crate|क्रेट|tid\b|dispatch|लागवड|सोईंग|sowing|RB_?\d|CB_?\d|SB_?\d|लेडीज|gents|ladies)\b/i;
+/** Slip / booking-bot lines — not a farmer meet caption. */
+const HARD_ORDERISH =
+  /\b(order|ऑर्डर|crate|क्रेट|tid\b|dispatch|सोईंग|sowing|RB_?\d|CB_?\d|SB_?\d|लेडीज|gents|ladies)\b/i;
+
+/** Boss pep-talk / morning sheet / planning chatter — not a farmer meet. */
+const CHAT_NOISE =
+  /commitment\s*sheet|good\s*morning|welcome[\s,.]|planning|personal\s*(ला|la)?\s*message|message\s*टाका|पूर्ण\s*ताकद|बुकिंग\s*चालू|अव्वल\s*अस|हीच\s*वेळ|गजाननजी|शिल्लक|रिफंड|order\s*id/i;
+
+/** Short group acks — never a farmer visit. */
+const ACK_ONLY =
+  /^(ओ\s*के|ok|okay|सरजी|sirji|sir)([\s,.]*(ओ\s*के|ok|okay|सरजी|sirji|sir))*$/i;
+
+/** Real field-meet cue in caption (photo optional). Avoid \\b — weak on Devanagari. */
+const VISIT_CUE = /(?:^|[\s,.-])(भेट|bhet|vijit|visit|meet|plot)(?:$|[\s,.-])/i;
 
 export function normalizeVisitToken(value) {
   return String(value || "")
@@ -25,18 +37,54 @@ export function normalizeUniquePart(value) {
   return normalizeVisitToken(value).toLowerCase().replace(/\s+/g, " ");
 }
 
+export function isChatNoiseFarmerCaption(text = "") {
+  const raw = String(text || "").trim();
+  if (!raw) return true;
+  const flat = raw.replace(/\s+/g, " ").trim();
+  if (CHAT_NOISE.test(raw) || CHAT_NOISE.test(flat)) return true;
+  if (ACK_ONLY.test(flat)) return true;
+  // Long motivational / multi-sentence chat.
+  if (raw.length > 120 && !VISIT_CUE.test(raw)) return true;
+  if ((raw.match(/[.!?।]/g) || []).length >= 2 && !VISIT_CUE.test(raw)) return true;
+  return false;
+}
+
+/**
+ * Countable field visit for dashboard / inbound.
+ * Almost always a photo caption; plain text only if short name/village or “… भेट”.
+ */
+export function isCountableFarmerVisit(visitOrText, { hasMedia = false } = {}) {
+  const isObj = visitOrText && typeof visitOrText === "object";
+  const text = String(
+    isObj
+      ? visitOrText.rawMessage ||
+          visitOrText.caption ||
+          [visitOrText.farmerName, visitOrText.villageName].filter(Boolean).join(" ")
+      : visitOrText || ""
+  ).trim();
+  const photo = isObj ? Boolean(visitOrText.hasPhoto) : Boolean(hasMedia);
+  if (!text) return false;
+  if (isChatNoiseFarmerCaption(text)) return false;
+  if (HARD_ORDERISH.test(text) && !VISIT_CUE.test(text)) return false;
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length < 2) return false;
+  if (photo) return text.length <= 280;
+  if (VISIT_CUE.test(text)) return text.length <= 160 && words.length <= 16;
+  // No photo and no “भेट” → only very short name / village captions.
+  return text.length <= 70 && words.length <= 6;
+}
+
 export function looksLikeFarmerVisitCaption(text, { hasMedia = false } = {}) {
   const raw = String(text || "").trim();
   if (!raw) return false;
   if (raw.length < 3 || raw.length > 280) return false;
-  if (ORDERISH.test(raw)) return false;
+  if (HARD_ORDERISH.test(raw) && !VISIT_CUE.test(raw)) return false;
+  if (isChatNoiseFarmerCaption(raw)) return false;
   const words = raw.split(/\s+/).filter(Boolean);
   if (words.length < 2) return false;
   const digitRatio = (raw.replace(/\D/g, "").length || 0) / Math.max(raw.length, 1);
   if (digitRatio > 0.35) return false;
-  // Prefer photo+caption; still allow short plain text visits in the group.
-  if (!hasMedia && raw.length > 160 && !/\n|,|\(|&|dealer|भेट|visit/i.test(raw)) return false;
-  return true;
+  return isCountableFarmerVisit(raw, { hasMedia });
 }
 
 function stripDealerPrefix(name) {
@@ -72,8 +120,17 @@ function parsePlaceLine(line) {
   return { villageName: text.replace(/,$/, "").trim(), talukaName: "" };
 }
 
+function stripVisitCueToken(text) {
+  return String(text || "")
+    .replace(/\s*[-–—,.]?\s*(भेट|bhet|vijit|visit|meet)\s*$/i, "")
+    .replace(/^\s*(भेट|bhet|vijit|visit|meet)\s+/i, "")
+    .trim();
+}
+
 function splitNameVillageTokens(text) {
-  const cleaned = normalizeVisitToken(text).replace(/\n+/g, " ");
+  let cleaned = normalizeVisitToken(text).replace(/\n+/g, " ");
+  const hadVisitCue = VISIT_CUE.test(cleaned);
+  cleaned = stripVisitCueToken(cleaned);
   // "Name - Village" / "Name – Village"
   const dash = cleaned.match(/^(.+?)\s*[-–—]\s+(.+)$/);
   if (dash) {
@@ -89,9 +146,17 @@ function splitNameVillageTokens(text) {
   if (at) {
     return { farmerName: at[1].trim(), villageName: at[2].trim() };
   }
+  // "वावलडा येथे … भेट" place-first lines — keep whole as farmer/place caption.
+  if (hadVisitCue && /\bयेथे\b|\byethe\b/i.test(cleaned)) {
+    return { farmerName: cleaned, villageName: "" };
+  }
   const tokens = cleaned.split(" ").filter(Boolean);
   if (tokens.length < 2) {
     return { farmerName: cleaned, villageName: "" };
+  }
+  // "Vivek Chaudhari भेट" → farmer only (cue already stripped).
+  if (hadVisitCue && tokens.length <= 4) {
+    return { farmerName: tokens.join(" "), villageName: "" };
   }
   return {
     farmerName: tokens.slice(0, -1).join(" "),

@@ -8,6 +8,7 @@ import {
   applyCrateFollowLoad,
   selectGapUnloadLines,
 } from "./whatsappHardeningLoadApply.service.js";
+import { changePrimaryActivityQty } from "./whatsappPrimaryLedger.service.js";
 function effects(action, qty) {
   if (action === "mortality") return { stockChange: -qty, excessChange: 0 };
   if (action === "excess") return { stockChange: qty, excessChange: qty };
@@ -65,6 +66,10 @@ async function changeVehicleActivity(log, delta) {
 export async function changeLoggedActivity(log, nextQty) {
   const prev = Math.floor(Number(log.qty) || 0);
   const next = Math.floor(Number(nextQty) || 0);
+  if (log.kind === "primary" || String(log.action || "").startsWith("primary_")) {
+    if (log.action === "edit") return { stockChange: Math.floor(Number(log.stockChange) || 0), excessChange: 0 };
+    return changePrimaryActivityQty(log, next);
+  }
   const delta = next - prev;
   if (!delta) return effects(log.action, prev);
   if (["gap_minus", "gap_add", "edit"].includes(log.action)) await changeVehicleActivity(log, delta);

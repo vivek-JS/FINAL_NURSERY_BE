@@ -6,6 +6,7 @@ import {
 } from "../services/whatsappHardeningLoadApply.service.js";
 import { findDispatchActiveByIdOrTransport } from "../services/secondaryVehicleLoad.service.js";
 import { returnPlantsFromVehicle } from "../services/secondaryVehicleReturn.service.js";
+import { recordAppliedReturnNotices } from "../services/whatsappReturnNotice.service.js";
 
 /**
  * GET /api/v1/laboutward/whatsapp-hardening-pending
@@ -123,6 +124,7 @@ export async function approveWhatsAppHardeningPending(req, res) {
     const bodyLines = Array.isArray(req.body?.lines) ? req.body.lines : [];
     const errors = [];
     const appliedSummary = [];
+    const appliedReturns = [];
 
     for (const line of doc.lines) {
       if (line.status === "resolved") continue;
@@ -142,7 +144,7 @@ export async function approveWhatsAppHardeningPending(req, res) {
             errors.push(`${line.plant}: missing batch for return`);
             continue;
           }
-          await returnPlantsFromVehicle({
+          const returned = await returnPlantsFromVehicle({
             dispatchId: dispatchDoc._id,
             batchId: pick.batchId,
             sourceOutwardId: pick.secondaryOutwardId,
@@ -152,9 +154,17 @@ export async function approveWhatsAppHardeningPending(req, res) {
             reason: "ERP approve WhatsApp return",
             source: "APP",
           });
+          const toSowing = Boolean(returned?.sowBucket) || Boolean(returned?.slotRestore);
           line.status = "resolved";
           line.applied = [{ batchId: pick.batchId, plants: line.qty, label: pick.label || "" }];
           appliedSummary.push(`${line.shed} ${line.qty} वापस`);
+          appliedReturns.push({
+            qty: line.qty,
+            plant: line.plant || "",
+            variety: line.variety || "",
+            orderId: pick.orderId || returned?.orderId || null,
+            restoredTo: toSowing ? "sowing" : "shed",
+          });
         } else {
           const sowPicks = (picks || []).filter((p) => p.batchId && p.plants > 0);
           if (!sowPicks.length) {
@@ -204,6 +214,13 @@ export async function approveWhatsAppHardeningPending(req, res) {
     doc.approvedAt = new Date();
     doc.applyResult = { appliedSummary };
     await doc.save();
+    if (doc.kind === "return") {
+      await recordAppliedReturnNotices(appliedReturns, {
+        transportId: doc.transportId || "",
+        dispatchId: dispatchDoc._id,
+        rawMessage: doc.rawMessage || "",
+      });
+    }
 
     return res.status(200).json({
       success: true,

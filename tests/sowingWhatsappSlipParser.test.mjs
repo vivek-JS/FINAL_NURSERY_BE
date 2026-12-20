@@ -107,6 +107,54 @@ Gents-02
 आज टोटल टरबूज - 74466
 खरबूज - 19908 सोईंग झाली`;
 
+const PAPAYA = {
+  _id: "p-pap",
+  name: "Papaya",
+  subtypes: [
+    { _id: "s-w46", name: "W-46", plantReadyDays: 30 },
+    { _id: "s-pan", name: "Pandurang", plantReadyDays: 30 },
+    { _id: "s-vik", name: "Vikram 77", plantReadyDays: 30 },
+  ],
+};
+
+test("sowing-group papaya lines take Vikram 77, 15 नंबर as Pandurang, and W46", async () => {
+  const vikram = await parseSowingSlipWithCatalog(
+    `दिनाक - 17/12/26
+Vikram 77 - 23400`,
+    [PAPAYA],
+    { useAiFallback: false }
+  );
+  assert.equal(vikram.sowDate, "2026-12-17");
+  assert.equal(vikram.items.length, 1);
+  assert.equal(vikram.items[0].plantName, "Papaya");
+  assert.equal(vikram.items[0].subtypeName, "Vikram 77");
+  assert.equal(vikram.items[0].subtypeId, "s-vik");
+  assert.equal(vikram.items[0].plantsSowed, 23400);
+
+  const both = await parseSowingSlipWithCatalog(
+    `दिनाक - 16/12/26
+15 नंबर - 61,200
+W46  - 7800`,
+    [PAPAYA],
+    { useAiFallback: false }
+  );
+  assert.equal(both.sowDate, "2026-12-16");
+  assert.equal(both.items[0].subtypeName, "Pandurang");
+  assert.equal(both.items[0].plantsSowed, 61200);
+  assert.equal(both.items[1].subtypeName, "W-46");
+  assert.equal(both.items[1].plantsSowed, 7800);
+
+  const spaced = await parseSowingSlipWithCatalog(
+    `दिनाक - 18/12/26
+W 46 - 13440`,
+    [PAPAYA],
+    { useAiFallback: false }
+  );
+  assert.equal(spaced.sowDate, "2026-12-18");
+  assert.equal(spaced.items[0].subtypeId, "s-w46");
+  assert.equal(spaced.items[0].plantsSowed, 13440);
+});
+
 test("1 Dec slip counts the packet before व and keeps half a packet", () => {
   const res = parseSowingSlipRegex(DEC1_SAMPLE);
   assert.equal(res.sowDate, "2026-12-01");

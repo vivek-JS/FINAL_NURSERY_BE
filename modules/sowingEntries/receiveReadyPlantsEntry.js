@@ -1,6 +1,7 @@
 import PlantSlot from "../../models/slots.model.js";
 import SowingEntry from "../../models/sowingEntry.model.js";
 import { sellablePlantsOf } from "../../services/sowBatchStock.service.js";
+import { excessFieldsForBatch } from "../../utility/sowingBatchExcessStamp.js";
 
 export function pendingReadyPlantsEntry(entry) {
   return entry?.readyPlantsReceived === false || /^pending/i.test(String(entry?.shedName || ""));
@@ -8,6 +9,15 @@ export function pendingReadyPlantsEntry(entry) {
 
 function intQty(value) {
   return Math.max(0, Math.floor(Number(value) || 0));
+}
+
+function stampNurseryExcess(entry) {
+  if (!String(entry?.nurseryCode || "").trim()) return;
+  const fields = excessFieldsForBatch(entry.toObject(), 0);
+  entry.excessPlants = fields.shownExcess;
+  entry.bufferPlants = 0;
+  entry.sowingBufferPct = 0;
+  entry.noMortalityReserve = true;
 }
 
 export function readyPlantsReceipt({ plants, shedName, batchNumber, ladies, gents, by }) {
@@ -85,6 +95,7 @@ export async function recordReadyPlantsReceipt(entry, receipt) {
   if (!Array.isArray(entry.receiveReceipts)) entry.receiveReceipts = [];
   entry.receiveReceipts.push(receipt);
   entry.readyPlants = true;
+  stampNurseryExcess(entry);
   entry.markModified("receiveReceipts");
   await entry.save();
   return entry.plantsReceived;
@@ -160,6 +171,7 @@ export async function completeReadyPlantsEntry({ entry, shedName }) {
   const sellable = sellablePlantsOf(entry);
   const dispatched = intQty(entry.dispatchedPlants);
   entry.remainingPlants = Math.max(0, sellable - dispatched);
+  stampNurseryExcess(entry);
   await entry.save();
   await stampSlotReceived(entry, {
     shedName: shed,

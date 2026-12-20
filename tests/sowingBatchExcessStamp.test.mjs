@@ -7,6 +7,30 @@ import {
   storedShownExcess,
 } from "../utility/sowingBatchExcessStamp.js";
 
+test("nursery supply excess is received minus booked, not the planned gap", () => {
+  const pending = excessFieldsForBatch(
+    {
+      nurseryCode: "GH",
+      plantsSowed: 20040,
+      plantsReceived: 0,
+      orderCoveredPlants: 12000,
+      noMortalityReserve: true,
+    },
+    0
+  );
+  assert.equal(pending.shownExcess, 0);
+  const short = excessFieldsForBatch(
+    {
+      nurseryCode: "GH",
+      plantsSowed: 20040,
+      plantsReceived: 15000,
+      orderCoveredPlants: 12000,
+    },
+    0
+  );
+  assert.equal(short.shownExcess, 3000);
+});
+
 test("noMortalityReserve does not add released mortality on top of sowed", () => {
   const fields = excessFieldsForBatch(
     {

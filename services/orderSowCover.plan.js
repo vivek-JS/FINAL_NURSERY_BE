@@ -34,6 +34,38 @@ export function coverWasReversed(order) {
   return Boolean(order?.sowingCoverReversedAt);
 }
 
+function partialRows(order) {
+  if (Array.isArray(order?.sowingPartialCover)) return order.sowingPartialCover;
+  if (order?.sowingPartialCover?.plants) return [order.sowingPartialCover];
+  return [];
+}
+
+/**
+ * Leftover partial holds that are not already written as cover sources.
+ * A finished cover unsets the partial rows, so they have to be kept as sources.
+ */
+export function partialHoldsAsSources(order) {
+  if (coverWasReversed(order)) return [];
+  const priorReqIds = new Set(
+    (Array.isArray(order?.sowingCoverSources) ? order.sowingCoverSources : [])
+      .map((row) => coverRequestKey(row, ""))
+      .filter(Boolean)
+  );
+  return partialRows(order)
+    .filter((row) => toQty(row?.plants) > 0)
+    .filter((row) => {
+      const key = coverRequestKey(row, "");
+      return !key || !priorReqIds.has(key);
+    })
+    .map((row) => ({
+      sowingRequestId: row.requestId || row.sowingRequestId || null,
+      requestNumber: row.requestNumber || "",
+      plants: toQty(row.plants),
+      reservedOnSource: true,
+      moved: false,
+    }));
+}
+
 /**
  * Sources written when a new cover is applied.
  * A reversed cover is replaced. An active cover keeps its earlier rows.

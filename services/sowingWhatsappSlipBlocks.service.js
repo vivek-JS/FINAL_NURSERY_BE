@@ -8,7 +8,7 @@ import {
   parseSowingSlipRegex,
 } from "./sowingWhatsappSlipParser.service.js";
 
-const DATE_HEADER_RE = /^\s*(?:दिनांक|date)\s*[:\-–]?\s*\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}/i;
+const DATE_HEADER_RE = /^\s*(?:दिनांक|दिनाक|date)\s*[:\-–—]?\s*\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}/i;
 
 /** @returns {string[]} raw text per date block (header line included) */
 export function splitSowingSlipBlocks(text) {

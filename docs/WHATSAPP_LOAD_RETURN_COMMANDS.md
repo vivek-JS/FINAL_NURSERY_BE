@@ -121,13 +121,28 @@ R 3873 प्रचंड 200
 
 The number is looked up as an order number. The bot then uses that order's linked dispatch, so no TID is needed.
 
-### 4d. TID written inline
+### 4d. Spoken note (रोपे रिटर्न group)
+
+Word order can change. The challan number is not the plant count. A reason on the next line is saved with the return.
 
 ```
-देवगिरी तनय 32 रोपे केळी वापस चलन no =3873
+देवगिरी 180 केळी रोपे वापस तनय गाडी चलन नंबर -4020/4021
+लहान रोपे होते म्हणून
 ```
 
-`चलन no =3873`, `चलन 3873`, `TID 3873`, and `challan no 3873` are all accepted anywhere in the line.
+```
+देवगिरी रविंद्र 300 रोप केळी वापस ID no 4820 रोप जास्त मागवली होती
+```
+
+```
+चलन 3978. 120 रोपे पपई तैवान विनोद नेहते
+```
+
+```
+तोरणागड सागर भाऊ 200 रोपे केळी वापस id no 3949 रोपे जास्त मागवली होती
+```
+
+`चलन नंबर -4020/4021`, `चलन 3978`, `ID no 4820`, and `id no 3949` are the vehicle or order. `4020/4021` asks which challan when both still have that crop loaded. The name (`तनय`, `रविंद्र`, `विनोद`, `सागर भाऊ`) is used only when the number does not match. `वापस` can be left out when the challan and the plant count are both there.
 
 ### 4e. Driver-style (rope-return group only)
 

@@ -19,6 +19,8 @@ const whatsappFarmerVisitSchema = new mongoose.Schema(
     hasPhoto: { type: Boolean, default: false },
     caption: { type: String, default: "" },
     rawMessage: { type: String, default: "" },
+    /** Set when the WhatsApp caption was edited after the visit was saved. */
+    editedAt: { type: Date, default: null },
     whatsappMessageId: { type: String, index: true, sparse: true },
     groupJid: { type: String, default: "", index: true },
     groupSubject: { type: String, default: "" },

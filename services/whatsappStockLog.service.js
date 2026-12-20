@@ -56,6 +56,10 @@ export async function listStockLogs(days = 14) {
 
 function activityCanChange(row) {
   const action = row.action;
+  if (row.kind === "primary" && action === "edit") return false;
+  if (["primary_receive", "primary_lagwad", "primary_dispatch"].includes(action)) {
+    return Boolean(row.entryId && row.batchId);
+  }
   if (["mortality", "excess"].includes(action)) return Boolean(row.entryId || row.batchId);
   if (action === "old") return Boolean(row.targetEntryId && (row.entryId || row.batchId));
   if (["gap_minus", "gap_add", "edit"].includes(action)) {

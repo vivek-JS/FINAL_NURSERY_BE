@@ -10,9 +10,30 @@ import {
   formatTodayFarmerVisitSummary,
   shortEmployeeName,
 } from "../services/farmerVisitSummary.service.js";
+import { inboundSenderPhone10 } from "../services/whatsappFarmerVisitInbound.service.js";
 
 assert.equal(looksLikeFarmerVisitCaption("संतोष कोळी तोरखेडा", { hasMedia: true }), true);
 assert.equal(looksLikeFarmerVisitCaption("RB_1601 500", { hasMedia: true }), false);
+assert.equal(
+  looksLikeFarmerVisitCaption(
+    "गजाननजी, पपईच्या जोरात बुकिंग चालू झालेली आहे, पंधरा नंबरच्या सगळीकडे तुमचा भाग सोडून. पूर्ण ताकद लावा.",
+    { hasMedia: false }
+  ),
+  false
+);
+assert.equal(
+  looksLikeFarmerVisitCaption("Welcome, शेजय. शे, तुमच्यासाठी planning कधी आणि किती रोपांचे करावे", {
+    hasMedia: false,
+  }),
+  false
+);
+assert.equal(looksLikeFarmerVisitCaption("विवेक चौधरी भेट", { hasMedia: false }), true);
+assert.equal(looksLikeFarmerVisitCaption("शरद पटेल", { hasMedia: true }), true);
+assert.equal(looksLikeFarmerVisitCaption("ओ के सरजी", { hasMedia: false }), false);
+
+const bhet = parseFarmerVisitCaption("विवेक चौधरी भेट");
+assert.equal(bhet.farmerName, "विवेक चौधरी");
+assert.equal(bhet.villageName, "");
 
 const a = parseFarmerVisitCaption("संतोष कोळी तोरखेडा");
 assert.equal(a.farmerName, "संतोष कोळी");
@@ -95,5 +116,16 @@ assert.equal(board.employees[0].name, "Gajanan");
 assert.equal(board.employees[0].uniqueFarmers, 2);
 assert.equal(board.employees[1].name, "Amol");
 assert.equal(board.employees[1].uniqueFarmers, 1);
+
+const group = "917588686452-1482121299@g.us";
+assert.equal(
+  inboundSenderPhone10({ chatJid: group, from: group, senderPhone: "919011076452" }),
+  "9011076452"
+);
+assert.equal(inboundSenderPhone10({ chatJid: group, from: group, senderPhone: "" }), "");
+assert.equal(
+  inboundSenderPhone10({ chatJid: "919011076452@s.whatsapp.net", from: "919011076452@s.whatsapp.net" }),
+  "9011076452"
+);
 
 console.log("farmerVisitWhatsappParser.test.mjs ok");

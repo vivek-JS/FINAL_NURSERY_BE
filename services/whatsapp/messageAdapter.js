@@ -34,6 +34,15 @@ function extractText(content, type) {
   );
 }
 
+/** New body/caption from a Baileys MESSAGE_EDIT payload (editedMessage.message). */
+export function extractEditedText(editedMessage) {
+  if (!editedMessage) return "";
+  if (typeof editedMessage === "string") return editedMessage.trim();
+  const content = normalizeMessageContent(editedMessage);
+  const type = content ? getContentType(content) : undefined;
+  return String(extractText(content, type) || "").trim();
+}
+
 function phone10(value) {
   const digits = String(value || "").replace(/\D/g, "");
   return digits.length >= 10 ? digits.slice(-10) : "";

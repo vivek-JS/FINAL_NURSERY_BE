@@ -176,6 +176,17 @@ export function excessFieldsForBatch(batch, sowingBufferPct = 0, plantQtyByOrder
   }
   const sowed = intQty(batch.plantsSowed);
   const orders = displayOrderQty(batch, plantQtyByOrderId);
+  // Incoming nursery supply is bookable as plantsSowed, but leftover is only
+  // what has arrived and is not already booked. The unreceived gap is not excess.
+  if (String(batch.nurseryCode || "").trim()) {
+    const signedExcess = intQty(batch.plantsReceived) - orders;
+    return {
+      sowingBufferPct: 0,
+      bufferPlants: 0,
+      signedExcess,
+      shownExcess: Math.max(0, signedExcess),
+    };
+  }
   const moved = Math.max(0, Math.floor(Number(batch.mortalityMovedToExcess) || 0));
   const fromExcess = Math.max(0, Math.floor(Number(batch.excessMovedToMortality) || 0));
   const marked = Math.max(0, Math.floor(Number(batch.plantsMarkedSellable) || 0));

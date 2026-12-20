@@ -47,6 +47,7 @@ test("komb accepts English or Marathi, variety then quantity, and optional ready
 
   const marathiVariety = parseKombWhatsappMessage("कोंब तायवान ५०००\nkomb पांडुरंग 800 5");
   assert.equal(marathiVariety.lines[0].varietyKey, "taiwan");
+  assert.equal(parseKombWhatsappMessage("कोंब तैवान 5000").lines[0].varietyKey, "taiwan");
   assert.equal(marathiVariety.lines[0].plants, 5000);
   assert.equal(marathiVariety.lines[1].varietyKey, "pandurang");
   assert.equal(marathiVariety.lines[1].readyDays, 5);
@@ -103,6 +104,20 @@ test("a slip with no ready-day line is 30 days", () => {
   assert.equal(parsed.lines[0].plants, 800);
   assert.equal(parsed.lines[0].readyDays, 30);
   assert.equal(parsed.lines[0].sowDate, null);
+});
+
+test("sowing-group papaya lines are not komb", () => {
+  assert.equal(
+    parseKombWhatsappMessage(`दिनाक - 17/12/26
+Vikram 77 - 23400`),
+    null
+  );
+  assert.equal(
+    parseKombWhatsappMessage(`दिनाक - 16/12/26
+15 नंबर - 61,200
+W46  - 7800`),
+    null
+  );
 });
 
 test("vehicle load text is left alone", () => {

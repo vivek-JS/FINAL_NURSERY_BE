@@ -9,6 +9,7 @@ import {
   orderAlreadyCovered,
   canMarkOrderSowingDone,
   sourcesForNextCover,
+  partialHoldsAsSources,
   sowingStillNeedsMatch,
 } from "../services/orderSowCover.plan.js";
 
@@ -45,6 +46,38 @@ describe("order cover enough-check", () => {
       [{ requestNumber: "SR2", plants: 50 }]
     );
     assert.equal(kept.length, 2);
+  });
+
+  it("a leftover partial hold finishes the order with the next cover", () => {
+    const order = {
+      numberOfPlants: 6300,
+      sowingCoverSources: [],
+      sowingPartialCover: [{ requestId: "sr-hold", plants: 2462 }],
+    };
+    assert.equal(orderAlreadyCovered(order), 2462);
+    const held = partialHoldsAsSources(order);
+    assert.deepEqual(held, [
+      {
+        sowingRequestId: "sr-hold",
+        requestNumber: "",
+        plants: 2462,
+        reservedOnSource: true,
+        moved: false,
+      },
+    ]);
+    const next = sourcesForNextCover(order, [{ sowingRequestId: "sr-new", plants: 3838 }], held);
+    assert.equal(
+      next.reduce((sum, row) => sum + row.plants, 0),
+      6300
+    );
+    assert.equal(partialHoldsAsSources({ ...order, sowingCoverReversedAt: new Date() }).length, 0);
+    assert.equal(
+      partialHoldsAsSources({
+        ...order,
+        sowingCoverSources: [{ sowingRequestId: "sr-hold", plants: 2462 }],
+      }).length,
+      0
+    );
   });
 
   it("a done flag with no cover is still the full order", () => {

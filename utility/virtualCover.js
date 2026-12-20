@@ -368,6 +368,7 @@ function cardSowing(row) {
     out: intQty(row.dispatchedPlants),
     remaining,
     plants: remaining,
+    ...(row.gh === true ? { gh: true } : {}),
   };
 }
 
@@ -427,10 +428,18 @@ export function remainingCards(sowings, today) {
  * expected ready − covered + covered out from another bed − other order out from this bed.
  * A short sowing borrows inside the plant's ready window before the cards are summed.
  */
+function nurseryBookingLeft(row) {
+  if (!String(row?.nurseryCode || "").trim()) return null;
+  const sowed = intQty(row.plantsSowed);
+  const covered = intQty(row.orderCoveredPlants);
+  return Math.max(0, sowed - covered);
+}
+
 export function excessDisplayCards(rows, today, adjustByBatch, window) {
   const prepared = (rows || []).map((row, index) => {
     const adjust = adjustByBatch?.get?.(String(row.batchId || "")) || {};
-    const excess = batchBookableExcess(
+    const bookedLeft = nurseryBookingLeft(row);
+    const excess = bookedLeft != null ? bookedLeft : batchBookableExcess(
       {
         plantsSowed: row.plantsSowed,
         destroyedPlants: row.destroyedPlants,

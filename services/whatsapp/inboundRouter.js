@@ -3,7 +3,7 @@
  * Handlers are imported lazily: they import whatsappAlertService, which imports this module's facade.
  */
 import { getActiveSocket, waEvents } from "./connection.js";
-import { toInboundMessage } from "./messageAdapter.js";
+import { extractEditedText, toInboundMessage } from "./messageAdapter.js";
 import { sendWhatsAppText } from "./transport.js";
 
 /** Baileys status (ERROR 0 … PLAYED 5) → campaign ack scale (-1 failed … 4 played). */
@@ -66,6 +66,18 @@ async function routeInbound(raw) {
     if (workOf?.handled) return;
     const att = await handleVillageAttendanceInboundMessage(msg).catch(logError("Village attendance inbound"));
     if (att?.handled) return;
+    try {
+      const { handleInventoryWhatsappInboundMessage } = await import("../whatsappInventoryInbound.service.js");
+      const inventory = await handleInventoryWhatsappInboundMessage(msg).catch(
+        logError("Inventory slip inbound")
+      );
+      if (inventory?.handled) return;
+    } catch (err) {
+      // Optional module — skip when not deployed yet.
+      if (!/Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(err?.message || err))) {
+        logError("Inventory slip inbound")(err);
+      }
+    }
     // Booking-group farmer orders before visit captions (photo + name/village).
     const bookingOrder = await handleBookingOrderInboundMessage(msg).catch(
       logError("Booking order inbound")
@@ -119,6 +131,43 @@ async function routeAck(messageId, status) {
   await handleCampaignMessageAck(messageId, toCampaignAck(status));
 }
 
+async function routeMessageEdit({ key, editedMessage, messageTimestamp }) {
+  const messageId = String(key?.id || "").trim();
+  const chatJid = String(key?.remoteJid || "").trim();
+  const newBody = extractEditedText(editedMessage);
+  if (!messageId || !newBody) return;
+  if (!chatJid.endsWith("@g.us")) return;
+  if (key?.fromMe) return;
+
+  const editedAt =
+    messageTimestamp != null
+      ? new Date(
+          Number(messageTimestamp) > 1e12 ? Number(messageTimestamp) : Number(messageTimestamp) * 1000
+        )
+      : new Date();
+
+  console.log(
+    `[WhatsApp edit inbound] group=${chatJid} id=${messageId} len=${newBody.length}`
+  );
+
+  const { handleBookingOrderMessageEdit } = await import("../whatsappBookingOrderInbound.service.js");
+  const orderEdit = await handleBookingOrderMessageEdit({
+    messageId,
+    chatJid,
+    newBody,
+    editedAt,
+  }).catch(logError("Booking order edit"));
+  if (orderEdit?.handled) return;
+
+  const { handleFarmerVisitMessageEdit } = await import("../whatsappFarmerVisitInbound.service.js");
+  await handleFarmerVisitMessageEdit({
+    messageId,
+    chatJid,
+    newBody,
+    editedAt,
+  }).catch(logError("Farmer visit edit"));
+}
+
 async function flushQueuedAlerts() {
   const { flushPendingWhatsAppAlerts } = await import("../whatsappAlertService.js");
   await flushPendingWhatsAppAlerts();
@@ -130,6 +179,7 @@ export function attachWhatsAppRouters() {
   if (attached) return;
   attached = true;
   waEvents.on("message", (raw) => void routeInbound(raw).catch(logError("Inbound")));
+  waEvents.on("messageEdit", (payload) => void routeMessageEdit(payload).catch(logError("Message edit")));
   waEvents.on("ack", (id, status) => void routeAck(id, status).catch(logError("Ack")));
   waEvents.on("ready", () => void flushQueuedAlerts().catch(logError("Alert flush")));
 }

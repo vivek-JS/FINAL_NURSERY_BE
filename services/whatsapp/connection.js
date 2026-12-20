@@ -2,7 +2,8 @@
  * Single Baileys linked-device socket (no browser). Login lives in MongoDB — scan once.
  *
  * Status: idle | connecting | qr | connected | reconnecting | needs_scan | logged_out | replaced | disabled
- * Events (waEvents): "ready", "status" (status), "message" (raw WAMessage), "ack" (messageId, status)
+ * Events (waEvents): "ready", "status" (status), "message" (raw WAMessage),
+ *   "messageEdit" ({ key, editedMessage, messageTimestamp }), "ack" (messageId, status)
  */
 import { EventEmitter } from "events";
 import QRCode from "qrcode";
@@ -10,6 +11,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  getMessageAddonKind,
   isJidBroadcast,
   isJidGroup,
   isJidNewsletter,
@@ -178,11 +180,16 @@ export async function listWhatsAppGroups() {
     .sort((a, b) => a.subject.localeCompare(b.subject));
 }
 
-export function rememberSentMessage(sent) {
-  const id = sent?.key?.id;
-  if (!id || !sent.message) return;
-  sentCache.set(id, sent.message);
+/** Cache parent message bodies so Baileys can decrypt MESSAGE_EDIT / reactions (getMessage). */
+export function rememberCachedMessage(id, content) {
+  const key = String(id || "").trim();
+  if (!key || !content) return;
+  sentCache.set(key, content);
   if (sentCache.size > SENT_CACHE_MAX) sentCache.delete(sentCache.keys().next().value);
+}
+
+export function rememberSentMessage(sent) {
+  rememberCachedMessage(sent?.key?.id, sent?.message);
 }
 
 async function getWaVersion() {
@@ -353,7 +360,7 @@ async function openSocket() {
       isJidBroadcast(jid) ||
       isJidNewsletter(jid) ||
       (isJidGroup(jid) && !allowedGroupJids().includes(jid)),
-    getMessage: async (key) => sentCache.get(key.id),
+    getMessage: async (key) => sentCache.get(key?.id) || undefined,
   });
   sock = socket;
   setStatus("connecting");
@@ -417,8 +424,19 @@ async function openSocket() {
       }
     }
     if (socket !== sock) return;
+    // Encrypted edits/reactions land as addons first — wait for decrypted messages.update.
+    const usable = (messages || []).filter((m) => {
+      if (!m?.message) return true;
+      const kind = getMessageAddonKind(m.message);
+      if (kind) {
+        rememberCachedMessage(m.key?.id, m.message);
+        return false;
+      }
+      rememberCachedMessage(m.key?.id, m.message);
+      return true;
+    });
     const picked = selectCatchUpMessages({
-      messages,
+      messages: usable,
       type,
       cursorTs: inboundCursor.ts,
       seenIds: seenInboundIds,
@@ -433,9 +451,23 @@ async function openSocket() {
   });
 
   socket.ev.on("messages.update", (updates) => {
-    for (const { key, update } of updates) {
+    for (const { key, update } of updates || []) {
       if (key?.fromMe && typeof update?.status === "number") {
         waEvents.emit("ack", key.id, update.status);
+      }
+      const editedWrapper = update?.message?.editedMessage;
+      if (editedWrapper && key?.id) {
+        const editedMessage = editedWrapper.message || editedWrapper;
+        rememberCachedMessage(key.id, editedMessage);
+        const rj = key.remoteJid || "";
+        if (String(rj).endsWith("@g.us")) {
+          console.log(`[WhatsApp edit] jid=${rj} id=${key.id} fromMe=${Boolean(key.fromMe)}`);
+        }
+        waEvents.emit("messageEdit", {
+          key,
+          editedMessage,
+          messageTimestamp: update.messageTimestamp,
+        });
       }
     }
   });

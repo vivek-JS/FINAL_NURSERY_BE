@@ -61,11 +61,12 @@ function buildMediaContent({ buffer, mimetype, fileName, caption }) {
   return { document: buffer, mimetype: mime, fileName: fileName || "file", caption };
 }
 
-/** Group JIDs the ERP may post into (WHATSAPP_ALLOWED_GROUP_JIDS + WHATSAPP_SOWING_GROUP_JID). Everything else is blocked. */
+/** Group JIDs the ERP may post into (allowed, sowing, and primary). Everything else is blocked. */
 export function allowedGroupJids() {
   const combined = [
     process.env.WHATSAPP_ALLOWED_GROUP_JIDS || "",
     process.env.WHATSAPP_SOWING_GROUP_JID || "",
+    process.env.WHATSAPP_PRIMARY_GROUP_JID || "",
   ].join(",");
   return combined
     .split(",")

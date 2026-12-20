@@ -452,6 +452,88 @@ function appendRaw(doc, { msgId, body, quotedId }) {
 }
 
 /**
+ * WhatsApp edit of a booking-order message → refresh pending raw text + re-parse.
+ * Only pending (not yet placed/rejected) rows are updated.
+ */
+export async function handleBookingOrderMessageEdit({
+  messageId,
+  chatJid = "",
+  newBody = "",
+  editedAt = new Date(),
+}) {
+  const msgId = String(messageId || "").trim();
+  const body = String(newBody || "").trim();
+  if (!msgId || !body) return { handled: false, reason: "empty" };
+  if (isSystemGeneratedWhatsAppMessage(body)) {
+    return { handled: true, reason: "system_generated_ignored" };
+  }
+
+  const doc = await WhatsAppOrderPending.findOne({
+    status: "pending",
+    $or: [{ whatsappMessageId: msgId }, { messageIds: msgId }],
+  });
+  if (!doc) return { handled: false, reason: "not_found" };
+  if (chatJid && doc.groupJid && doc.groupJid !== chatJid) {
+    return { handled: false, reason: "group_mismatch" };
+  }
+
+  const rows = Array.isArray(doc.rawMessages) ? doc.rawMessages.map((r) => ({ ...r })) : [];
+  let found = false;
+  for (const row of rows) {
+    if (String(row.whatsappMessageId || "") === msgId) {
+      if (String(row.body || "").trim() === body) {
+        return { handled: true, reason: "unchanged", pendingId: doc._id };
+      }
+      row.body = body;
+      row.editedAt = editedAt instanceof Date ? editedAt : new Date(editedAt);
+      found = true;
+    }
+  }
+  if (!found) {
+    rows.push({
+      whatsappMessageId: msgId,
+      body,
+      quotedId: "",
+      at: new Date(),
+      editedAt: editedAt instanceof Date ? editedAt : new Date(editedAt),
+    });
+  }
+  doc.rawMessages = rows.slice(-40);
+  doc.rawMessage = rows.map((r) => r.body).filter(Boolean).join("\n---\n");
+  doc.editedAt = editedAt instanceof Date ? editedAt : new Date(editedAt);
+
+  // Rebuild parse from the full thread (first body + follow-ups).
+  let merged = null;
+  for (const row of rows) {
+    const text = String(row.body || "").trim();
+    if (!text) continue;
+    if (!merged) {
+      merged = parseWhatsAppOrder(text);
+    } else {
+      merged = mergeOrderFollowUp(
+        {
+          ...merged,
+          deliveryDate: merged.deliveryDate ? new Date(merged.deliveryDate) : null,
+        },
+        text
+      );
+    }
+  }
+  if (merged) {
+    const draft = draftFromParsed(merged);
+    doc.parsed = draft;
+    doc.confidence = orderParseConfidence(merged);
+    const dup = await findDuplicateHints(draft, { excludePendingId: doc._id });
+    doc.duplicateHints = dup.hints;
+    doc.alreadyOrderedToday = Boolean(dup.alreadyOrderedToday);
+  }
+
+  await doc.save();
+  console.log(`[WhatsAppOrderPending] edit saved pending=${doc._id} len=${body.length}`);
+  return { handled: true, reason: "updated", pendingId: doc._id };
+}
+
+/**
  * Handle booking-group order (or follow-up) message.
  */
 export async function handleBookingOrderInboundMessage(msg) {

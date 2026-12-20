@@ -6,8 +6,10 @@
 import { generateJson, GeminiType as Type } from "./gemini.service.js";
 import { looksLikeWorkOfMessage } from "./workOfWhatsappSlipParser.service.js";
 
-const DATE_RE = /(?:दिनांक|date)?\s*[:\-–]?\s*(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/i;
+const DATE_RE = /(?:दिनांक|दिनाक|date)?\s*[:\-–]?\s*(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/i;
+const DATE_HEADER_RE = /^\s*(?:दिनांक|दिनाक|date)\s*[:\-–—]?\s*\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}\s*$/i;
 const ITEM_LINE_RE = /^\s*(\d+)\s*[).:\-]\s*(.+)$/;
+const VARIETY_QTY_RE = /^(.+?)\s*[-–—]\s*(\d[\d,]*)\s*$/;
 const SOWING_RECORD_HEADER_RE = /^\s*sowing\s*record\b/i;
 const LABOUR_LADIES_RE = /(?:लेड[ीि][जज़]\u093C?|ladies)\s*[:\-–]?\s*(\d+)/i;
 const LABOUR_GENTS_RE = /(?:gents|जेन्ट्स|जेंट्स|पुरुष)\s*[:\-–]?\s*(\d+)/i;
@@ -62,6 +64,50 @@ function norm(s) {
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim()
     .toLowerCase();
+}
+
+function compactKey(s) {
+  return norm(s).replace(/\s+/g, "");
+}
+
+/** Sowing-group papaya lines name the variety only: "Vikram 77 - 23400", "15 नंबर - 61,200". */
+function mapPapayaVarietyLabel(label) {
+  const key = compactKey(label);
+  if (key === "w46") return { rawCrop: "papaya", rawVariety: "W-46" };
+  if (key === "15नंबर" || key === "15नम्बर" || key === "15number" || key === "१५नंबर") {
+    return { rawCrop: "papaya", rawVariety: "Pandurang" };
+  }
+  if (key === "vikram77" || key === "विक्रम77") return { rawCrop: "papaya", rawVariety: "Vikram 77" };
+  return { rawCrop: "papaya", rawVariety: String(label || "").trim() };
+}
+
+function isMetaLine(trimmed) {
+  return (
+    DATE_HEADER_RE.test(trimmed) ||
+    LABOUR_LADIES_RE.test(trimmed) ||
+    LABOUR_GENTS_RE.test(trimmed) ||
+    START_TIME_RE.test(trimmed) ||
+    STOP_TIME_RE.test(trimmed) ||
+    TOTAL_RE.test(trimmed) ||
+    /टोटल|एकूण|\btotal\b|सोईंग|सोइंग|सॉइंग|पेरणी/i.test(trimmed)
+  );
+}
+
+function parseVarietyQtyLine(trimmed) {
+  if (isMetaLine(trimmed)) return null;
+  const match = String(trimmed || "").match(VARIETY_QTY_RE);
+  if (!match) return null;
+  const plantsSowed = Number(match[2].replace(/,/g, ""));
+  if (!Number.isFinite(plantsSowed) || plantsSowed <= 0) return null;
+  const mapped = mapPapayaVarietyLabel(match[1].trim());
+  if (!mapped.rawVariety) return null;
+  return {
+    rawCrop: mapped.rawCrop,
+    rawVariety: mapped.rawVariety,
+    plantsSowed,
+    packetsUsed: null,
+    rawLine: String(trimmed || "").trim(),
+  };
 }
 
 function to24h(hRaw, mRaw) {
@@ -140,8 +186,9 @@ export function looksLikeSowingSlipMessage(text) {
   const lines = raw.split(/\r?\n/);
   let itemCount = 0;
   for (const line of lines) {
-    const m = line.match(ITEM_LINE_RE);
-    if (m && parseSingleItemBody(m[2])) itemCount += 1;
+    const trimmed = line.trim();
+    const m = trimmed.match(ITEM_LINE_RE);
+    if ((m && parseSingleItemBody(m[2])) || parseVarietyQtyLine(trimmed)) itemCount += 1;
   }
   if (itemCount === 0) return false;
   // Explicit marker: first line "Sowing Record" (any sender in the sowing group)
@@ -184,6 +231,13 @@ export function parseSowingSlipRegex(text) {
         lastItem = parsed;
         continue;
       }
+    }
+
+    const varietyLine = parseVarietyQtyLine(trimmed);
+    if (varietyLine) {
+      items.push(varietyLine);
+      lastItem = varietyLine;
+      continue;
     }
 
     // Continuation line for packets (e.g. "(18.5 pkt" on next line)
@@ -253,6 +307,9 @@ export function resolvePlantAndSubtype(rawCrop, rawVariety, catalog = []) {
       const sn = norm(st.name);
       return candidates.some((c) => c.length >= 3 && (sn.includes(c) || c.includes(sn)));
     });
+  }
+  if (!subtype) {
+    subtype = subtypes.find((st) => candidates.some((c) => compactKey(c) === compactKey(st.name)));
   }
   return { plant, subtype: subtype || null };
 }

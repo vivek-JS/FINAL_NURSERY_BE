@@ -15,6 +15,10 @@ import {
   getTodayFarmerVisits,
   todayIstYmd,
 } from "./farmerVisitSummary.service.js";
+import {
+  handleSalesCommitmentInboundMessage,
+  looksLikeCommitmentSheet,
+} from "./salesCommitmentWhatsapp.service.js";
 
 const seenMessageIds = new Set();
 
@@ -217,6 +221,69 @@ export async function recordFarmerVisitFromParsed({
   return { created: true, duplicate: false, visit: visit.toObject ? visit.toObject() : visit };
 }
 
+/**
+ * WhatsApp caption edit → refresh the visit row that was saved from that message id.
+ * Keeps rawMessage in DB in sync with the latest caption.
+ */
+export async function handleFarmerVisitMessageEdit({
+  messageId,
+  chatJid = "",
+  newBody = "",
+  editedAt = new Date(),
+}) {
+  const msgId = String(messageId || "").trim();
+  const caption = String(newBody || "").trim();
+  if (!msgId || !caption) return { handled: false, reason: "empty" };
+
+  const visit = await WhatsAppFarmerVisit.findOne({ whatsappMessageId: msgId });
+  if (!visit) return { handled: false, reason: "not_found" };
+  if (chatJid && visit.groupJid && visit.groupJid !== chatJid) {
+    return { handled: false, reason: "group_mismatch" };
+  }
+
+  const previous = String(visit.rawMessage || visit.caption || "").trim();
+  if (previous === caption) {
+    return { handled: true, reason: "unchanged", visitId: visit._id };
+  }
+
+  const parsedList = parseFarmerVisitCaptions(caption).filter((row) => row.ok && row.farmerName);
+  const parsed = parsedList[0] || null;
+
+  visit.rawMessage = caption;
+  visit.caption = parsed?.caption || caption;
+  visit.editedAt = editedAt instanceof Date ? editedAt : new Date(editedAt);
+
+  if (parsed?.farmerName) {
+    const nextKey = buildVisitUniqueKey({
+      visitDate: visit.visitDate,
+      employeePhone10: visit.employeePhone10,
+      farmerName: parsed.farmerName,
+      villageName: parsed.villageName || "",
+    });
+    if (nextKey !== visit.uniqueKey) {
+      const clash = await WhatsAppFarmerVisit.findOne({ uniqueKey: nextKey }).select("_id").lean();
+      if (!clash || String(clash._id) === String(visit._id)) {
+        visit.uniqueKey = nextKey;
+        visit.farmerName = parsed.farmerName;
+        visit.villageName = parsed.villageName || "";
+        visit.talukaName = parsed.talukaName || "";
+        if (parsed.dealerName) visit.dealerName = parsed.dealerName;
+      }
+    } else {
+      visit.farmerName = parsed.farmerName;
+      visit.villageName = parsed.villageName || visit.villageName;
+      visit.talukaName = parsed.talukaName || visit.talukaName;
+      if (parsed.dealerName) visit.dealerName = parsed.dealerName;
+    }
+  }
+
+  await visit.save();
+  console.log(
+    `[FarmerVisitInbound] edit saved visit=${visit._id} farmer=${visit.farmerName} len=${caption.length}`
+  );
+  return { handled: true, reason: "updated", visitId: visit._id };
+}
+
 export async function handleFarmerVisitInboundMessage(msg) {
   if (!msg || msg.fromMe || msg.isStatus) return { handled: false, reason: "ignored" };
   if (process.env.WHATSAPP_FARMER_VISIT_ENABLED === "false") {
@@ -240,6 +307,20 @@ export async function handleFarmerVisitInboundMessage(msg) {
 
   const caption = String(msg.body || "").trim();
   const hasMedia = Boolean(msg.hasMedia) || String(msg.type || "") === "image";
+  const phone10 = inboundSenderPhone10(msg);
+
+  // Morning commitment sheet → its own date-wise collection (never a visit).
+  if (looksLikeCommitmentSheet(caption)) {
+    const msgId = String(msg.id?._serialized || msg.id?.id || msg.id || "").trim();
+    if (msgId && seenMessageIds.has(msgId)) return { handled: true, reason: "duplicate" };
+    const commitment = await handleSalesCommitmentInboundMessage(msg, {
+      phone10,
+      groupSubject,
+    });
+    if (commitment?.handled && msgId) markSeen(msgId);
+    return commitment;
+  }
+
   if (!looksLikeFarmerVisitCaption(caption, { hasMedia })) {
     return { handled: false, reason: "not_farmer_visit" };
   }
@@ -247,7 +328,6 @@ export async function handleFarmerVisitInboundMessage(msg) {
   const msgId = String(msg.id?._serialized || msg.id?.id || msg.id || "").trim();
   if (msgId && seenMessageIds.has(msgId)) return { handled: true, reason: "duplicate" };
 
-  const phone10 = inboundSenderPhone10(msg);
   if (!phone10) return { handled: false, reason: "no_sender_phone" };
   const pushName = String(msg._data?.notifyName || msg._data?.pushname || "").trim();
 

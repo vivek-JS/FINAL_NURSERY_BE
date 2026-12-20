@@ -452,6 +452,7 @@ export async function applyPlantsToLinkedSlots(request, plantsSowed, meta = {}) 
         : {}),
     linkedOrderIds,
     batchNumber: meta.batchNumber || "",
+    nurseryCode: meta.nurseryCode || "",
     readyPlants: meta.readyPlants === true,
     ...(typeof meta.readyPlantsReceived === "boolean"
       ? { readyPlantsReceived: meta.readyPlantsReceived }

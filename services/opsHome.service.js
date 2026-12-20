@@ -26,6 +26,8 @@ import {
 } from "../utility/opsHome.js";
 import { askOpsHomeOpenRouter, buildOpsHomeBrief, mergeOpsHomeAlerts } from "../utility/opsHomeAskBrief.js";
 import { readOpsHomeIntel, saveOpsHomeIntel } from "../utility/opsHomeIntelCache.js";
+import { getFarmerVisitBoard } from "./farmerVisitSummary.service.js";
+import { getSalesCommitmentBoard } from "./salesCommitmentWhatsapp.service.js";
 
 const ORDER_FIELDS = [
   "orderId",
@@ -565,6 +567,14 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
         varieties: capVarieties(cancelled.varieties),
       },
       attendance,
+      farmerVisits: await getFarmerVisitBoard({ visitDate: today }).catch((err) => {
+        console.warn("[ops-home] farmerVisits:", err?.message || err);
+        return { visitDate: today, uniqueFarmers: 0, visitCount: 0, employeeCount: 0, employees: [] };
+      }),
+      salesCommitments: await getSalesCommitmentBoard({ commitmentDate: today }).catch((err) => {
+        console.warn("[ops-home] salesCommitments:", err?.message || err);
+        return { commitmentDate: today, count: 0, employees: [] };
+      }),
       callCenter,
       sowing: {
         overdue: { ...capList(sowing.overdue), varieties: capVarieties(sowing.overdue.varieties) },

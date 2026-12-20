@@ -6,6 +6,7 @@ import { deliveryDateToIstMoment } from "../../utility/istSlotDate.js";
 import { excessWindowCapForPlant, ownSowTolerance } from "../../services/orderExcessBatchCover.service.js";
 import { plantsFromThisEntry } from "./linkedOrdersForEntry.js";
 import { toSowingEntryListItem } from "./mapSowingEntry.js";
+import { daysThroughNextMonthEnd } from "../../utility/excessCoverWindow.js";
 import { collectionExcessRows, releasedPlantsForEntry } from "./collectionExcess.js";
 import { coverSubtypeIds } from "./complementaryCover.js";
 
@@ -21,7 +22,11 @@ const ENTRY_FIELDS = [
   "orderCoveredPlants",
   "excessPlants",
   "bufferPlants",
+  "sowingBufferPct",
   "mortalityMovedToExcess",
+  "excessMovedToMortality",
+  "plantsMarkedSellable",
+  "destroyedPlants",
   "noMortalityReserve",
   "isIrrelevant",
   "sourceBatchId",
@@ -30,6 +35,8 @@ const ENTRY_FIELDS = [
   "readyPlants",
   "readyPlantsReceived",
   "batchNumber",
+  "nurseryCode",
+  "plantsReceived",
 ].join(" ");
 
 function oid(value) {
@@ -56,7 +63,8 @@ export async function getCollectionExcess(req, res) {
   const requested = Math.max(0, Math.floor(Number(req.query.windowDays) || 3));
   const pastRequested = Math.max(0, Math.floor(Number(req.query.pastWindowDays) || 12));
   const papaya = plantCap > 15;
-  const windowDays = papaya ? plantCap : Math.min(plantCap, requested);
+  const ceiling = Math.max(plantCap, daysThroughNextMonthEnd(deliveryDate));
+  const windowDays = Math.min(ceiling, Math.max(requested, papaya ? plantCap : 0));
   const pastWindowDays = papaya ? plantCap : Math.min(plantCap, pastRequested);
   const plant = await PlantCms.findById(plantId)
     .select("subtypes._id subtypes.name subtypes.plantReadyDays")
@@ -70,9 +78,6 @@ export async function getCollectionExcess(req, res) {
     plantId,
     subtypeId: subtypeMatch,
     isIrrelevant: { $ne: true },
-    ...(releaseId
-      ? { $or: [{ excessPlants: { $gt: 0 } }, { linkedOrderIds: releaseId }] }
-      : { excessPlants: { $gt: 0 } }),
   };
   const [docs, order] = await Promise.all([
     SowingEntry.find(filter).select(ENTRY_FIELDS).lean(),

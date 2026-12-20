@@ -144,6 +144,7 @@ function presentOrder(order, plants, ymd, today) {
   return {
     orderId: order.orderId ?? "",
     farmerName: order.farmerName || "Farmer",
+    salespersonName: order.salespersonName || "",
     village: order.village || "",
     taluka: order.taluka || "",
     district: order.district || "",

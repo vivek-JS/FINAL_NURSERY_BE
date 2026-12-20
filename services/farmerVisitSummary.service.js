@@ -1,4 +1,5 @@
 import WhatsAppFarmerVisit from "../models/whatsappFarmerVisit.model.js";
+import { isCountableFarmerVisit } from "./farmerVisitWhatsappParser.service.js";
 
 export function todayIstYmd(now = new Date()) {
   return new Intl.DateTimeFormat("en-CA", {
@@ -121,8 +122,10 @@ export function shortEmployeeName(name, phone10 = "") {
  * [{ name: "Gajanan", phone10, uniqueFarmers: 10, visitCount, visits }]
  */
 export function buildFarmerVisitBoard(visits = []) {
+  // Dashboard counts only real field meets (photo / short name / “… भेट”), not group chat.
+  const countable = (visits || []).filter((visit) => isCountableFarmerVisit(visit));
   const byEmp = new Map();
-  for (const visit of visits || []) {
+  for (const visit of countable) {
     const phone10 = String(visit.employeePhone10 || "").replace(/\D/g, "").slice(-10);
     const key = phone10 || String(visit.employeeUserId || visit.employeeName || "unknown");
     if (!byEmp.has(key)) {
@@ -164,12 +167,12 @@ export function buildFarmerVisitBoard(visits = []) {
     .sort((a, b) => b.uniqueFarmers - a.uniqueFarmers || a.name.localeCompare(b.name));
 
   const uniqueFarmers = new Set(
-    (visits || []).map((v) => `${normalize(v.farmerName)}|${normalize(v.villageName)}`)
+    countable.map((v) => `${normalize(v.farmerName)}|${normalize(v.villageName)}`)
   ).size;
 
   return {
     uniqueFarmers,
-    visitCount: (visits || []).length,
+    visitCount: countable.length,
     employeeCount: employees.length,
     employees,
   };

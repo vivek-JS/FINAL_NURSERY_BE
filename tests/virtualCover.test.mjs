@@ -233,7 +233,7 @@ test("past and ready share one card, Mini Jumbo is split, later dates stay", () 
       { requestNumber: "PG", sowingName: "Pingat", plantReadyDate: "24-11-2026", remaining: 7280 },
       { requestNumber: "MJ", sowingName: "Mini Jumbo", plantReadyDate: "2026-11-24", remaining: 12480 },
       { requestNumber: "N3", plantReadyDate: "2026-12-13", remaining: 34416 },
-      { requestNumber: "N10", plantReadyDate: "2026-12-20", remaining: 18450 },
+      { requestNumber: "N10", plantReadyDate: "2026-12-20", remaining: 18450, gh: true },
     ],
     "2026-12-03"
   );
@@ -241,6 +241,8 @@ test("past and ready share one card, Mini Jumbo is split, later dates stay", () 
   assert.equal(cards[0].remaining, 20389);
   assert.equal(cards[0].miniJumbo, 12480);
   assert.equal(cards[0].sowings.length, 3);
+  assert.equal(cards[0].sowings[0].gh, undefined);
+  assert.equal(cards.at(-1).sowings[0].gh, true);
   assert.deepEqual(
     cards.slice(1).map((card) => [card.key, card.remaining, card.miniJumbo]),
     [

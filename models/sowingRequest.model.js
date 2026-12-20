@@ -183,6 +183,13 @@ const sowingRequestSchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+    /** Source nursery site code from CMS, e.g. GH. Variety stays the booked name. */
+    nurseryCode: {
+      type: String,
+      default: "",
+      trim: true,
+      uppercase: true,
+    },
     completedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

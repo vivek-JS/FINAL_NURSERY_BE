@@ -123,6 +123,8 @@ export async function loadShedStockPayload({ plantId } = {}) {
     const secondaryDays = Number(batch.secondaryPlantReadyDays) || 0;
 
     for (const si of po.secondaryInward || []) {
+      // Some outwards store a null lagwad row; one null used to fail the whole board.
+      if (!si) continue;
       const sowed = qty(si.totalQuantity);
       if (sowed < 1) continue;
       const shed = shedName(si.pollyhouse);
@@ -159,6 +161,7 @@ export async function loadShedStockPayload({ plantId } = {}) {
     }
 
     for (const so of po.secondaryOutward || []) {
+      if (!so) continue;
       if (so.stockSource === "SOW_READY") continue; // came from slot stock, not a shed
       const plants = qty(so.totalQuantity);
       if (plants < 1 || !so.linkedOrderId) continue;

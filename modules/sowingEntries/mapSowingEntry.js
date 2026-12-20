@@ -103,6 +103,7 @@ export function toSowingEntryListItem(doc, orderPlants = null) {
     plantName: doc?.plantName || "",
     subtypeId: doc?.subtypeId || null,
     subtypeName: doc?.subtypeName || "",
+    nurseryCode: String(doc?.nurseryCode || "").trim().toUpperCase(),
     shedName: doc?.shedName || "",
     batchNumber: doc?.batchNumber || "",
     readyPlants: Boolean(doc?.readyPlants) || /^pending/i.test(String(doc?.shedName || "")),

@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Order from "../models/order.model.js";
 import PlantCms from "../models/plantCms.model.js";
+import NurserySite from "../models/nurserySite.model.js";
 import Product from "../models/product.model.js";
 import SowingRequest from "../models/sowingRequest.model.js";
 import PlantSlot from "../models/slots.model.js";
@@ -33,6 +34,33 @@ import {
   recordReadyPlantsReceipt,
 } from "../modules/sowingEntries/receiveReadyPlantsEntry.js";
 import { scheduleAdminReadyPlantsWhatsApp } from "../utility/adminReadyPlantsWhatsApp.js";
+
+function varietyKey(name) {
+  return String(name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+}
+
+/**
+ * Office token for a CMS nursery site.
+ * Sites are stored with the short name on `name` (GH) and a long id on `code`.
+ */
+export function nurseryToken(site) {
+  const code = String(site?.code || "").trim().toUpperCase();
+  const name = String(site?.name || "").trim().toUpperCase();
+  if (name && name.length <= 4) return name;
+  if (code && code.length <= 4) return code;
+  return code || name;
+}
+
+/** GH15 is the same variety as Pandurang. Ready plants keep Pandurang and a nursery code. */
+export function bookedSubtypeForReadyPlants(plant, subtype) {
+  if (varietyKey(subtype?.name) !== "gh15") return subtype;
+  return (
+    (plant?.subtypes || []).find((row) => varietyKey(row?.name) === "pandurang") || subtype
+  );
+}
 
 function isOfficeOrSuper(user) {
   const t = String(user?.jobTitle || user?.role || "").toUpperCase();
@@ -1155,14 +1183,32 @@ export const submitReadyPlantsSow = async (req, res) => {
         message: "Plant is not sowing-allowed (use Planting Ready / lagwad)",
       });
     }
-    const subtype = (plant.subtypes || []).find(
+    const askedSubtype = (plant.subtypes || []).find(
       (s) => String(s._id) === subtypeId
     );
-    if (!subtype) {
+    if (!askedSubtype) {
       return res.status(404).json({ success: false, message: "Subtype not found" });
     }
+    const subtype = bookedSubtypeForReadyPlants(plant, askedSubtype);
+    const nurseryCode = String(req.body.nurseryCode || "")
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, "");
+    if (!nurseryCode) {
+      return res.status(400).json({ success: false, message: "Select nursery" });
+    }
+    const nursery = await NurserySite.findOne({
+      isActive: { $ne: false },
+      $or: [{ code: nurseryCode }, { name: nurseryCode }],
+    })
+      .select("code name")
+      .lean();
+    if (!nursery) {
+      return res.status(400).json({ success: false, message: "Nursery not found" });
+    }
+    const nurseryLabel = nurseryToken(nursery);
 
-    const cmsReady = await resolveCmsReadyDays(plantId, subtypeId);
+    const cmsReady = await resolveCmsReadyDays(plantId, String(subtype._id));
     const bodyReady = parseNum(req.body.plantReadyDays, NaN);
     const readyDateHint = String(
       req.body.readyDate || req.body.plantReadyDate || ""
@@ -1220,7 +1266,7 @@ export const submitReadyPlantsSow = async (req, res) => {
         : null;
     const slotIds = bodySlotId ? [bodySlotId] : [];
 
-    const product = await resolveSeedProduct(plantId, subtypeId);
+    const product = await resolveSeedProduct(plantId, String(subtype._id));
     const requestNumber = await SowingRequest.generateRequestNumber();
     if (pendingReceive && truckQty > 0 && (!batchNumber || /^PENDING-/i.test(batchNumber))) {
       return res.status(400).json({
@@ -1243,8 +1289,9 @@ export const submitReadyPlantsSow = async (req, res) => {
       requestNumber,
       plantId: new mongoose.Types.ObjectId(plantId),
       plantName: plant.name,
-      subtypeId: new mongoose.Types.ObjectId(subtypeId),
+      subtypeId: subtype._id,
       subtypeName: subtype.name,
+      nurseryCode: nurseryLabel,
       ...(product?._id ? { productId: product._id } : {}),
       packetsNeeded: 0,
       packetsRequested: 0,
@@ -1298,6 +1345,7 @@ export const submitReadyPlantsSow = async (req, res) => {
       resolveByReadyDate: true,
       userId,
       batchNumber,
+      nurseryCode: nurseryLabel,
       readyPlants: true,
       readyPlantsReceived: !pendingReceive,
       laboursLadies,

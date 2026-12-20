@@ -205,7 +205,7 @@ const VARIETY_ALIASES = [
   ["किरण", "kiran"],
   ["शुगर क्वीन", "सुगर क्वीन", "sugar queen", "sugarqueen"],
   ["मधुबाला", "madhubala"],
-  ["तायवान", "taiwan"],
+  ["तायवान", "तैवान", "ताईवान", "taiwan"],
   ["ब्लॅक मॅजिक", "black magic", "blackmagic"],
   ["अनमोल", "anmol"],
   ["जी9", "g9", "जी 9", "g 9", "grand naine"],
@@ -228,7 +228,7 @@ function isPandurangFamily(s) {
 function isTaiwanFamily(s) {
   const n = norm(s);
   if (!n) return false;
-  if (n.includes("taiwan") || n.includes("तायवान")) return true;
+  if (n.includes("taiwan") || n.includes("तायवान") || n.includes("तैवान") || n.includes("ताईवान")) return true;
   return n === "ghtaiwan" || n === "ghtw";
 }
 
@@ -3862,7 +3862,12 @@ async function resolveReturnLine(dispatchDoc, line) {
     orderId: source.linkedOrderId || undefined,
     pollyhouse: destShed,
     quantity: line.qty,
-    reason: `WhatsApp return → sowing ${line.rawLine}`,
+    reason: [
+      `WhatsApp return → sowing ${line.rawLine}`,
+      String(line.reason || "").trim(),
+    ]
+      .filter(Boolean)
+      .join(" · "),
     source: "APP",
   });
   const toSowing =
@@ -4122,7 +4127,9 @@ export async function processHardeningParsed({
     } catch (err) {
       const msg = err?.message || String(err);
       if (parsed.kind === "return") {
-        ackLines.push(`❌ ${msg}`);
+        const challan = String(line.challanLabel || "").trim();
+        const notLoaded = /loaded vehicles/i.test(msg);
+        ackLines.push(notLoaded && challan ? `❌ चलन ${challan} — ${msg}` : `❌ ${msg}`);
         continue;
       }
       anyPending = true;

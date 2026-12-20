@@ -40,6 +40,10 @@ test("GH15 and Pandurang match as the same variety (name only)", () => {
   assert.equal(varietyLooseMatch("GH15", "Bhujang"), false);
   assert.equal(varietyLooseMatch("15", "Pandurang"), false);
   assert.equal(varietyLooseMatch("GH Taiwan", "Taiwan"), true);
+  assert.equal(varietyLooseMatch("Taiwan", "तैवान"), true);
+  assert.equal(varietyLooseMatch("Taiwan", "तायवान"), true);
+  assert.equal(varietyLooseMatch("Taiwan", "ताईवान"), true);
+  assert.equal(varietyLooseMatch("GH Taiwan", "तैवान"), true);
 });
 
 test("Pandurang date pick falls back to GH15 ready on that day", () => {

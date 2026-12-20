@@ -7,7 +7,7 @@ import { IST_OFFSET, deliveryDateToIstMoment } from "../utility/istSlotDate.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import { attachExcess, attachSowingRemaining, buildSafeZone, orderCoverSowings, orderSafeCover, parseSafeZoneTill, readyOnDay, safeZoneDeliveryMatch, safeZoneOrders, sowingDayFigures, sowingEntryRemaining } from "../utility/safeZone.js";
 import { coverYmd, excessDisplayCards } from "../utility/virtualCover.js";
-import { excessWindowForPlant, loadBedExcessAdjustments, pairPandurangRows } from "../utility/bedExcessSplit.js";
+import { excessWindowForPlant, isGreenhouseSubtype, loadBedExcessAdjustments, pairPandurangRows } from "../utility/bedExcessSplit.js";
 import { computeVirtualForVariety, dispatchedOrdersByVariety } from "../modules/sowingEntries/virtualSowingState.service.js";
 import { storedShownExcess } from "../utility/sowingBatchExcessStamp.js";
 
@@ -175,7 +175,7 @@ async function excessByVariety(plantIds, subtypeId, tillYmd) {
 }
 
 const REMAINING_SELECT =
-  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName plantsSowed destroyedPlants dispatchedPlants orderCoveredPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality plantsMarkedSellable noMortalityReserve isIrrelevant";
+  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName nurseryCode plantsSowed plantsReceived destroyedPlants dispatchedPlants orderCoveredPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality plantsMarkedSellable noMortalityReserve isIrrelevant";
 
 function todayYmd() {
   return moment().utcOffset(IST_OFFSET).format("YYYY-MM-DD");
@@ -283,8 +283,10 @@ async function remainingSowingRows(plantIds, subtypeId) {
       sowingDate: coverYmd(doc.sowDay || doc.sowingDate),
       plantReadyDate: coverYmd(doc.plantReadyDate),
       shedName: doc.shedName || "",
+      nurseryCode: String(doc.nurseryCode || "").trim().toUpperCase(),
       sowingName: String(doc.sowingName || "").trim(),
       expectedReady,
+      plantsReceived: Math.max(0, Math.floor(Number(doc.plantsReceived) || 0)),
       dispatchedPlants,
       remaining,
       plantsSowed: doc.plantsSowed,
@@ -351,6 +353,10 @@ export const getVirtualCover = async (req, res) => {
       });
     }
     const today = todayYmd();
+    for (const [key, rows] of sowings) {
+      if (!isGreenhouseSubtype(loaded.names?.get?.(key)?.subtypeName)) continue;
+      for (const row of rows) row.gh = true;
+    }
     const varieties = pairPandurangRows([...byVariety.values()])
       .map((row) => {
         const subtypeIds = row.subtypeIds?.length ? row.subtypeIds : [row.subtypeId];

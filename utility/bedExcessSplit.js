@@ -37,6 +37,12 @@ const VARIETY_PAIRS = [
   { booked: "taiwan", ready: "ghtaiwan", label: TAIWAN_GH_LABEL },
 ];
 
+/** Greenhouse partner only. Plain Taiwan and the paired card stay unmarked. */
+export function isGreenhouseSubtype(name) {
+  const key = nameKey(name);
+  return VARIETY_PAIRS.some((pair) => pair.ready === key);
+}
+
 export function isPandurangGh15Card(name) {
   const key = nameKey(name);
   return key === "pandurang" || key === "pandurang+gh15";

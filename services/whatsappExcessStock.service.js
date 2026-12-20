@@ -16,7 +16,7 @@ const PLANTS = [
 ];
 
 const SELECT =
-  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName plantsSowed destroyedPlants dispatchedPlants orderCoveredPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality plantsMarkedSellable noMortalityReserve isIrrelevant";
+  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName nurseryCode plantsSowed plantsReceived destroyedPlants dispatchedPlants orderCoveredPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality plantsMarkedSellable noMortalityReserve isIrrelevant";
 
 export function parseStockPlantQuery(text) {
   const raw = String(text || "")
@@ -77,6 +77,8 @@ function stockRow(doc) {
     sowingDate: coverYmd(doc.sowDay || doc.sowingDate),
     plantReadyDate: coverYmd(doc.plantReadyDate),
     shedName: doc.shedName || "",
+    nurseryCode: String(doc.nurseryCode || "").trim().toUpperCase(),
+    plantsReceived: Math.max(0, Math.floor(Number(doc.plantsReceived) || 0)),
     sowingName: String(doc.sowingName || "").trim(),
     expectedReady,
     dispatchedPlants,

@@ -13,6 +13,7 @@ import {
   parseLoadEditReply,
   parseDriverReturnLine,
   parseShortReturnCommand,
+  parseSpokenReturnMessage,
   parseStockListQuery,
   parseSowingPickReply,
   isBareBatchPrefix,
@@ -75,10 +76,14 @@ import {
   saveDispatchLoadPhoto,
   unloadForEdit,
   fmt,
+  namesLooseMatch,
+  varietyLooseMatch,
 } from "./whatsappHardeningLoadApply.service.js";
 import { formatSlipFillPaste, formatVarietyChangeAsk, SLIP_SOWING_CHOICE_FOOTER } from "./whatsappSlipChoiceText.js";
-import { maybeCreateBigReturnNotice } from "./whatsappReturnNotice.service.js";
+import { recordAppliedReturnNotices } from "./whatsappReturnNotice.service.js";
 import { findDispatchActiveByIdOrTransport } from "./secondaryVehicleLoad.service.js";
+import { collectLoadedOutwardLinesForDispatch } from "./secondaryVehicleUnload.service.js";
+import SowingEntry from "../models/sowingEntry.model.js";
 import { cancelDispatchAndRegenDc } from "./cancelDispatch.service.js";
 import { returnPlantsFromVehicle } from "./secondaryVehicleReturn.service.js";
 import { getAdminNumbersFromEnv } from "./whatsappAlertService.js";
@@ -1226,6 +1231,38 @@ async function handleCrateFollowText(msg, session, text) {
 async function handleSessionReply(msg, session, text) {
   const chatJid = chatKeyOf(msg);
 
+  if (session.type === "hardening_return_challan_pick") {
+    const hits = session.candidates || [];
+    const raw = String(text || "").trim();
+    const asIndex = raw.match(/^(\d+)$/);
+    let hit = null;
+    if (asIndex) {
+      const index = parseInt(asIndex[1], 10);
+      if (index >= 1 && index <= hits.length) hit = hits[index - 1];
+    }
+    if (!hit) {
+      hit = hits.find(
+        (row) => String(row.challanId) === raw || String(row.transportId) === raw
+      );
+    }
+    if (!hit) {
+      await replyChat(msg, formatReturnChallanPick(session.pendingLine || {}, hits));
+      return { handled: true, reason: "return_challan_pick_need_number" };
+    }
+    const line = { ...(session.pendingLine || {}), challanLabel: hit.challanId || "" };
+    return finishParsedReturn(
+      msg,
+      {
+        kind: "return",
+        transportId: hit.transportId,
+        lines: [line],
+        raw: session.raw || line.rawLine || "",
+        challanResolved: true,
+      },
+      session.raw || text
+    );
+  }
+
   if (session.type === "hardening_dispatch_qty_pick") {
     const hit = resolveDispatchQtyPick(text, session.candidates || []);
     if (!hit) {
@@ -1643,7 +1680,7 @@ async function handleSessionReply(msg, session, text) {
           }
         }
         for (const c of chosen) {
-          await returnPlantsFromVehicle({
+          const returned = await returnPlantsFromVehicle({
             dispatchId: dispatchDoc._id,
             batchId: c.batchId,
             sourceOutwardId: c.secondaryOutwardId,
@@ -1653,6 +1690,23 @@ async function handleSessionReply(msg, session, text) {
             reason: "WhatsApp return pick",
             source: "APP",
           });
+          const toSowing = Boolean(returned?.sowBucket) || Boolean(returned?.slotRestore);
+          await recordAppliedReturnNotices(
+            [
+              {
+                qty: c.qty,
+                plant: session.line?.plant || "",
+                variety: session.line?.variety || "",
+                orderId: c.orderId || returned?.orderId || null,
+                restoredTo: toSowing ? "sowing" : "shed",
+              },
+            ],
+            {
+              transportId: session.transportId || "",
+              dispatchId: dispatchDoc._id,
+              rawMessage: text,
+            }
+          );
         }
         await replyChat(
           msg,
@@ -2011,33 +2065,215 @@ function coercePhotoBuffer(media) {
 
 async function recordBigReturnNotices(result, rawMessage) {
   if (!result?.anyApplied || result.kind !== "return") return;
-  const applied = result.appliedLines || result.applied || [];
-  for (const row of applied) {
-    const qty = Number(row.plants || row.qty) || 0;
-    try {
-      await maybeCreateBigReturnNotice({
-        qty,
-        plant: row.plantName || "",
-        variety: row.subtypeName || row.variety || "",
-        transportId: result.transportId || "",
-        dispatchId: result.dispatchId || null,
-        orderId: row.orderId || null,
-        restoredTo: row.restoredTo || "sowing",
-        rawMessage,
+  await recordAppliedReturnNotices(result.appliedLines || result.applied || [], {
+    transportId: result.transportId || "",
+    dispatchId: result.dispatchId || null,
+    rawMessage,
+  });
+}
+
+function isMongoId(id) {
+  return /^[a-f\d]{24}$/i.test(String(id || ""));
+}
+
+function formatReturnChallanPick(line, hits) {
+  const crop = [line?.plant, line?.variety].filter(Boolean).join(" ");
+  const lines = [`${crop || "रोपे"} — ${fmt(line?.qty || 0)} वापस`, "कोणता चलन?", ""];
+  (hits || []).forEach((hit, index) => {
+    const who = [hit.driverName, hit.vehicleNumber].filter(Boolean).join(" · ");
+    lines.push(
+      `${index + 1}) चलन ${hit.challanId}${who ? ` — ${who}` : ""} — TID ${hit.transportId}`
+    );
+  });
+  lines.push("");
+  lines.push(hits.length <= 2 ? "1 किंवा 2" : hits.map((_, index) => String(index + 1)).join(" "));
+  return lines.join("\n");
+}
+
+/** Transport id first, then order id → that order's dispatch. */
+async function resolveDispatchFromChallanId(id) {
+  const want = String(id || "").trim();
+  if (!want) return null;
+  let doc = await findDispatchActiveByIdOrTransport(want);
+  if (doc?.transportId) return { doc, challanId: want };
+  if (!/^\d+$/.test(want)) return null;
+  const Order = (await import("../models/order.model.js")).default;
+  const Dispatch = (await import("../models/dispatch.model.js")).default;
+  const ord = await Order.findOne({
+    $or: [{ orderId: Number(want) }, { orderId: String(want) }],
+  })
+    .select("_id")
+    .lean();
+  if (!ord?._id) return null;
+  const linked = await Dispatch.findOne({
+    isDeleted: { $ne: true },
+    "orderDispatchDetails.orderId": ord._id,
+  })
+    .sort({ createdAt: -1 })
+    .select("transportId")
+    .lean();
+  if (!linked?.transportId) return null;
+  doc = await findDispatchActiveByIdOrTransport(linked.transportId);
+  if (!doc?.transportId) return null;
+  return { doc, challanId: want };
+}
+
+/** True when this vehicle still has the spoken crop loaded (unnamed lines stay possible). */
+async function dispatchCoversReturn(dispatchDoc, line) {
+  if (!dispatchDoc?._id) return false;
+  const need = Math.max(0, Math.floor(Number(line?.qty) || 0));
+  if (need < 1) return false;
+  try {
+    const { lines } = await collectLoadedOutwardLinesForDispatch(dispatchDoc._id);
+    for (const loaded of lines || []) {
+      if ((Number(loaded.plants) || 0) < need) continue;
+      let plantName = "";
+      let subtypeName = "";
+      if (isMongoId(loaded.sowingBatchId)) {
+        const entry = await SowingEntry.findOne({ sourceBatchId: loaded.sowingBatchId })
+          .select("plantName subtypeName")
+          .lean();
+        plantName = entry?.plantName || "";
+        subtypeName = entry?.subtypeName || "";
+      }
+      if (!plantName && !subtypeName) return true;
+      const blob = `${plantName} ${subtypeName}`;
+      const plantOk =
+        !line.plant || namesLooseMatch(plantName, line.plant) || namesLooseMatch(blob, line.plant);
+      const varietyOk =
+        !line.variety ||
+        varietyLooseMatch(subtypeName, line.variety) ||
+        varietyLooseMatch(blob, line.variety);
+      if (plantOk && varietyOk) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+async function finishParsedReturn(msg, parsed, text) {
+  const chatJid = chatKeyOf(msg);
+  if (parsed?.transportId && !parsed.challanResolved) {
+    const resolved = await resolveDispatchFromChallanId(parsed.transportId);
+    if (resolved?.doc?.transportId) parsed.transportId = String(resolved.doc.transportId);
+  }
+
+  const result = await processHardeningParsed({
+    parsed,
+    chatJid,
+    senderPhone: "",
+    whatsappMessageId: String(msg.id?._serialized || msg.id?.id || msg.id || "").trim(),
+  });
+  await replyChat(msg, result.reply);
+  await recordBigReturnNotices(result, text);
+  if (result.sessions?.length) {
+    const first = result.sessions[0];
+    setSession(chatJid, { ...first, queue: result.sessions.slice(1) });
+    return { handled: true, reason: "short_return_pick", transportId: result.transportId };
+  }
+  if (result.anyApplied) {
+    setSession(chatJid, {
+      type: "hardening_last_ack",
+      transportId: result.transportId,
+      dispatchId: result.dispatchId,
+      kind: "return",
+    });
+  }
+  return {
+    handled: true,
+    reason: result.anyApplied ? "short_return_ok" : "short_return_fail",
+    transportId: result.transportId,
+  };
+}
+
+async function handleSpokenReturn(msg, spoken, text) {
+  const chatJid = chatKeyOf(msg);
+  const line = spoken.lines[0];
+  const resolved = [];
+  const seen = new Set();
+  for (const id of spoken.transportIds || []) {
+    const found = await resolveDispatchFromChallanId(id);
+    if (!found?.doc?.transportId) continue;
+    const key = String(found.doc.transportId);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    resolved.push(found);
+  }
+
+  let chosen = null;
+  if (resolved.length === 1) chosen = resolved[0];
+  else if (resolved.length > 1) {
+    const covered = [];
+    for (const row of resolved) {
+      if (await dispatchCoversReturn(row.doc, line)) covered.push(row);
+    }
+    const pool = covered.length ? covered : resolved;
+    if (pool.length === 1) chosen = pool[0];
+    else {
+      const candidates = pool.map((row) => ({
+        transportId: String(row.doc.transportId),
+        dispatchId: String(row.doc._id || ""),
+        challanId: row.challanId,
+        driverName: row.doc.driverName || "",
+        vehicleNumber: row.doc.vehicleNumber || row.doc.vehicleName || "",
+      }));
+      setSession(chatJid, {
+        type: "hardening_return_challan_pick",
+        candidates,
+        pendingLine: line,
+        raw: spoken.raw || text,
       });
-    } catch (err) {
-      console.error("[HardeningWA] return notice failed", err?.message || err);
+      await replyChat(msg, formatReturnChallanPick(line, candidates));
+      return { handled: true, reason: "return_challan_pick" };
     }
   }
+
+  if (!chosen && spoken.person) {
+    const byName = await findDispatchByDriverNameHint(spoken.person);
+    if (byName?.transportId) chosen = { doc: byName, challanId: "" };
+  }
+  if (!chosen) {
+    const byCrop = await findDispatchByReturnCropQty({
+      plant: line.plant,
+      variety: line.variety,
+      qty: line.qty,
+    });
+    if (byCrop?.transportId) chosen = { doc: byCrop, challanId: "" };
+  }
+  if (!chosen?.doc?.transportId) {
+    const ids = (spoken.transportIds || []).join("/");
+    const label = ids ? `चलन ${ids}` : spoken.person || "डिस्पॅच";
+    const who = ids && spoken.person ? ` · ${spoken.person}` : "";
+    await replyChat(msg, `❌ ${label} सापडला नाही${who}`);
+    return { handled: true, reason: "spoken_return_not_found" };
+  }
+
+  return finishParsedReturn(
+    msg,
+    {
+      kind: "return",
+      transportId: String(chosen.doc.transportId),
+      lines: [{ ...line, challanLabel: chosen.challanId || "" }],
+      raw: spoken.raw || text,
+      challanResolved: true,
+    },
+    text
+  );
 }
 
 /**
  * return 1479 प्रचंड 2000
+ * देवगिरी 180 केळी रोपे वापस तनय गाडी चलन नंबर -4020/4021
  * आनंदा राठोड 2000 रोपे टरबुज प्रचंड
  */
 async function handleShortOrDriverReturn(msg, text, { isReturnGroup }) {
-  const chatJid = chatKeyOf(msg);
   let parsed = parseShortReturnCommand(text);
+
+  if (!parsed && isReturnGroup) {
+    const spoken = parseSpokenReturnMessage(text);
+    if (spoken) return handleSpokenReturn(msg, spoken, text);
+  }
 
   if (!parsed) {
     const driverLine = parseDriverReturnLine(text);
@@ -2080,59 +2316,7 @@ async function handleShortOrDriverReturn(msg, text, { isReturnGroup }) {
     };
   }
 
-  if (parsed?.transportId) {
-    // Allow DC / Order number (e.g. "R 3873 banana 32" or "चलन no =3873") by resolving to its Dispatch transportId.
-    const directDispatch = await findDispatchActiveByIdOrTransport(parsed.transportId);
-    if (!directDispatch && /^\d+$/.test(String(parsed.transportId))) {
-      const Order = (await import("../models/order.model.js")).default;
-      const Dispatch = (await import("../models/dispatch.model.js")).default;
-      const ord = await Order.findOne({
-        $or: [{ orderId: Number(parsed.transportId) }, { orderId: String(parsed.transportId) }],
-      })
-        .select("_id")
-        .lean();
-      if (ord?._id) {
-        const linked = await Dispatch.findOne({
-          isDeleted: { $ne: true },
-          "orderDispatchDetails.orderId": ord._id,
-        })
-          .sort({ createdAt: -1 })
-          .select("transportId")
-          .lean();
-        if (linked?.transportId) {
-          parsed.transportId = String(linked.transportId);
-        }
-      }
-    }
-  }
-
-  const result = await processHardeningParsed({
-    parsed,
-    chatJid,
-    senderPhone: "",
-    whatsappMessageId: String(msg.id?._serialized || msg.id?.id || msg.id || "").trim(),
-  });
-  await replyChat(msg, result.reply);
-  await recordBigReturnNotices(result, text);
-  if (result.sessions?.length) {
-    // Pick prompt ("कोणती sowing?") — keep the pending choice so the next "1" / "2" is applied
-    const first = result.sessions[0];
-    setSession(chatJid, { ...first, queue: result.sessions.slice(1) });
-    return { handled: true, reason: "short_return_pick", transportId: result.transportId };
-  }
-  if (result.anyApplied) {
-    setSession(chatJid, {
-      type: "hardening_last_ack",
-      transportId: result.transportId,
-      dispatchId: result.dispatchId,
-      kind: "return",
-    });
-  }
-  return {
-    handled: true,
-    reason: result.anyApplied ? "short_return_ok" : "short_return_fail",
-    transportId: result.transportId,
-  };
+  return finishParsedReturn(msg, parsed, text);
 }
 
 /**

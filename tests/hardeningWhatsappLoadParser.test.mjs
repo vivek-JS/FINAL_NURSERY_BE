@@ -26,6 +26,7 @@ import {
   parseSowingPickReply,
   isCupSowingName,
   splitPlantVariety,
+  parseSpokenReturnMessage,
 } from "../services/hardeningWhatsappLoadParser.service.js";
 
 const LOAD_SAMPLE = `LOAD
@@ -86,6 +87,52 @@ TID: ३६९५
   const res = parseHardeningWhatsappMessage(text);
   assert.equal(res.transportId, "3695");
   assert.equal(res.lines[0].qty, 120);
+});
+
+test("spoken return notes keep shed, crop, person, challan, and reason", () => {
+  const small = parseSpokenReturnMessage(
+    "देवगिरी 180 केळी रोपे वापस तनय गाडी      चलन नंबर -4020/4021\nलहान रोपे होते म्हणून"
+  );
+  assert.equal(small.lines[0].shed, "देवगिरी");
+  assert.equal(small.lines[0].qty, 180);
+  assert.equal(small.lines[0].plant, "केळी");
+  assert.equal(small.lines[0].variety, "");
+  assert.equal(small.person, "तनय");
+  assert.deepEqual(small.transportIds, ["4020", "4021"]);
+  assert.equal(small.reason, "लहान रोपे होते म्हणून");
+
+  const extra = parseSpokenReturnMessage(
+    "देवगिरी रविंद्र 300 रोप केळी वापस ID no 4820 रोप जास्त मागवली  होती"
+  );
+  assert.equal(extra.lines[0].shed, "देवगिरी");
+  assert.equal(extra.lines[0].qty, 300);
+  assert.equal(extra.lines[0].plant, "केळी");
+  assert.equal(extra.person, "रविंद्र");
+  assert.deepEqual(extra.transportIds, ["4820"]);
+  assert.equal(extra.reason, "रोप जास्त मागवली होती");
+
+  const taiwan = parseSpokenReturnMessage("चलन 3978. 120 रोपे पपई तैवान विनोद नेहते");
+  assert.equal(taiwan.lines[0].shed, "");
+  assert.equal(taiwan.lines[0].qty, 120);
+  assert.equal(taiwan.lines[0].plant, "पपई");
+  assert.equal(taiwan.lines[0].variety, "तैवान");
+  assert.equal(taiwan.person, "विनोद");
+  assert.deepEqual(taiwan.transportIds, ["3978"]);
+  assert.equal(taiwan.reason, "");
+
+  const sagar = parseSpokenReturnMessage(
+    "तोरणागड सागर भाऊ 200 रोपे केळी वापस id no 3949 रोपे जास्त मागवली होती"
+  );
+  assert.equal(sagar.lines[0].shed, "तोरणागड");
+  assert.equal(sagar.lines[0].qty, 200);
+  assert.equal(sagar.lines[0].plant, "केळी");
+  assert.equal(sagar.person, "सागर भाऊ");
+  assert.deepEqual(sagar.transportIds, ["3949"]);
+  assert.equal(sagar.reason, "रोपे जास्त मागवली होती");
+
+  assert.equal(parseSpokenReturnMessage("return 1479 प्रचंड 2000"), null);
+  assert.equal(parseSpokenReturnMessage("R 3873 केळी 32"), null);
+  assert.equal(parseSpokenReturnMessage("आनंदा राठोड 2000 रोपे टरबुज प्रचंड"), null);
 });
 
 test("sowing pick reply single and multi", () => {

@@ -42,6 +42,7 @@ export function sowingEntryFromBatch(batch, { plantId, plantName = "", subtypeId
     subtypeId: subtypeId || null,
     subtypeName,
     shedName: batch.shedName || "",
+    nurseryCode: String(batch.nurseryCode || "").trim().toUpperCase(),
     ...(batch.batchNumber ? { batchNumber: String(batch.batchNumber).trim() } : {}),
     ...(batch.readyPlants === true ? { readyPlants: true } : {}),
     ...(typeof batch.readyPlantsReceived === "boolean"

@@ -23,6 +23,7 @@ import { slotReportedExcess, splitLagwadQtyForSlot } from "../utility/lagwadSlot
 import { storedShownExcess } from "../utility/sowingBatchExcessStamp.js";
 import {
   EXCESS_COVER_PAST_DAYS,
+  daysThroughNextMonthEnd,
   excessReadyInWindow,
 } from "../utility/excessCoverWindow.js";
 import {
@@ -278,21 +279,23 @@ export async function listExcessBatches({
     ? await excessWindowCapForPlant(plantOid)
     : DEFAULT_EXCESS_MAX_WINDOW_DAYS;
   let requested = Math.max(0, Math.floor(Number(windowDays) || 0));
-  // Papaya always searches ±40 unless the caller asked for a wider scan.
+  // Papaya always searches at least ±40 unless the caller asked for a wider scan.
   if (plantCap > DEFAULT_EXCESS_MAX_WINDOW_DAYS && maxWindowDays == null) {
     requested = Math.max(requested, plantCap);
   }
-  const cap =
-    maxWindowDays == null
-      ? plantCap
-      : Math.max(plantCap, Math.floor(Number(maxWindowDays) || 0));
+  const monthEnd = daysThroughNextMonthEnd(deliveryIst);
+  const cap = Math.max(
+    plantCap,
+    monthEnd,
+    maxWindowDays == null ? 0 : Math.floor(Number(maxWindowDays) || 0)
+  );
   const win = Math.min(cap, requested);
   const pastRequested = Math.max(0, Math.floor(Number(pastWindowDays) || 0));
-  // Papaya keeps a symmetric past lookback; others default to −12.
+  // Past stays on the plant cap. The next-month extension is future-only.
   const pastCap =
     plantCap > DEFAULT_EXCESS_MAX_WINDOW_DAYS
-      ? Math.max(pastRequested, win)
-      : Math.min(cap, pastRequested || EXCESS_COVER_PAST_DAYS);
+      ? Math.max(pastRequested, plantCap)
+      : Math.min(plantCap, pastRequested || EXCESS_COVER_PAST_DAYS);
   const empty = {
     need: needQty,
     windowDays: win,

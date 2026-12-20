@@ -16,6 +16,42 @@ export function buildReturnNoticeMessage({ variety, plant, qty }) {
 /**
  * Create a ram-live floating notice when return qty is large (≥ 2000).
  */
+export function qualifiesForReturnNotice(qty) {
+  return Math.max(0, Math.floor(Number(qty) || 0)) >= BIG_RETURN_QTY;
+}
+
+/** One notice input per applied return line. Quantity under 2,000 is skipped later. */
+export function returnNoticeFromLine(row, { transportId = "", dispatchId = null, rawMessage = "" } = {}) {
+  return {
+    qty: Number(row?.plants || row?.qty) || 0,
+    plant: row?.plantName || row?.plant || "",
+    variety: row?.subtypeName || row?.variety || "",
+    transportId: String(transportId || row?.transportId || "").trim(),
+    dispatchId: dispatchId || row?.dispatchId || null,
+    orderId: row?.orderId || null,
+    publicOrderCode: row?.publicOrderCode != null ? String(row.publicOrderCode) : "",
+    restoredTo: row?.restoredTo || "sowing",
+    rawMessage,
+  };
+}
+
+/**
+ * Save a ram-live notice for each applied line of 2,000 or more.
+ * The sowing-choice reply and ERP approve do not go through the first return parse.
+ */
+export async function recordAppliedReturnNotices(lines, meta = {}) {
+  const created = [];
+  for (const row of lines || []) {
+    try {
+      const doc = await maybeCreateBigReturnNotice(returnNoticeFromLine(row, meta));
+      if (doc) created.push(doc);
+    } catch (err) {
+      console.error("[ReturnNotice] failed", err?.message || err);
+    }
+  }
+  return created;
+}
+
 export async function maybeCreateBigReturnNotice({
   qty,
   plant = "",
@@ -28,7 +64,7 @@ export async function maybeCreateBigReturnNotice({
   rawMessage = "",
 }) {
   const n = Math.max(0, Math.floor(Number(qty) || 0));
-  if (n < BIG_RETURN_QTY) return null;
+  if (!qualifiesForReturnNotice(n)) return null;
   const doc = await WhatsAppReturnNotice.create({
     status: "active",
     transportId: String(transportId || "").trim(),

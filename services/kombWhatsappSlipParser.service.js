@@ -22,12 +22,12 @@ const MAX_READY_DAYS = 365;
 
 const KOMB_START_RE = /^(?:komb\b|कोंब|कोम्ब)(?=\s|$)/i;
 const OFFICE_SLIP_RE = /कोंब\s*निघाली\s*[-–:—]\s*\d/;
-const DATE_RE = /(?:दिनांक|date)\s*[:\-–—]?\s*(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/i;
+const DATE_RE = /(?:दिनांक|दिनाक|date)\s*[:\-–—]?\s*(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/i;
 
 const VARIETY_PATTERNS = [
   { key: "w46", re: /\bw[\s-]?46\b/i },
   { key: "15noor", re: /\b15\s*-?\s*noor\b|१५\s*नूर|15\s*नूर/i },
-  { key: "taiwan", re: /\btai\s*-?\s*wan\b|तायवान|ताईवान/i },
+  { key: "taiwan", re: /\btai\s*-?\s*wan\b|तायवान|तैवान|ताईवान/i },
   { key: "pandurang", re: /\bpandurang(?:a)?\b|पांडुरंग|पाण्डुरंग/i },
 ];
 
@@ -197,7 +197,7 @@ function parseSlipBlocks(text) {
   const chunks = ascii.split(/\n\s*\n/);
   const blocks = [];
   for (const chunk of chunks) {
-    const parts = chunk.split(/(?=दिनांक)/).map((part) => part.trim()).filter(Boolean);
+    const parts = chunk.split(/(?=दिनांक|दिनाक)/).map((part) => part.trim()).filter(Boolean);
     for (const part of parts) blocks.push(parseOneSlip(part));
   }
   return blocks.filter(Boolean);

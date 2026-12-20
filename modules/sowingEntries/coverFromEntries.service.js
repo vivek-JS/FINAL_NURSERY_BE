@@ -8,10 +8,12 @@ import { orderPlantsNeed } from "../../controllers/orderSowFromExcess.controller
 import {
   orderAlreadyCovered,
   orderCoveredFromSources,
+  partialHoldsAsSources,
   sourcesForNextCover,
 } from "../../services/orderSowCover.plan.js";
 import PlantCms from "../../models/plantCms.model.js";
-import { collectionExcessRows, releasedPlantsForEntry } from "./collectionExcess.js";
+import { daysThroughNextMonthEnd } from "../../utility/excessCoverWindow.js";
+import { bookableExcess, collectionExcessRows, releasedPlantsForEntry } from "./collectionExcess.js";
 import { releaseOrderFromSowingEntries } from "./releaseOrderSowingEntries.js";
 import { coverSubtypeIds } from "./complementaryCover.js";
 import { normalizeEntryPicks, picksMatchNeed, planEntryTakes } from "./coverFromEntriesMath.js";
@@ -25,6 +27,14 @@ function oid(value) {
 
 function fail(code, message, status = 400) {
   return new ExcessCoverError(code, message, status);
+}
+
+function coverWindow(cap, deliveryDate, windowDays, pastWindowDays) {
+  const ceiling = Math.max(cap, daysThroughNextMonthEnd(deliveryDate));
+  return {
+    windowDays: Math.min(ceiling, Math.max(0, int(windowDays) || 3)),
+    pastWindowDays: Math.min(cap, Math.max(0, int(pastWindowDays) || 12)),
+  };
 }
 
 /** Pandurang and GH 15 share excess. Other varieties stay on one subtype. */
@@ -49,9 +59,6 @@ async function rowsForOrder({ plantId, subtypeId, deliveryDate, releaseOrderId, 
     plantId: oid(plantId),
     subtypeId: subtypeMatch,
     isIrrelevant: { $ne: true },
-    ...(releaseId
-      ? { $or: [{ excessPlants: { $gt: 0 } }, { linkedOrderIds: releaseId }] }
-      : { excessPlants: { $gt: 0 } }),
   }).lean();
   const order = releaseId
     ? await Order.findById(releaseId).select("sowingCoverSources").lean()
@@ -86,12 +93,13 @@ export async function validateEntryCoverPicks({
     throw fail("PICKS_MISMATCH", `Selected plants (${sum}) must equal order quantity (${int(need)})`);
   }
   const cap = await excessWindowCapForPlant(plantId);
+  const span = coverWindow(cap, deliveryDate, windowDays, pastWindowDays);
   const rows = await rowsForOrder({
     plantId,
     subtypeId,
     deliveryDate,
-    windowDays: Math.min(cap, Math.max(0, int(windowDays) || 3)),
-    pastWindowDays: Math.min(cap, Math.max(0, int(pastWindowDays) || 12)),
+    windowDays: span.windowDays,
+    pastWindowDays: span.pastWindowDays,
   });
   planEntryTakes(list, rows);
   return list;
@@ -100,6 +108,13 @@ export async function validateEntryCoverPicks({
 async function takeFromEntry(entryId, orderId, fromExcess) {
   if (fromExcess < 1) {
     return SowingEntry.findById(entryId).lean();
+  }
+  const current = await SowingEntry.findById(entryId).lean();
+  if (!current || current.isIrrelevant) return null;
+  const bookable = bookableExcess(current);
+  if (bookable < fromExcess) return null;
+  if (int(current.excessPlants) < bookable) {
+    await SowingEntry.updateOne({ _id: entryId }, { $set: { excessPlants: bookable } });
   }
   const updated = await SowingEntry.findOneAndUpdate(
     { _id: entryId, isIrrelevant: { $ne: true }, excessPlants: { $gte: fromExcess } },
@@ -111,6 +126,38 @@ async function takeFromEntry(entryId, orderId, fromExcess) {
     { new: true }
   ).lean();
   return updated;
+}
+
+/** Keep plants already held on another sowing when this cover finishes the order. */
+async function sourcesFromPartialHolds(order) {
+  const holds = partialHoldsAsSources(order);
+  const requestIds = holds.map((row) => oid(row.sowingRequestId)).filter(Boolean);
+  const entries = requestIds.length
+    ? await SowingEntry.find({
+        sowingRequestId: { $in: requestIds },
+        isIrrelevant: { $ne: true },
+      })
+        .select("sowingRequestId sourceBatchId requestNumber sowingDate sowDay plantReadyDate")
+        .lean()
+    : [];
+  const byRequest = new Map();
+  for (const entry of entries) {
+    const key = String(entry.sowingRequestId || "");
+    if (key && !byRequest.has(key)) byRequest.set(key, entry);
+  }
+  return holds.map((row) => {
+    const entry = byRequest.get(String(row.sowingRequestId || ""));
+    return {
+      batchId: oid(entry?.sourceBatchId),
+      sowingRequestId: oid(row.sowingRequestId),
+      requestNumber: row.requestNumber || entry?.requestNumber || "",
+      plants: int(row.plants),
+      sowingDate: entry?.sowingDate || entry?.sowDay || "",
+      plantReadyDate: entry?.plantReadyDate || "",
+      reservedOnSource: true,
+      moved: false,
+    };
+  });
 }
 
 async function giveBack(entryId, orderId, fromExcess) {
@@ -160,13 +207,14 @@ export async function coverOrderFromEntries({
   }
 
   const cap = await excessWindowCapForPlant(order.plantName);
+  const span = coverWindow(cap, order.deliveryDate, Math.max(1, int(windowDays) || 3), pastWindowDays);
   const rows = await rowsForOrder({
     plantId: order.plantName,
     subtypeId: order.plantSubtype,
     deliveryDate: order.deliveryDate,
     releaseOrderId: orderOid,
-    windowDays: Math.min(cap, Math.max(1, int(windowDays) || 3)),
-    pastWindowDays: Math.min(cap, Math.max(0, int(pastWindowDays) || 12)),
+    windowDays: span.windowDays,
+    pastWindowDays: span.pastWindowDays,
   });
   let matched;
   try {
@@ -206,7 +254,8 @@ export async function coverOrderFromEntries({
     reservedOnSource: true,
     moved: false,
   }));
-  const merged = sourcesForNextCover(order, sources);
+  const held = alreadySowed ? [] : await sourcesFromPartialHolds(order);
+  const merged = sourcesForNextCover(order, sources, held);
   const coveredAfter = orderCoveredFromSources({ sowingCoverSources: merged });
   const fullyCovered = coveredAfter >= orderNeed;
   if (!alreadySowed && !fullyCovered) {
@@ -236,7 +285,13 @@ export async function coverOrderFromEntries({
     throw fail("ALREADY_SOWED", "Order is already marked sow completed", 409);
   }
 
-  const requestIds = [...new Set(matched.map((pick) => String(pick.sowingRequestId || "")).filter((id) => oid(id)))];
+  const requestIds = [
+    ...new Set(
+      [...matched.map((pick) => pick.sowingRequestId), ...held.map((row) => row.sowingRequestId)]
+        .map((id) => String(id || ""))
+        .filter((id) => oid(id))
+    ),
+  ];
   if (requestIds.length) {
     await SowingRequest.updateMany(
       { _id: { $in: requestIds.map((id) => oid(id)) } },

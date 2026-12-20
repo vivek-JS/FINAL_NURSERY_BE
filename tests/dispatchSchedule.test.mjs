@@ -83,6 +83,7 @@ test("past ready is ready now on the current period only, and future ready stays
         subtypeId: "g9",
         orderId: 11,
         farmerName: "Ramesh",
+        salespersonName: "Suresh",
         village: "Wadgaon",
         taluka: "Haveli",
         district: "Pune",
@@ -132,6 +133,7 @@ test("past ready is ready now on the current period only, and future ready stays
       ["5 Dec", 50],
     ]
   );
+  assert.equal(current.overdueDays[0].orders[0].salespersonName, "Suresh");
   assert.equal(current.overdueDays[0].orders[0].village, "Wadgaon");
   assert.equal(current.overdueDays[0].orders[0].taluka, "Haveli");
   assert.equal(current.overdueDays[0].orders[0].district, "Pune");

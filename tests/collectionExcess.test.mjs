@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectionExcessRows, isHandReadyStockName, releasedPlantsForEntry } from "../modules/sowingEntries/collectionExcess.js";
+import { bookableExcess, collectionExcessRows, isHandReadyStockName, releasedPlantsForEntry } from "../modules/sowingEntries/collectionExcess.js";
+import { daysThroughNextMonthEnd } from "../utility/excessCoverWindow.js";
 
 const docs = [
   {
@@ -47,6 +48,45 @@ test("GH ready plants keep the flags that separate them from a sowing", () => {
   assert.equal(data.entries[0].readyPlantsReceived, true);
   assert.equal(data.entries[0].batchNumber, "GH_2611");
   assert.equal(data.entries[0].subtypeName, "GH15");
+});
+
+test("a 10 Dec delivery reaches the last day of January", () => {
+  assert.equal(daysThroughNextMonthEnd("2026-12-10"), 52);
+});
+
+test("nursery supply does not treat the unreceived plan as free excess", () => {
+  const doc = {
+    _id: "gh-pandurang",
+    nurseryCode: "GH",
+    plantsSowed: 20040,
+    plantsReceived: 8000,
+    orderCoveredPlants: 12000,
+    excessPlants: 20040,
+    plantReadyDate: "16-12-2026",
+  };
+  assert.equal(bookableExcess(doc), 0);
+});
+
+test("a January sowing with a stored zero still shows its leftover plants", () => {
+  const doc = {
+    _id: "jan-taiwan",
+    requestNumber: "SR-JAN",
+    plantReadyDate: "21-01-2027",
+    plantsSowed: 36480,
+    orderCoveredPlants: 7327,
+    bufferPlants: 5472,
+    sowingBufferPct: 15,
+    excessPlants: 0,
+  };
+  assert.equal(bookableExcess(doc), 23681);
+  const data = collectionExcessRows([doc], {
+    deliveryDate: "2026-12-10",
+    windowDays: 52,
+    pastWindowDays: 40,
+  });
+  assert.equal(data.entries.length, 1);
+  assert.equal(data.entries[0].freePlants, 23681);
+  assert.equal(data.totalFree, 23681);
 });
 
 test("only ready days inside the delivery window are free", () => {

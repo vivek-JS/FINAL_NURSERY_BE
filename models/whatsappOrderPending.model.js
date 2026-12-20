@@ -6,6 +6,7 @@ const rawMessageSchema = new mongoose.Schema(
     body: { type: String, default: "" },
     quotedId: { type: String, default: "" },
     at: { type: Date, default: Date.now },
+    editedAt: { type: Date, default: null },
   },
   { _id: false }
 );
@@ -46,6 +47,8 @@ const whatsappOrderPendingSchema = new mongoose.Schema(
     threadKey: { type: String, default: "", index: true },
     rawMessage: { type: String, default: "" },
     rawMessages: { type: [rawMessageSchema], default: [] },
+    /** Set when a WhatsApp message in this thread was edited. */
+    editedAt: { type: Date, default: null },
     parsed: { type: mongoose.Schema.Types.Mixed, default: {} },
     confidence: {
       type: String,

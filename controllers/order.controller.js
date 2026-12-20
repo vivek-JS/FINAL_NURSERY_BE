@@ -2,6 +2,7 @@ import { Parser as CsvParser } from "json2csv";
 import catchAsync from "../utility/catchAsync.js";
 import escapeRegex from "../utility/escapeRegex.js";
 import { appendOrderSearchPipelineStages } from "../utils/orderSearchMatch.util.js";
+import { orderListBookingSlotStages } from "../utility/findDeliverySlot.js";
 import {
   isWhatsappUnlimitedSendEnabled,
   isWhatsappManualResendAllowed,
@@ -2040,38 +2041,7 @@ const getOrdersByStatus = catchAsync(async (req, res, next) => {
       }
     );
 
-    // Standard booking slot lookup
-    pipeline.push({
-      $lookup: {
-        from: "plantslots",
-        let: { bookingSlotId: "$bookingSlot" },
-        pipeline: [
-          { $unwind: "$subtypeSlots" },
-          { $unwind: "$subtypeSlots.slots" },
-          {
-            $match: {
-              $expr: {
-                $eq: [
-                  { $toString: "$subtypeSlots.slots._id" },
-                  { $toString: "$$bookingSlotId" },
-                ],
-              },
-            },
-          },
-          {
-            $project: {
-              _id: 0,
-              slotId: "$subtypeSlots.slots._id",
-              startDay: "$subtypeSlots.slots.startDay",
-              endDay: "$subtypeSlots.slots.endDay",
-              subtypeId: "$subtypeSlots.subtypeId",
-              month: "$subtypeSlots.slots.month",
-            },
-          },
-        ],
-        as: "bookingSlotDetails",
-      },
-    });
+    pipeline.push(...orderListBookingSlotStages());
 
     // Enrich plantSubtype details
     pipeline.push({
@@ -2812,46 +2782,30 @@ const getAllPayments = catchAsync(async (req, res, next) => {
   }
 });
 
+// Village / district / taluka filters. Read the farmer rows behind orders.
+// Joining every order onto the full farmer document was timing out.
+async function labelsFromOrderFarmers(pick) {
+  const farmerIds = await Order.distinct("farmer", { farmer: { $ne: null } });
+  if (!farmerIds.length) return [];
+  const rows = await Farmer.find({ _id: { $in: farmerIds } })
+    .select("village district taluka talukaName")
+    .lean();
+  const labels = new Set();
+  for (const row of rows) {
+    const value = pick(row);
+    if (value == null) continue;
+    const text = String(value).trim();
+    if (!text) continue;
+    labels.add(text);
+  }
+  return [...labels].sort((a, b) => a.localeCompare(b));
+}
+
 // Get unique villages from orders
 const getUniqueVillages = catchAsync(async (req, res, next) => {
   try {
-    const villages = await Order.aggregate([
-      {
-        $lookup: {
-          from: "farmers",
-          localField: "farmer",
-          foreignField: "_id",
-          as: "farmer",
-        },
-      },
-      {
-        $unwind: "$farmer",
-      },
-      {
-        $group: {
-          _id: "$farmer.village",
-        },
-      },
-      {
-        $match: {
-          _id: { $ne: null, $ne: "" },
-        },
-      },
-      {
-        $sort: { _id: 1 },
-      },
-      {
-        $project: {
-          _id: 0,
-          village: "$_id",
-        },
-      },
-    ]);
-
-    res.status(200).json({
-      success: true,
-      data: villages.map((v) => v.village),
-    });
+    const data = await labelsFromOrderFarmers((row) => row.village);
+    res.status(200).json({ success: true, data });
   } catch (error) {
     console.error("Error fetching unique villages:", error);
     res.status(500).json({
@@ -2865,43 +2819,8 @@ const getUniqueVillages = catchAsync(async (req, res, next) => {
 // Get unique districts from orders
 const getUniqueDistricts = catchAsync(async (req, res, next) => {
   try {
-    const districts = await Order.aggregate([
-      {
-        $lookup: {
-          from: "farmers",
-          localField: "farmer",
-          foreignField: "_id",
-          as: "farmer",
-        },
-      },
-      {
-        $unwind: "$farmer",
-      },
-      {
-        $group: {
-          _id: "$farmer.district",
-        },
-      },
-      {
-        $match: {
-          _id: { $ne: null, $ne: "" },
-        },
-      },
-      {
-        $sort: { _id: 1 },
-      },
-      {
-        $project: {
-          _id: 0,
-          district: "$_id",
-        },
-      },
-    ]);
-
-    res.status(200).json({
-      success: true,
-      data: districts.map((d) => d.district),
-    });
+    const data = await labelsFromOrderFarmers((row) => row.district);
+    res.status(200).json({ success: true, data });
   } catch (error) {
     console.error("Error fetching unique districts:", error);
     res.status(500).json({
@@ -2915,43 +2834,10 @@ const getUniqueDistricts = catchAsync(async (req, res, next) => {
 // Get unique talukas from orders (talukaName preferred, else taluka)
 const getUniqueTalukas = catchAsync(async (req, res, next) => {
   try {
-    const talukas = await Order.aggregate([
-      {
-        $lookup: {
-          from: "farmers",
-          localField: "farmer",
-          foreignField: "_id",
-          as: "farmer",
-        },
-      },
-      { $unwind: "$farmer" },
-      {
-        $addFields: {
-          _talukaLabel: {
-            $trim: {
-              input: {
-                $ifNull: [
-                  "$farmer.talukaName",
-                  { $ifNull: ["$farmer.taluka", ""] },
-                ],
-              },
-            },
-          },
-        },
-      },
-      {
-        $match: {
-          _talukaLabel: { $nin: [null, ""] },
-        },
-      },
-      { $group: { _id: "$_talukaLabel" } },
-      { $sort: { _id: 1 } },
-    ]);
-
-    res.status(200).json({
-      success: true,
-      data: talukas.map((t) => t._id),
-    });
+    const data = await labelsFromOrderFarmers(
+      (row) => row.talukaName || row.taluka
+    );
+    res.status(200).json({ success: true, data });
   } catch (error) {
     console.error("Error fetching unique talukas:", error);
     res.status(500).json({

@@ -323,6 +323,233 @@ export function parseDriverReturnLine(text) {
   return { driverHint, qty, plant, variety, raw: ascii };
 }
 
+const SPOKEN_SHEDS = new Set(
+  [
+    "देवगिरी",
+    "तोरणागड",
+    "तोरणगड",
+    "पुरंदर",
+    "पन्हाळगड",
+    "पन्हालगड",
+    "पन्हाळागड",
+    "विशाळगड",
+    "विशालगड",
+    "कोंढाणा",
+    "कोंढाना",
+    "सलहेर",
+    "राजगड",
+    "रायगड",
+    "devgiri",
+    "tornagad",
+    "purandar",
+    "panhalgad",
+    "panhala",
+    "vishalgad",
+    "vishal",
+    "kondhana",
+    "kondh",
+    "salher",
+    "rajgad",
+    "raygad",
+  ].map((name) => name.toLowerCase())
+);
+
+/** Longer phrases first so "mini jumbo" is not left as a person name. */
+const SPOKEN_VARIETY_PHRASES = [
+  ["mini", "jumbo"],
+  ["मिनी", "जम्बो"],
+  ["red", "lady"],
+  ["रेड", "लेडी"],
+  ["regular", "rb"],
+  ["रेग्युलर", "rb"],
+  ["sugar", "queen"],
+  ["black", "magic"],
+  ["तायवान"],
+  ["तैवान"],
+  ["ताईवान"],
+  ["taiwan"],
+  ["प्रचंड"],
+  ["prachand"],
+  ["prachandh"],
+  ["पांडुरंग"],
+  ["pandurang"],
+  ["minijumbo"],
+  ["मिनीजम्बो"],
+  ["redlady"],
+  ["rb15"],
+  ["g9"],
+  ["जी9"],
+  ["honey"],
+  ["हनी"],
+  ["simba"],
+  ["सिंबा"],
+  ["kiran"],
+  ["किरण"],
+];
+
+const SPOKEN_NOISE = new Set(
+  [
+    "वापस",
+    "return",
+    "wapas",
+    "रिटर्न",
+    "रोपे",
+    "रोपं",
+    "रोप",
+    "plants",
+    "plant",
+    "गाडी",
+    "नेहते",
+    "ने",
+    "होते",
+    "होती",
+    "म्हणून",
+    "जास्त",
+    "मागवली",
+    "लहान",
+    "मध्ये",
+    "मधून",
+  ].map((word) => word.toLowerCase())
+);
+
+const SPOKEN_ID_RE =
+  /(?:^|\s)(?:चलन(?:\s*(?:नंबर|नम्बर|number|no))?|challan(?:\s*(?:no|number|#))?|(?:id|आयडी)(?:\s*no\.?)?|tid)\s*[-–:=.]?\s*((?:\d{3,7})(?:\s*[/,]\s*\d{3,7})*)/gi;
+
+const SPOKEN_REASON_RE =
+  /लहान\s+रोप[ेां]?\s+होते\s+म्हणून|रोप[ेां]?\s+जास्त\s+मागवली(?:\s+होती)?|जास्त\s+मागवली(?:\s+होती)?/gi;
+
+function spokenPlantToken(word) {
+  const n = clean(word).toLowerCase();
+  if (!n) return "";
+  for (const group of PLANT_WORDS) {
+    if (group.some((w) => w.toLowerCase() === n)) return group[0];
+  }
+  return "";
+}
+
+function spokenVarietyAt(tokens, index) {
+  const phrases = SPOKEN_VARIETY_PHRASES.slice().sort((a, b) => b.length - a.length);
+  for (const phrase of phrases) {
+    const slice = tokens.slice(index, index + phrase.length);
+    if (slice.length !== phrase.length) continue;
+    if (slice.every((token, i) => token.toLowerCase() === phrase[i].toLowerCase())) return slice;
+  }
+  return null;
+}
+
+function spokenQtyAnchor(token) {
+  return /^(?:रोपे|रोपं|रोप|plants?)$/i.test(token) || Boolean(spokenPlantToken(token));
+}
+
+/**
+ * Spoken return in the रोपे रिटर्न group. Word order varies.
+ *   देवगिरी 180 केळी रोपे वापस तनय गाडी चलन नंबर -4020/4021
+ *   चलन 3978. 120 रोपे पपई तैवान विनोद नेहते
+ * @returns {{ kind:'return', transportIds:string[], person:string, reason:string, lines:Array, raw:string } | null}
+ */
+export function parseSpokenReturnMessage(text) {
+  const raw = String(text || "").trim();
+  if (!raw || parseShortReturnCommand(raw)) return null;
+  if (/मध[ूु]न|मध्ये/.test(raw)) return null;
+
+  const ascii = clean(devanagariToAsciiDigits(raw));
+  if (!ascii) return null;
+  const hasReturnWord = /वापस|return|wapas|रिटर्न/i.test(ascii);
+
+  const transportIds = [];
+  let body = ascii.replace(SPOKEN_ID_RE, (_full, nums) => {
+    for (const n of String(nums).split(/\s*[/,]\s*/)) {
+      if (/^\d{3,7}$/.test(n)) transportIds.push(n);
+    }
+    return " ";
+  });
+  const reasons = [];
+  body = body.replace(SPOKEN_REASON_RE, (phrase) => {
+    reasons.push(clean(phrase));
+    return " ";
+  });
+  body = clean(body.replace(/[.,;:]+/g, " "));
+  if (!body) return null;
+
+  const tokens = body.split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token));
+  const numIdx = tokens
+    .map((token, index) => (/^\d{1,7}$/.test(token) ? index : -1))
+    .filter((index) => index >= 0);
+  if (!numIdx.length) return null;
+  let qtyAt = numIdx[0];
+  if (numIdx.length > 1) {
+    const ranked = numIdx
+      .map((index) => {
+        const prev = tokens[index - 1];
+        const next = tokens[index + 1];
+        const score = next && spokenQtyAnchor(next) ? 2 : prev && spokenQtyAnchor(prev) ? 1 : 0;
+        return { index, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    if (ranked[0].score < 1 || ranked[1]?.score === ranked[0].score) return null;
+    qtyAt = ranked[0].index;
+  }
+  const qty = toInt(tokens[qtyAt]);
+  if (qty < 1) return null;
+  tokens.splice(qtyAt, 1);
+
+  const shedAt = tokens.findIndex((token) => SPOKEN_SHEDS.has(token.toLowerCase()));
+  const shed = shedAt >= 0 ? tokens[shedAt] : "";
+  if (shedAt >= 0) tokens.splice(shedAt, 1);
+
+  const plantAt = tokens.findIndex((token) => spokenPlantToken(token));
+  const plant = plantAt >= 0 ? spokenPlantToken(tokens[plantAt]) : "";
+  if (plantAt >= 0) tokens.splice(plantAt, 1);
+
+  const varietyTokens = [];
+  const personTokens = [];
+  for (let i = 0; i < tokens.length; ) {
+    const phrase = spokenVarietyAt(tokens, i);
+    if (phrase) {
+      varietyTokens.push(...phrase);
+      i += phrase.length;
+      continue;
+    }
+    const token = tokens[i];
+    i += 1;
+    if (SPOKEN_NOISE.has(token.toLowerCase())) continue;
+    personTokens.push(token);
+  }
+
+  let variety = varietyTokens.join(" ");
+  let plantName = plant;
+  if (!plantName && variety) {
+    const implied = impliedPlantForVarietyWord(varietyTokens[0]);
+    if (implied) plantName = implied.plant;
+  }
+  if (!plantName && !variety) return null;
+  if (!hasReturnWord && !transportIds.length) return null;
+
+  const reason = reasons.join(" ").trim();
+  const person = personTokens.join(" ").trim();
+  return {
+    kind: "return",
+    transportIds,
+    person,
+    reason,
+    lines: [
+      {
+        rawLine: ascii,
+        shed,
+        qty,
+        plant: plantName,
+        variety,
+        dateIso: null,
+        nameHint: "",
+        batchNumber: "",
+        reason,
+        person,
+      },
+    ],
+    raw: ascii,
+  };
+}
+
 /**
  * @returns {{ kind: 'load'|'return', transportId: string, lines: Array, raw: string } | null}
  */

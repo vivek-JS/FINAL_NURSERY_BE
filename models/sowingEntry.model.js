@@ -16,6 +16,8 @@ const sowingEntrySchema = new Schema(
     subtypeId: { type: Schema.Types.ObjectId, index: true },
     subtypeName: { type: String, default: "", trim: true },
     shedName: { type: String, default: "", trim: true },
+    /** Source nursery site code from CMS, e.g. GH. Variety stays the booked name. */
+    nurseryCode: { type: String, default: "", trim: true, uppercase: true },
     /** Truck batch stamped when ready plants are received. */
     batchNumber: { type: String, default: "", trim: true },
     /** Ready-plants sowing. Pending until Received complete. */
