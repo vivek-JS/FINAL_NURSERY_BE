@@ -441,6 +441,11 @@ const secondaryInwardSchema = new Schema({
     maxlength: 80,
     default: "",
   },
+  /** Old shed stock kept for history. Hidden from current shed stock. */
+  oldStock: {
+    type: Boolean,
+    default: false,
+  },
   /** e.g. READY_PLANTS — imported ready stock from another nursery. */
   importSource: {
     type: String,

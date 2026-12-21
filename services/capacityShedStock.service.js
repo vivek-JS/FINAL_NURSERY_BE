@@ -17,6 +17,7 @@ const idStr = (value) => (value == null ? "" : String(value));
  * availableQuantity is the source of truth; fall back safely for legacy rows.
  */
 function remainingOnLine(si) {
+  if (si?.oldStock) return 0;
   const total = qty(si?.totalQuantity);
   if (si?.availableQuantity != null) return Math.min(total, qty(si.availableQuantity));
   return si?.transferStatus === "fully_transferred" ? 0 : total;
@@ -125,6 +126,7 @@ export async function loadShedStockPayload({ plantId } = {}) {
     for (const si of po.secondaryInward || []) {
       // Some outwards store a null lagwad row; one null used to fail the whole board.
       if (!si) continue;
+      if (si.oldStock) continue;
       const sowed = qty(si.totalQuantity);
       if (sowed < 1) continue;
       const shed = shedName(si.pollyhouse);
