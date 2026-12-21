@@ -145,6 +145,7 @@ export async function loadShedStockPayload({ plantId } = {}) {
         inwardId: idStr(si._id),
         size: si.size || "",
         cavity: Number(si.cavity) || 0,
+        label: String(si.label || "").trim(),
         lagwadDate: si.secondaryInwardDate || null,
         readyDate: readyDate || null,
         ready,

@@ -434,6 +434,13 @@ const secondaryInwardSchema = new Schema({
     trim: true,
     default: "",
   },
+  /** Short shed-count tag, such as "10 cav gattu". */
+  label: {
+    type: String,
+    trim: true,
+    maxlength: 80,
+    default: "",
+  },
   /** e.g. READY_PLANTS — imported ready stock from another nursery. */
   importSource: {
     type: String,
