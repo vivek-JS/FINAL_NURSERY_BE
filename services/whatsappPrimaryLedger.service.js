@@ -42,6 +42,7 @@ export function slipSnapshot(slip) {
     totalPlants: Math.floor(Number(raw.totalPlants) || 0),
     totalBottles: Math.floor(Number(raw.totalBottles) || 0),
     trays: Number(raw.trays) || (Math.floor(Number(raw.totalBottles) || 0) / 30),
+    plantsPerPerson: Math.floor(Number(raw.plantsPerPerson) || 0),
     lines: plainLines(raw.lines),
   };
 }

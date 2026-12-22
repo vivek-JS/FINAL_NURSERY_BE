@@ -24,6 +24,7 @@ import {
   wantsVehicleEmpty,
   withPhotoSaved,
 } from "./hardeningWhatsappLoadParser.service.js";
+import { looksLikePrimarySlip } from "./primaryWhatsappSlipParser.service.js";
 import {
   looksLikeSowingMoveCommand,
   looksLikeSowingRemainingUpdate,
@@ -450,6 +451,8 @@ export async function handleHardeningLoadInboundMessage(msg) {
   if (!msg || msg.fromMe || msg.isStatus) return { handled: false, reason: "ignored" };
 
   const text = String(msg.body || "").trim();
+  // Primary lagwad/receive/dispatch slips are not vehicle loads. "Primary 9" / "Ladies 21" look like crate lines.
+  if (looksLikePrimarySlip(text)) return { handled: false, reason: "primary_slip" };
   const chatJid = chatKeyOf(msg);
   const isGroup = chatJid.endsWith("@g.us");
   const isReturnGroup = await isRopeReturnGroupMsg(msg);

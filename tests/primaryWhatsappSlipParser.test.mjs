@@ -103,11 +103,14 @@ test("rejects a total that does not match the sizes", () => {
   assert.match(slip.error, /do not add up/);
 });
 
-test("checks per person against ladies", () => {
+test("calculates per person from plants and labour, not from the slip", () => {
   const ok = parsePrimarySlip(`${LAGWAD}\nप्रति व्यक्ती. 1303 रोप`);
   assert.equal(ok.ok, true);
-  const bad = parsePrimarySlip(`${LAGWAD}\nper person. 1000`);
-  assert.equal(bad.ok, false);
+  assert.equal(ok.plantsPerPerson, Math.round(22152 / 17));
+  const ignored = parsePrimarySlip(`${LAGWAD}\nper person. 1000`);
+  assert.equal(ignored.ok, true);
+  assert.equal(ignored.plantsPerPerson, Math.round(22152 / 17));
+  assert.equal(ignored.supervisorName, "अजित पाटील");
 });
 
 test("Lagad Primary 9 slip is primary lagwad and checks ladies per person", () => {
@@ -134,7 +137,7 @@ Prati vyakti rope. 1620`;
   assert.equal(slip.trays, 113);
   assert.equal(slip.laboursLadies, 21);
   assert.equal(slip.laboursGents, 0);
-  assert.equal(slip.reportedPerPerson, 1620);
+  assert.equal(slip.plantsPerPerson, 1620);
   assert.equal(slip.supervisorName, "");
   assert.deepEqual(
     slip.lines.map((line) => [line.size, line.plants]),
@@ -144,9 +147,9 @@ Prati vyakti rope. 1620`;
       ["R3", 13230],
     ]
   );
-  const bad = parsePrimarySlip(text.replace("1620", "1500"));
-  assert.equal(bad.ok, false);
-  assert.match(bad.error, /Per person does not match/);
+  const ignored = parsePrimarySlip(text.replace("1620", "1500"));
+  assert.equal(ignored.ok, true);
+  assert.equal(ignored.plantsPerPerson, 1620);
 });
 
 test("parses receive pairs", () => {

@@ -70,6 +70,14 @@ function parseDate(line) {
   return `${yy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
 }
 
+/** Plants per labour. Uses ladies + gents. The slip number is ignored. */
+export function plantsPerPerson(totalPlants, ladies, gents) {
+  const people = Math.floor(Number(ladies) || 0) + Math.floor(Number(gents) || 0);
+  const plants = Math.floor(Number(totalPlants) || 0);
+  if (people < 1 || plants < 1) return 0;
+  return Math.round(plants / people);
+}
+
 /** 93/2790 and 2790/93 are 93 trays and 2790 bottles. One number is bottles. */
 export function parseBottlePair(line) {
   const nums = intsIn(line).filter((n) => n >= 0);
@@ -141,8 +149,6 @@ export function parsePrimarySlip(text) {
   let bottleError = "";
   let laboursLadies = 0;
   let laboursGents = 0;
-  let sawLadies = false;
-  let reportedPerPerson = null;
   let date = "";
   let supervisorName = "";
   const lines = [];
@@ -204,7 +210,6 @@ export function parsePrimarySlip(text) {
     const ladiesMatch = line.match(/^(?:लेडीज|ladies)\s*[.:\-–=/]*\s*(\d+)/i);
     if (ladiesMatch) {
       laboursLadies = parseInt(ladiesMatch[1], 10);
-      sawLadies = true;
       continue;
     }
 
@@ -215,8 +220,6 @@ export function parsePrimarySlip(text) {
     }
 
     if (/^(?:प्रति\s*व्यक्ती|प्रति\s*व्यक्ति|per\s*person|prati\s*vyakti)\b/i.test(line)) {
-      const nums = intsIn(line);
-      if (nums.length) reportedPerPerson = nums[0];
       continue;
     }
 
@@ -255,13 +258,6 @@ export function parsePrimarySlip(text) {
   if (reportedTotal != null && kind !== "receive" && reportedTotal !== totalPlants) {
     return fail("Size plants do not add up to the total", kind);
   }
-  if (reportedPerPerson != null) {
-    if (!sawLadies || laboursLadies < 1) return fail("Per person does not match", kind);
-    if (reportedPerPerson !== Math.round(totalPlants / laboursLadies)) {
-      return fail("Per person does not match", kind);
-    }
-  }
-
   const totalBottles =
     kind === "dispatch" ? 0 : sized.reduce((sum, line) => sum + (line.bottles || 0), 0);
 
@@ -274,7 +270,7 @@ export function parsePrimarySlip(text) {
     laboursLadies,
     laboursGents,
     supervisorName,
-    reportedPerPerson,
+    plantsPerPerson: kind === "receive" ? 0 : plantsPerPerson(totalPlants, laboursLadies, laboursGents),
     totalPlants: kind === "receive" ? 0 : totalPlants,
     totalBottles,
     trays: sharedTrays,

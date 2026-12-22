@@ -695,6 +695,21 @@ test("shed then batch then plant count loads that shed", () => {
   assert.equal(parseCrateFollowMessage("1 1200 2 1000"), null);
 });
 
+test("primary lagwad slip is not a crate load", () => {
+  const text = `Lagad
+Primary 9
+Total plants 34020
+R1 10,710
+R2. 10,080
+R3.  13,230
+Bottle tray. 113/3390
+Batch number. 233
+Ladies. 21
+Gents  0
+Prati vyakti rope. 1620`;
+  assert.equal(parseCrateFollowMessage(text), null);
+});
+
 test("cancel D names the transport and bare cancel does not", () => {
   assert.deepEqual(parseCancelDispatchCommand("cancel D"), { transportId: "" });
   assert.deepEqual(parseCancelDispatchCommand("cancel D 1215"), { transportId: "1215" });

@@ -39,6 +39,8 @@ const whatsappPrimarySlipSchema = new Schema(
     totalBottles: { type: Number, default: 0 },
     /** Tray count from the bottle-tray pair, such as 113 in 113/3390. */
     trays: { type: Number, default: 0 },
+    /** Calculated: total plants / (ladies + gents). Not taken from the slip. */
+    plantsPerPerson: { type: Number, default: 0 },
     lines: { type: [lineSchema], default: [] },
   },
   { timestamps: true }

@@ -13,6 +13,7 @@
  */
 
 import { devanagariToAsciiDigits } from "../utility/devanagariNumerals.js";
+import { looksLikePrimarySlip } from "./primaryWhatsappSlipParser.service.js";
 
 const TID_LINE_RE =
   /^\s*(?:tid|transport\s*id|चलन(?:\s*नंबर|\s*number)?|challan(?:\s*(?:no|number|#))?)\s*[-–:=]\s*(.+?)\s*$/i;
@@ -1384,6 +1385,7 @@ export function parseCrateFollowMessage(text) {
   const raw = String(text || "").trim();
   if (!raw || /\n{3,}/.test(raw)) return null;
   if (/^(?:load|लोड|return|वापस|d|dispatch)\b/i.test(raw)) return null;
+  if (looksLikePrimarySlip(raw)) return null;
   // Keep newlines until after split — clean() would collapse multi-variety messages into one line.
   const asciiRaw = String(devanagariToAsciiDigits(raw) || "")
     .replace(/[*_`~]/g, "")

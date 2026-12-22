@@ -8,7 +8,7 @@ import DispatchBatch from "../models/dispatchBatch.model.js";
 import WhatsAppPrimarySlip from "../models/whatsappPrimarySlip.model.js";
 import WhatsAppStockLog from "../models/whatsappStockLog.model.js";
 import { allowedGroupJids, sendWhatsAppText } from "./whatsapp/transport.js";
-import { looksLikePrimarySlip, parsePrimarySlip } from "./primaryWhatsappSlipParser.service.js";
+import { looksLikePrimarySlip, parsePrimarySlip, plantsPerPerson } from "./primaryWhatsappSlipParser.service.js";
 import { writeStockLog } from "./whatsappStockLog.service.js";
 import {
   applyPrimarySlip,
@@ -242,6 +242,7 @@ function parsedFromSlip(slip) {
     totalPlants: Math.floor(Number(slip.totalPlants) || 0),
     totalBottles: Math.floor(Number(slip.totalBottles) || 0),
     trays: Math.floor(Number(slip.trays) || 0),
+    plantsPerPerson: Math.floor(Number(slip.plantsPerPerson) || 0),
     lines: (slip.lines || []).map((line) => ({
       size: line.size,
       plants: Math.floor(Number(line.plants) || 0),
@@ -261,7 +262,11 @@ function waitingText(parsed) {
     parsed.kind === "dispatch"
       ? ""
       : `बॉटल ट्रे ${fmt(parsed.trays || (parsed.totalBottles || 0) / 30)}/${fmt(parsed.totalBottles)}`;
-  return [`⏳ *${title}*`, "पॅनेलमध्ये स्वीकारा", [parsed.shed, parsed.batchNumber].filter(Boolean).join(" · "), sizes, bottleTray]
+  const perPerson =
+    parsed.kind === "lagwad" && parsed.plantsPerPerson
+      ? `प्रति व्यक्ती ${fmt(parsed.plantsPerPerson)}`
+      : "";
+  return [`⏳ *${title}*`, "पॅनेलमध्ये स्वीकारा", [parsed.shed, parsed.batchNumber].filter(Boolean).join(" · "), sizes, bottleTray, perPerson]
     .filter(Boolean)
     .join("\n");
 }
@@ -334,6 +339,7 @@ export async function acceptPrimaryWhatsappSlip(slipId, overrides = {}) {
   parsed.totalPlants = parsed.lines.reduce((sum, line) => sum + line.plants, 0);
   parsed.totalBottles = parsed.lines.reduce((sum, line) => sum + line.bottles, 0);
   parsed.trays = parsed.totalBottles > 0 ? parsed.totalBottles / 30 : 0;
+  parsed.plantsPerPerson = plantsPerPerson(parsed.totalPlants, parsed.laboursLadies, parsed.laboursGents);
   await assertPrimarySlipApplicable(parsed, batch._id, null);
   const lines = await applyPrimarySlip(parsed, batch._id);
   fillSlip(slip, parsed, batch, lines);
@@ -370,6 +376,10 @@ function fillSlip(slip, parsed, batch, lines) {
       : parsed.totalBottles
         ? parsed.totalBottles / 30
         : 0;
+  slip.plantsPerPerson =
+    parsed.plantsPerPerson != null && parsed.plantsPerPerson !== ""
+      ? Number(parsed.plantsPerPerson) || 0
+      : plantsPerPerson(parsed.totalPlants, parsed.laboursLadies, parsed.laboursGents);
   slip.lines = lines;
 }
 
