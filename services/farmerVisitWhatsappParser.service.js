@@ -16,7 +16,7 @@ const HARD_ORDERISH =
 
 /** Boss pep-talk / morning sheet / planning chatter — not a farmer meet. */
 const CHAT_NOISE =
-  /commitment\s*sheet|good\s*morning|welcome[\s,.]|planning|personal\s*(ला|la)?\s*message|message\s*टाका|पूर्ण\s*ताकद|बुकिंग\s*चालू|अव्वल\s*अस|हीच\s*वेळ|गजाननजी|शिल्लक|रिफंड|order\s*id/i;
+  /commitment\s*sheet|good\s*morning|welcome[\s,.]|planning|personal\s*(ला|la)?\s*message|message\s*टाका|पूर्ण\s*ताकद|बुकिंग\s*चालू|अव्वल\s*अस|हीच\s*वेळ|गजाननजी|शिल्लक|रिफंड|order\s*id|best\s*plot|kunacha|कोणाचा|कोणाची/i;
 
 /** Short group acks — never a farmer visit. */
 const ACK_ONLY =
@@ -64,6 +64,7 @@ export function isCountableFarmerVisit(visitOrText, { hasMedia = false } = {}) {
   ).trim();
   const photo = isObj ? Boolean(visitOrText.hasPhoto) : Boolean(hasMedia);
   if (!text) return false;
+  if (/[?？]\s*$/.test(text)) return false;
   if (isChatNoiseFarmerCaption(text)) return false;
   if (HARD_ORDERISH.test(text) && !VISIT_CUE.test(text)) return false;
   const words = text.split(/\s+/).filter(Boolean);

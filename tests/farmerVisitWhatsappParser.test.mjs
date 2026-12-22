@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   buildVisitUniqueKey,
+  isCountableFarmerVisit,
   looksLikeFarmerVisitCaption,
   parseFarmerVisitCaption,
   parseFarmerVisitCaptions,
@@ -30,6 +31,21 @@ assert.equal(
 assert.equal(looksLikeFarmerVisitCaption("विवेक चौधरी भेट", { hasMedia: false }), true);
 assert.equal(looksLikeFarmerVisitCaption("शरद पटेल", { hasMedia: true }), true);
 assert.equal(looksLikeFarmerVisitCaption("ओ के सरजी", { hasMedia: false }), false);
+assert.equal(
+  looksLikeFarmerVisitCaption("Best Plot kunacha aahe ya gavat aapla?", { hasMedia: false }),
+  false
+);
+assert.equal(
+  isCountableFarmerVisit({
+    rawMessage: "Best Plot kunacha aahe ya gavat aapla?",
+    hasPhoto: false,
+  }),
+  false
+);
+assert.equal(
+  looksLikeFarmerVisitCaption("Today plot Visit at Padalada\nVilas Patil", { hasMedia: true }),
+  true
+);
 
 const bhet = parseFarmerVisitCaption("विवेक चौधरी भेट");
 assert.equal(bhet.farmerName, "विवेक चौधरी");
