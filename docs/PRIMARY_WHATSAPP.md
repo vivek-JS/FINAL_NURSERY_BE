@@ -1,6 +1,6 @@
 # Primary WhatsApp formats
 
-Copy one of these into the hardening / load group, another allowed WhatsApp group, or a personal chat with the ERP number. The first line decides the kind. A primary slip is read before vehicle-load matching, so a personal `Lagad` message is not treated as a dispatch. The last line that is not a field is the person's name. No date means today in India. A matching slip stays pending for primary approval.
+Copy one of these into the hardening / load group, another allowed WhatsApp group, or a personal chat with the ERP number. The first line decides the kind. A primary slip is read before vehicle-load matching, so a personal `Lagad` message is not treated as a dispatch. The last line that is not a field is the person's name. If the slip has `दिनांक` or `Date`, that date is used. If not, lagwad and inward use the WhatsApp posted date in India. A matching slip stays pending for primary approval.
 
 Marathi and English are the same slip. These are all the same line: `आर 1. 4160`, `आर1 4160`, `R 1:4160`, `R1-4160`. Extra spaces, missing spaces, `*` bold, and `,` in numbers are ignored. Devanagari digits (`०–९`) are read as `0–9`.
 

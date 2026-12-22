@@ -170,7 +170,7 @@ export function parsePrimarySlip(text) {
   };
 
   for (const line of rawLines.slice(1)) {
-    if (/^(?:दिनांक|date)\b/i.test(line)) {
+    if (/^(?:दिनांक|date)(?:$|[\s.:\-])/i.test(line)) {
       date = parseDate(line);
       continue;
     }
@@ -219,7 +219,7 @@ export function parsePrimarySlip(text) {
       continue;
     }
 
-    if (/^(?:प्रति\s*व्यक्ती|प्रति\s*व्यक्ति|per\s*person|prati\s*vyakti)\b/i.test(line)) {
+    if (/^(?:प्रति\s*व्यक्ती|प्रति\s*व्यक्ति|per\s*person|prati\s*vyakti)(?:$|[\s.:\-])/i.test(line)) {
       continue;
     }
 

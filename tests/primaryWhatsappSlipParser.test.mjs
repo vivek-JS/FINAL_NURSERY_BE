@@ -192,3 +192,10 @@ Ajit Patil`);
 test("does not treat a secondary lagwad slip as primary", () => {
   assert.equal(looksLikePrimarySlip("आजची लागवड\nR1- 100\nBatch- 272"), false);
 });
+
+test("keeps a written slip date and leaves date empty when none is given", () => {
+  const dated = parsePrimarySlip(LAGWAD.replace("प्रायमरी 7 मध्ये", "दिनांक. 16/12/26\nप्रायमरी 7 मध्ये"));
+  assert.equal(dated.ok, true);
+  assert.equal(dated.date, "2026-12-16");
+  assert.equal(parsePrimarySlip(LAGWAD).date, "");
+});

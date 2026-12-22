@@ -56,8 +56,24 @@ function messageIdOf(msg) {
   return String(msg?.id?._serialized || msg?.id?.id || msg?.id || "").trim();
 }
 
+function istYmd(when = new Date()) {
+  const date = when instanceof Date && !Number.isNaN(when.getTime()) ? when : new Date();
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
 function istDate() {
-  return istToday().toISOString().slice(0, 10);
+  return istYmd(istToday());
+}
+
+/** Slip date if written. Otherwise the WhatsApp posted date in India. */
+function slipDate(parsedDate, msg) {
+  if (parsedDate) return parsedDate;
+  return istYmd(msg?.timestamp instanceof Date ? msg.timestamp : new Date());
 }
 
 function fmt(n) {
@@ -266,7 +282,7 @@ function waitingText(parsed) {
     parsed.kind === "lagwad" && parsed.plantsPerPerson
       ? `प्रति व्यक्ती ${fmt(parsed.plantsPerPerson)}`
       : "";
-  return [`⏳ *${title}*`, "पॅनेलमध्ये स्वीकारा", [parsed.shed, parsed.batchNumber].filter(Boolean).join(" · "), sizes, bottleTray, perPerson]
+  return [`⏳ *${title}*`, "पॅनेलमध्ये स्वीकारा", parsed.date, [parsed.shed, parsed.batchNumber].filter(Boolean).join(" · "), sizes, bottleTray, perPerson]
     .filter(Boolean)
     .join("\n");
 }
@@ -412,7 +428,7 @@ export async function handlePrimaryWhatsappInboundMessage(msg) {
     await replyChat(msg, `❌ ${parsed.error}`);
     return { handled: true, reason: "parse_error" };
   }
-  parsed.date = parsed.date || istDate();
+  parsed.date = slipDate(parsed.date, msg);
 
   if (quotedSlip && quotedSlip.kind !== parsed.kind) {
     await replyChat(msg, "❌ हा प्रकार बदलता येत नाही");
