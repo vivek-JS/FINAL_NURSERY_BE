@@ -1,10 +1,10 @@
 # Primary WhatsApp formats
 
-Copy one of these into an allowed WhatsApp group (`WHATSAPP_ALLOWED_GROUP_JIDS` or `WHATSAPP_PRIMARY_GROUP_JID`). The first line decides the kind. The last line that is not a field is the person's name. No date means today in India.
+Copy one of these into the hardening / load group, another allowed WhatsApp group, or a personal chat with the ERP number. The first line decides the kind. The last line that is not a field is the person's name. No date means today in India. A matching slip stays pending for primary approval.
 
 Marathi and English are the same slip. These are all the same line: `आर 1. 4160`, `आर1 4160`, `R 1:4160`, `R1-4160`. Extra spaces, missing spaces, `*` bold, and `,` in numbers are ignored. Devanagari digits (`०–९`) are read as `0–9`.
 
-`93/2790` and `2790/93` are both 93 trays and **2790 bottles** (30 bottles per tray). If the two numbers are not 30× apart, nothing is written.
+`93/2790` and `2790/93` are both 93 trays and **2790 bottles** (30 bottles per tray). If the two numbers are not 30× apart, nothing is written. The pair is stored on the slip and on the lagwad row as trays and bottles.
 
 Batch `272` matches `272`, `RB 272`, and `RB_272`.
 
@@ -84,7 +84,7 @@ Per person. 1303
 Ajit Patil
 ```
 
-Also accepted as the first line: `लागवड`.
+Also accepted as the first line: `लागवड`, `Lagad`.
 
 ---
 
@@ -236,7 +236,7 @@ The old numbers stay when:
 
 | Kind | First line |
 |---|---|
-| Lagwad | `माय अचीवमेंट`, `माय अचीवमेट`, `Lagwad`, `लागवड` |
+| Lagwad | `माय अचीवमेंट`, `माय अचीवमेट`, `Lagwad`, `Lagad`, `लागवड` |
 | Receive | `प्राथमिक रिसीव`, `प्राथमिक रिसिव्ह`, `Primary receive` |
 | Dispatch | `प्राथमिक डिस्पॅच`, `प्राथमिक पाठव`, `Primary dispatch`, `Primary send` |
 
@@ -250,6 +250,6 @@ The old numbers stay when:
 | Batch | `बॅच नंबर`, `बॅचनंबर`, `Batch number`, `Batch no`, `Batch` |
 | Ladies | `लेडीज`, `Ladies` (optional) |
 | Gents | `पुरुष`, `Gents`, `Men` (optional) |
-| Per person | `प्रति व्यक्ती`, `Per person` (optional check, not stored) |
+| Per person | `प्रति व्यक्ती`, `Per person`, `Prati vyakti`, `Prati vyakti rope` (optional check, not stored) |
 
 Each size becomes one row on WhatsApp activity (`Primary receive`, `Primary lagwad`, `Primary dispatch`). A quote-reply updates those rows and adds an Edit row. The label looks like `Primary 7 · 272 · R1 · अजित पाटील`.

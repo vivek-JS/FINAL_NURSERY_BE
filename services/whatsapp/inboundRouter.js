@@ -121,6 +121,9 @@ async function routeInbound(raw) {
     logError("Hardening load/return inbound")
   );
   if (hardening?.handled) return;
+  const { handlePrimaryWhatsappInboundMessage } = await import("../whatsappPrimaryInbound.service.js");
+  const primaryDm = await handlePrimaryWhatsappInboundMessage(msg).catch(logError("Primary slip inbound"));
+  if (primaryDm?.handled) return;
   const folio = await handleFolioExpenseInboundMessage(msg).catch(logError("Folio expense inbound"));
   if (folio?.handled) return;
   await handleWebJsInboundMessage(msg);

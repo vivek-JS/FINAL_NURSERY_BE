@@ -114,6 +114,7 @@ describe("primary ledger math", () => {
     });
     assert.equal(first.error, undefined);
     assert.equal(first.sow.size, "R1");
+    assert.equal(first.sow.trays, 10 / 30);
     assert.equal(first.sow.mortalityExpectedPlants, 9000);
     assert.equal(first.sow.readyDate.toISOString().slice(0, 10), "2026-12-01");
     assert.equal(first.bottlesLeft, 1020);

@@ -18,6 +18,8 @@ const sowSchema = new Schema(
   {
     sowDate: { type: Date, required: true },
     bottlesUsed: { type: Number, required: true, min: 1 },
+    /** Trays for this sow. 30 bottles = 1 tray. */
+    trays: { type: Number, default: 0, min: 0 },
     size: { type: String, required: true, enum: ["R1", "R2", "R3"] },
     expectedPlants: { type: Number, required: true, min: 1 },
     mortalityExpectedPlants: { type: Number, required: true, min: 0 },

@@ -110,6 +110,45 @@ test("checks per person against ladies", () => {
   assert.equal(bad.ok, false);
 });
 
+test("Lagad Primary 9 slip is primary lagwad and checks ladies per person", () => {
+  const text = `Lagad
+Primary 9
+Total plants 34020
+R1 10,710
+R2. 10,080
+R3.  13,230
+Bottle tray. 113/3390
+Batch number. 233
+Ladies. 21
+Gents  0
+
+Prati vyakti rope. 1620`;
+  assert.equal(looksLikePrimarySlip(text), true);
+  const slip = parsePrimarySlip(text);
+  assert.equal(slip.ok, true);
+  assert.equal(slip.kind, "lagwad");
+  assert.equal(slip.shed, "Primary 9");
+  assert.equal(slip.batchNumber, "233");
+  assert.equal(slip.totalPlants, 34020);
+  assert.equal(slip.totalBottles, 3390);
+  assert.equal(slip.trays, 113);
+  assert.equal(slip.laboursLadies, 21);
+  assert.equal(slip.laboursGents, 0);
+  assert.equal(slip.reportedPerPerson, 1620);
+  assert.equal(slip.supervisorName, "");
+  assert.deepEqual(
+    slip.lines.map((line) => [line.size, line.plants]),
+    [
+      ["R1", 10710],
+      ["R2", 10080],
+      ["R3", 13230],
+    ]
+  );
+  const bad = parsePrimarySlip(text.replace("1620", "1500"));
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /Per person does not match/);
+});
+
 test("parses receive pairs", () => {
   const slip = parsePrimarySlip(`प्राथमिक रिसीव
 प्रायमरी 7 मध्ये

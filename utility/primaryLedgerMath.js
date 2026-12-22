@@ -112,6 +112,7 @@ export function applySow(ledger, { bottles, expectedPlants, size, sowDate, ready
     sow: {
       sowDate: day,
       bottlesUsed: count,
+      trays: count / BOTTLES_PER_TRAY,
       size: sowSize,
       expectedPlants: expected,
       mortalityExpectedPlants: mortality,

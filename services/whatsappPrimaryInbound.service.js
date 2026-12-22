@@ -26,12 +26,22 @@ const ACTIONS = {
   dispatch: "primary_dispatch",
 };
 
-/** Testing: only this number's primary slips are written. Other senders are ignored. */
-const PRIMARY_TEST_SENDERS = new Set(["7588686453"]);
+function loadGroupJids() {
+  return String(process.env.WHATSAPP_LOAD_GROUP_JIDS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
-function senderPhone10(msg) {
-  const digits = String(msg?.senderPhone || msg?.author || "").replace(/\D/g, "");
-  return digits.length >= 10 ? digits.slice(-10) : "";
+function isPersonalChat(jid) {
+  return /@(s\.whatsapp\.net|c\.us|lid)$/i.test(String(jid || ""));
+}
+
+function isPrimarySource(jid) {
+  const chat = String(jid || "");
+  if (isPersonalChat(chat)) return true;
+  if (!chat.endsWith("@g.us")) return false;
+  return allowedGroupJids().includes(chat) || loadGroupJids().includes(chat);
 }
 
 const seenMessageIds = new Set();
@@ -79,7 +89,9 @@ function confirmText(slip) {
     `✅ *${title}*`,
     [slip.shed, slip.batchNumber].filter(Boolean).join(" · "),
     sizes,
-    slip.kind === "lagwad" ? `बॉटल ${fmt(slip.totalBottles)}` : "",
+    slip.kind === "lagwad" || slip.kind === "receive"
+      ? `बॉटल ट्रे ${fmt(slip.trays || (slip.totalBottles || 0) / 30)}/${fmt(slip.totalBottles)}`
+      : "",
     slip.kind === "lagwad" ? `लेडीज ${fmt(slip.laboursLadies)}` : "",
     slip.supervisorName,
   ]
@@ -229,6 +241,7 @@ function parsedFromSlip(slip) {
     supervisorName: slip.supervisorName || "",
     totalPlants: Math.floor(Number(slip.totalPlants) || 0),
     totalBottles: Math.floor(Number(slip.totalBottles) || 0),
+    trays: Math.floor(Number(slip.trays) || 0),
     lines: (slip.lines || []).map((line) => ({
       size: line.size,
       plants: Math.floor(Number(line.plants) || 0),
@@ -244,7 +257,11 @@ function waitingText(parsed) {
       parsed.kind === "receive" ? `${line.size} बॉटल ${fmt(line.bottles)}` : `${line.size} ${fmt(line.plants)}`
     )
     .join(" · ");
-  return [`⏳ *${title}*`, "पॅनेलमध्ये स्वीकारा", [parsed.shed, parsed.batchNumber].filter(Boolean).join(" · "), sizes]
+  const bottleTray =
+    parsed.kind === "dispatch"
+      ? ""
+      : `बॉटल ट्रे ${fmt(parsed.trays || (parsed.totalBottles || 0) / 30)}/${fmt(parsed.totalBottles)}`;
+  return [`⏳ *${title}*`, "पॅनेलमध्ये स्वीकारा", [parsed.shed, parsed.batchNumber].filter(Boolean).join(" · "), sizes, bottleTray]
     .filter(Boolean)
     .join("\n");
 }
@@ -316,6 +333,7 @@ export async function acceptPrimaryWhatsappSlip(slipId, overrides = {}) {
   parsed.lines = linesForAccept(parsed, overrides);
   parsed.totalPlants = parsed.lines.reduce((sum, line) => sum + line.plants, 0);
   parsed.totalBottles = parsed.lines.reduce((sum, line) => sum + line.bottles, 0);
+  parsed.trays = parsed.totalBottles > 0 ? parsed.totalBottles / 30 : 0;
   await assertPrimarySlipApplicable(parsed, batch._id, null);
   const lines = await applyPrimarySlip(parsed, batch._id);
   fillSlip(slip, parsed, batch, lines);
@@ -346,25 +364,23 @@ function fillSlip(slip, parsed, batch, lines) {
   slip.laboursGents = parsed.laboursGents || 0;
   slip.totalPlants = parsed.totalPlants || 0;
   slip.totalBottles = parsed.totalBottles || 0;
+  slip.trays =
+    parsed.trays != null && parsed.trays !== ""
+      ? Number(parsed.trays) || 0
+      : parsed.totalBottles
+        ? parsed.totalBottles / 30
+        : 0;
   slip.lines = lines;
 }
 
 export async function handlePrimaryWhatsappInboundMessage(msg) {
   const from = String(msg?.chatJid || msg?.from || "").trim();
   if (!msg || msg.fromMe || msg.isStatus) return { handled: false, reason: "ignored" };
-  if (!from.endsWith("@g.us")) return { handled: false, reason: "not_group" };
-  if (!allowedGroupJids().includes(from)) return { handled: false, reason: "source_not_allowed" };
+  if (!isPrimarySource(from)) return { handled: false, reason: "source_not_allowed" };
 
   const text = String(msg.body || "").trim();
   const looks = looksLikePrimarySlip(text);
   if (!looks && !(msg.quotedId || msg.quotedBody)) return { handled: false, reason: "not_primary_slip" };
-
-  const sender = senderPhone10(msg);
-  if (!PRIMARY_TEST_SENDERS.has(sender)) {
-    if (!looks) return { handled: false, reason: "not_primary_slip" };
-    console.log(`[PrimaryWhatsApp] skip sync sender=${sender || "unknown"}`);
-    return { handled: true, reason: "sender_not_test" };
-  }
 
   const quotedSlip = msg.quotedId || msg.quotedBody ? await findSlip(msg) : null;
   if (!quotedSlip && !looks) return { handled: false, reason: "not_primary_slip" };

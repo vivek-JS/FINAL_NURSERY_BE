@@ -41,6 +41,7 @@ export function slipSnapshot(slip) {
     laboursGents: Math.floor(Number(raw.laboursGents) || 0),
     totalPlants: Math.floor(Number(raw.totalPlants) || 0),
     totalBottles: Math.floor(Number(raw.totalBottles) || 0),
+    trays: Number(raw.trays) || (Math.floor(Number(raw.totalBottles) || 0) / 30),
     lines: plainLines(raw.lines),
   };
 }

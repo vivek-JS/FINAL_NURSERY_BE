@@ -27,6 +27,7 @@ export function primarySlipKind(line) {
     key === "मायअचीवमेंट" ||
     key === "मायअचीवमेट" ||
     key === "lagwad" ||
+    key === "lagad" ||
     key === "लागवड"
   ) {
     return "lagwad";
@@ -213,7 +214,7 @@ export function parsePrimarySlip(text) {
       continue;
     }
 
-    if (/^(?:प्रति\s*व्यक्ती|per\s*person)\b/i.test(line)) {
+    if (/^(?:प्रति\s*व्यक्ती|प्रति\s*व्यक्ति|per\s*person|prati\s*vyakti)\b/i.test(line)) {
       const nums = intsIn(line);
       if (nums.length) reportedPerPerson = nums[0];
       continue;
