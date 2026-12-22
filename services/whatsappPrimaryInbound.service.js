@@ -351,6 +351,16 @@ export async function acceptPrimaryWhatsappSlip(slipId, overrides = {}) {
   const batch = await batchForAccept(slip, overrides);
   const parsed = parsedFromSlip(slip);
   parsed.shed = shedLabel(overrides.shed, parsed.shed);
+  if (overrides.laboursLadies != null && overrides.laboursLadies !== "") {
+    parsed.laboursLadies = whole(overrides.laboursLadies, parsed.laboursLadies);
+  }
+  if (overrides.laboursGents != null && overrides.laboursGents !== "") {
+    parsed.laboursGents = whole(overrides.laboursGents, parsed.laboursGents);
+  }
+  if (overrides.sowDate) {
+    const day = String(overrides.sowDate).slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(day)) parsed.date = day;
+  }
   parsed.lines = linesForAccept(parsed, overrides);
   parsed.totalPlants = parsed.lines.reduce((sum, line) => sum + line.plants, 0);
   parsed.totalBottles = parsed.lines.reduce((sum, line) => sum + line.bottles, 0);

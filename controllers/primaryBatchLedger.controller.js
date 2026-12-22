@@ -51,6 +51,9 @@ export const postAcceptPrimarySlip = catchAsync(async (req, res, next) => {
     batchId: req.body?.batchId,
     batchNumber: req.body?.batchNumber,
     shed: req.body?.shed,
+    laboursLadies: req.body?.laboursLadies,
+    laboursGents: req.body?.laboursGents,
+    sowDate: req.body?.sowDate,
     lines: req.body?.lines,
   });
   res.status(200).json({ success: true, message: "Accepted", pending: slip });
