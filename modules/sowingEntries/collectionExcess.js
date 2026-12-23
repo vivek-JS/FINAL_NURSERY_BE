@@ -1,6 +1,6 @@
 import { deliveryDateToIstMoment, slotDayStartMoment } from "../../utility/istSlotDate.js";
 import { excessReadyInWindow } from "../../utility/excessCoverWindow.js";
-import { excessFieldsForBatch } from "../../utility/sowingBatchExcessStamp.js";
+import { toSowingEntryListItem } from "./mapSowingEntry.js";
 
 const intQty = (v) => Math.max(0, Math.floor(Number(v) || 0));
 
@@ -67,16 +67,11 @@ export function releasedPlantsForEntry(entry, sources = []) {
 }
 
 /**
- * Bookable plants on one sowing. A stored zero is ignored when sowed − mortality − cover
- * still leaves plants, which is how the sowing list counts excess.
+ * Bookable plants on one sowing. Same excess the sowing-entries grid shows.
+ * The stored excessPlants stamp is not used.
  */
 export function bookableExcess(doc) {
-  if (String(doc?.nurseryCode || "").trim()) {
-    return excessFieldsForBatch(doc, doc?.sowingBufferPct || 0).shownExcess;
-  }
-  const stored = intQty(doc?.excessPlants);
-  if (stored > 0 || !intQty(doc?.plantsSowed)) return stored;
-  return excessFieldsForBatch(doc, doc?.sowingBufferPct || 0).shownExcess;
+  return intQty(toSowingEntryListItem(doc).excessPlants);
 }
 
 /**
@@ -104,7 +99,8 @@ export function collectionExcessRows(docs, { deliveryDate, windowDays, pastWindo
     if (!inWindow && !includeStock) continue;
     const shownOffset = inWindow ? offsetDays : stockDays;
     const extra = intQty(released.get(String(doc._id)));
-    const freePlants = bookableExcess(doc) + extra;
+    const item = toSowingEntryListItem(doc);
+    const freePlants = intQty(item.excessPlants) + extra;
     if (freePlants < 1) continue;
     entries.push({
       entryId: String(doc._id),
@@ -120,9 +116,9 @@ export function collectionExcessRows(docs, { deliveryDate, windowDays, pastWindo
       sowingDate: doc.sowDay || doc.sowingDate || "",
       plantReadyDate: doc.plantReadyDate || "",
       offsetDays: shownOffset,
-      sowedQuantity: intQty(doc.plantsSowed),
-      bookedPlants: intQty(doc.orderCoveredPlants),
-      excessPlants: bookableExcess(doc),
+      sowedQuantity: intQty(item.sowedQuantity),
+      bookedPlants: intQty(item.bookedPlants),
+      excessPlants: intQty(item.excessPlants),
       freePlants,
     });
   }

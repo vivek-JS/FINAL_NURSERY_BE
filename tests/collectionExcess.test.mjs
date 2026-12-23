@@ -10,19 +10,25 @@ const docs = [
     plantReadyDate: "13-11-2026",
     sowDay: "2026-10-26",
     plantsSowed: 1000,
-    orderCoveredPlants: 200,
+    orderCoveredPlants: 600,
+    noMortalityReserve: true,
     excessPlants: 400,
   },
   {
     _id: "far",
     requestNumber: "SR-FAR",
     plantReadyDate: "01-12-2026",
+    plantsSowed: 900,
+    noMortalityReserve: true,
     excessPlants: 900,
   },
   {
     _id: "zero",
     requestNumber: "SR-ZERO",
     plantReadyDate: "13-11-2026",
+    plantsSowed: 250,
+    orderCoveredPlants: 250,
+    noMortalityReserve: true,
     excessPlants: 0,
     sourceBatchId: "batch-a",
   },
@@ -39,7 +45,9 @@ test("GH ready plants keep the flags that separate them from a sowing", () => {
         readyPlants: true,
         readyPlantsReceived: true,
         plantReadyDate: "13-11-2026",
-        excessPlants: 100,
+        plantsSowed: 100,
+        noMortalityReserve: true,
+        excessPlants: 1,
       },
     ],
     { deliveryDate: "2026-11-13", windowDays: 3, pastWindowDays: 12 }
@@ -65,6 +73,20 @@ test("nursery supply does not treat the unreceived plan as free excess", () => {
     plantReadyDate: "16-12-2026",
   };
   assert.equal(bookableExcess(doc), 0);
+});
+
+test("a stale excess stamp is ignored; sowing-entries excess is used", () => {
+  const doc = {
+    _id: "sr-stale",
+    requestNumber: "SR202611270004",
+    plantReadyDate: "07-01-2027",
+    plantsSowed: 10800,
+    orderCoveredPlants: 5800,
+    sowingBufferPct: 15,
+    bufferPlants: 1620,
+    excessPlants: 524,
+  };
+  assert.equal(bookableExcess(doc), 3380);
 });
 
 test("a January sowing with a stored zero still shows its leftover plants", () => {
@@ -107,35 +129,45 @@ const handReadyDocs = [
     requestNumber: "SR-READY",
     sowingName: "Ready",
     plantReadyDate: "19-11-2026",
-    excessPlants: 79125,
+    plantsSowed: 79125,
+    noMortalityReserve: true,
+    excessPlants: 1,
   },
   {
     _id: "pingat-old",
     requestNumber: "SR-PINGAT",
     sowingName: "Pingat Ready",
     plantReadyDate: "19-11-2026",
-    excessPlants: 4000,
+    plantsSowed: 4000,
+    noMortalityReserve: true,
+    excessPlants: 1,
   },
   {
     _id: "sowing-old",
     requestNumber: "SR-OLD",
     sowingName: "07 Nov",
     plantReadyDate: "19-11-2026",
-    excessPlants: 900,
+    plantsSowed: 900,
+    noMortalityReserve: true,
+    excessPlants: 1,
   },
   {
     _id: "pingat-future",
     requestNumber: "SR-LATER",
     sowingName: "Ready pingat",
     plantReadyDate: "20-12-2026",
-    excessPlants: 500,
+    plantsSowed: 500,
+    noMortalityReserve: true,
+    excessPlants: 1,
   },
   {
     _id: "pingat-sowday",
     requestNumber: "",
     sowingName: "Ready pingat",
     sowDay: "2026-12-01",
-    excessPlants: 2000,
+    plantsSowed: 2000,
+    noMortalityReserve: true,
+    excessPlants: 1,
   },
 ];
 
