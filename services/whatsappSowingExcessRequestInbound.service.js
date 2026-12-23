@@ -2,6 +2,7 @@
  * Compact WhatsApp excess sowing requests.
  * Personal chats and the sowing group may send:
  *   २१/१२/२६ १५ नंबर ६०००० , विक्रम ७७ ३००००
+ *   excess 23/12/26 W-46 15000
  * Each variety becomes an issued excessive sowing request, ready for Enter sow.
  */
 

@@ -1,6 +1,7 @@
 /**
  * Compact WhatsApp excess-sowing request lines.
  * Example: "२१/१२/२६ १५ नंबर ६०००० , विक्रम ७७ ३००००"
+ * Optional lead: "excess 23/12/26 W-46 15000"
  * Dashed sowing-completion slips stay on the existing pending-approval parser.
  */
 
@@ -12,6 +13,8 @@ import {
   resolvePlantAndSubtype,
 } from "./sowingWhatsappSlipParser.service.js";
 
+const EXCESS_LEAD_RE =
+  /^\s*(?:excess(?:\s+sowing)?|एक्सेस(?:\s*सो(?:विं|ईं|इं)ग)?)\s*[:\-–—]?\s*/i;
 const LEADING_DATE_RE =
   /^\s*(?:दिनांक|दिनाक|date)?\s*[:\-–—]?\s*\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}\b/i;
 const DATE_STRIP_RE =
@@ -25,6 +28,10 @@ const KOMB_RE = /(?:^|\s)(?:komb\b|कोंब|कोम्ब)/i;
 
 function asciiText(text) {
   return String(devanagariToAsciiDigits(String(text || "")) || "").trim();
+}
+
+function stripExcessLead(ascii) {
+  return String(ascii || "").replace(EXCESS_LEAD_RE, "").trim();
 }
 
 function looksLikeCompletionSlip(ascii) {
@@ -61,7 +68,7 @@ export function looksLikeSowingExcessRequestMessage(text) {
   if (raw.length < 10) return false;
   if (looksLikeWorkOfMessage(raw)) return false;
   if (KOMB_RE.test(raw)) return false;
-  const ascii = asciiText(raw);
+  const ascii = stripExcessLead(asciiText(raw));
   if (!LEADING_DATE_RE.test(ascii)) return false;
   if (looksLikeCompletionSlip(ascii)) return false;
   return Boolean(parseSowingExcessRequest(raw)?.items?.length);
@@ -76,7 +83,7 @@ export function parseSowingExcessRequest(text) {
   if (!raw) return null;
   if (looksLikeWorkOfMessage(raw) || KOMB_RE.test(raw)) return null;
 
-  const ascii = asciiText(raw);
+  const ascii = stripExcessLead(asciiText(raw));
   if (!LEADING_DATE_RE.test(ascii) || looksLikeCompletionSlip(ascii)) return null;
 
   const sowDate = parseSowDate(ascii);

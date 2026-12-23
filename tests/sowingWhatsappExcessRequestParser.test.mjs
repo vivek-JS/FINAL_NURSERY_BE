@@ -64,6 +64,14 @@ test("English, mixed, and no-space variety names parse the same quantities", () 
   assert.equal(w46.items.length, 1);
   assert.equal(w46.items[0].rawVariety, "W-46");
   assert.equal(w46.items[0].plants, 15000);
+
+  const prefixed = parseSowingExcessRequest("excess 23/12/26 W-46 15000");
+  assert.equal(looksLikeSowingExcessRequestMessage("excess 23/12/26 W-46 15000"), true);
+  assert.equal(prefixed.sowDate, "2026-12-23");
+  assert.equal(prefixed.items[0].rawVariety, "W-46");
+  assert.equal(prefixed.items[0].plants, 15000);
+  assert.equal(parseSowingExcessRequest("Excess: 23/12/26 W-46 15000").items[0].plants, 15000);
+  assert.equal(parseSowingExcessRequest("एक्सेस 23/12/26 W-46 15000").items[0].rawVariety, "W-46");
 });
 
 test("dashed sowing slips and komb messages are not compact excess requests", () => {
