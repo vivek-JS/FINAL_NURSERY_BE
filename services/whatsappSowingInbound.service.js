@@ -43,9 +43,8 @@ function allowedGroupJids() {
 
 /** Sowing slips are accepted from the sowing group and the other allowlisted groups. */
 function isAllowedSource(msg) {
-  const from = String(msg?.from || "").trim();
-  if (!from) return false;
-  return allowedGroupJids().includes(from);
+  const ids = [msg?.chatJid, msg?.from].map((value) => String(value || "").trim()).filter(Boolean);
+  return ids.some((id) => allowedGroupJids().includes(id));
 }
 
 function fmt(n) {

@@ -71,17 +71,46 @@ function compactKey(s) {
 }
 
 /** Sowing-group papaya lines name the variety only: "Vikram 77 - 23400", "15 नंबर - 61,200". */
-function mapPapayaVarietyLabel(label) {
+export function mapPapayaVarietyLabel(label) {
   const key = compactKey(label);
   if (key === "w46") return { rawCrop: "papaya", rawVariety: "W-46" };
-  if (key === "15नंबर" || key === "15नम्बर" || key === "15number" || key === "१५नंबर") {
+  if (
+    key === "15नंबर" ||
+    key === "15नम्बर" ||
+    key === "15number" ||
+    key === "१५नंबर" ||
+    key === "pandurang" ||
+    key === "पांडुरंग" ||
+    key === "पाण्डुरंग"
+  ) {
     return { rawCrop: "papaya", rawVariety: "Pandurang" };
   }
   if (key === "vikram77" || key === "विक्रम77") return { rawCrop: "papaya", rawVariety: "Vikram 77" };
+  if (
+    key === "सुपरसन" ||
+    key === "सुपरसनराइज" ||
+    key === "सुपरसनराईज" ||
+    key === "superson" ||
+    key === "supersunrise" ||
+    key === "supersonrise"
+  ) {
+    return { rawCrop: "papaya", rawVariety: "Superson" };
+  }
   return { rawCrop: "papaya", rawVariety: String(label || "").trim() };
 }
 
+const SOWING_WORD = "(?:सोविंग|सोईंग|सोइंग|सॉइंग|sowing)";
+const CROP_SOWING_QTY_VARIETY_RE = new RegExp(
+  `^\\s*(?:(पपई|papaya)\\s*)?${SOWING_WORD}\\s*[-–—:]?\\s*(\\d[\\d,]*)\\s+(.+?)\\s*$`,
+  "i"
+);
+const PAPAYA_CROP_QTY_VARIETY_RE =
+  /^\s*(पपई|papaya)\s*[-–—:]?\s*(\d[\d,]*)\s+(.+?)\s*$/i;
+
 function isMetaLine(trimmed) {
+  if (parseCropSowingQtyVarietyLine(trimmed) || parsePapayaCropQtyVarietyLine(trimmed)) {
+    return false;
+  }
   return (
     DATE_HEADER_RE.test(trimmed) ||
     LABOUR_LADIES_RE.test(trimmed) ||
@@ -89,8 +118,36 @@ function isMetaLine(trimmed) {
     START_TIME_RE.test(trimmed) ||
     STOP_TIME_RE.test(trimmed) ||
     TOTAL_RE.test(trimmed) ||
-    /टोटल|एकूण|\btotal\b|सोईंग|सोइंग|सॉइंग|पेरणी/i.test(trimmed)
+    /टोटल|एकूण|\btotal\b|सोविंग|सोईंग|सोइंग|सॉइंग|पेरणी/i.test(trimmed)
   );
+}
+
+function papayaItemFromQtyVariety(plantsRaw, varietyRaw, rawLine) {
+  const plantsSowed = Number(String(plantsRaw || "").replace(/,/g, ""));
+  if (!Number.isFinite(plantsSowed) || plantsSowed <= 0) return null;
+  const mapped = mapPapayaVarietyLabel(String(varietyRaw || "").trim());
+  if (!mapped.rawVariety) return null;
+  return {
+    rawCrop: mapped.rawCrop,
+    rawVariety: mapped.rawVariety,
+    plantsSowed,
+    packetsUsed: null,
+    rawLine: String(rawLine || "").trim(),
+  };
+}
+
+/** Papaya sowing lines: "पपई सोविंग - 60,720 15 नंबर". */
+function parseCropSowingQtyVarietyLine(trimmed) {
+  const match = String(trimmed || "").match(CROP_SOWING_QTY_VARIETY_RE);
+  if (!match) return null;
+  return papayaItemFromQtyVariety(match[2], match[3], trimmed);
+}
+
+/** Papaya crop lines without a sowing word: "पपई - 60720 15 नंबर". */
+function parsePapayaCropQtyVarietyLine(trimmed) {
+  const match = String(trimmed || "").match(PAPAYA_CROP_QTY_VARIETY_RE);
+  if (!match) return null;
+  return papayaItemFromQtyVariety(match[2], match[3], trimmed);
 }
 
 function parseVarietyQtyLine(trimmed) {
@@ -188,7 +245,14 @@ export function looksLikeSowingSlipMessage(text) {
   for (const line of lines) {
     const trimmed = line.trim();
     const m = trimmed.match(ITEM_LINE_RE);
-    if ((m && parseSingleItemBody(m[2])) || parseVarietyQtyLine(trimmed)) itemCount += 1;
+    if (
+      (m && parseSingleItemBody(m[2])) ||
+      parseCropSowingQtyVarietyLine(trimmed) ||
+      parsePapayaCropQtyVarietyLine(trimmed) ||
+      parseVarietyQtyLine(trimmed)
+    ) {
+      itemCount += 1;
+    }
   }
   if (itemCount === 0) return false;
   // Explicit marker: first line "Sowing Record" (any sender in the sowing group)
@@ -231,6 +295,20 @@ export function parseSowingSlipRegex(text) {
         lastItem = parsed;
         continue;
       }
+    }
+
+    const cropSowingLine = parseCropSowingQtyVarietyLine(trimmed);
+    if (cropSowingLine) {
+      items.push(cropSowingLine);
+      lastItem = cropSowingLine;
+      continue;
+    }
+
+    const papayaCropLine = parsePapayaCropQtyVarietyLine(trimmed);
+    if (papayaCropLine) {
+      items.push(papayaCropLine);
+      lastItem = papayaCropLine;
+      continue;
     }
 
     const varietyLine = parseVarietyQtyLine(trimmed);
@@ -288,6 +366,9 @@ export function parseSowingSlipRegex(text) {
 export function resolvePlantAndSubtype(rawCrop, rawVariety, catalog = []) {
   const cropKey = norm(rawCrop);
   const mappedCrop = CROP_ALIASES[cropKey] || cropKey;
+  if (mappedCrop === "papaya") {
+    rawVariety = mapPapayaVarietyLabel(rawVariety).rawVariety;
+  }
 
   const plant = catalog.find((p) => {
     const pn = norm(p.name);

@@ -114,8 +114,45 @@ const PAPAYA = {
     { _id: "s-w46", name: "W-46", plantReadyDays: 30 },
     { _id: "s-pan", name: "Pandurang", plantReadyDays: 30 },
     { _id: "s-vik", name: "Vikram 77", plantReadyDays: 30 },
+    { _id: "s-sup", name: "Superson", plantReadyDays: 30 },
   ],
 };
+
+test("papaya sowing line with crop, qty, then 15 नंबर is a slip", async () => {
+  const text = `दिनाक - 22/12/26
+पपई सोविंग - 60,720  15 नंबर`;
+  assert.equal(looksLikeSowingSlipMessage(text), true);
+  const parsed = parseSowingSlipRegex(text);
+  assert.equal(parsed.sowDate, "2026-12-22");
+  assert.equal(parsed.items.length, 1);
+  assert.equal(parsed.items[0].rawCrop, "papaya");
+  assert.equal(parsed.items[0].rawVariety, "Pandurang");
+  assert.equal(parsed.items[0].plantsSowed, 60720);
+
+  const resolved = await parseSowingSlipWithCatalog(text, [PAPAYA], { useAiFallback: false });
+  assert.equal(resolved.items[0].plantName, "Papaya");
+  assert.equal(resolved.items[0].subtypeName, "Pandurang");
+  assert.equal(resolved.items[0].subtypeId, "s-pan");
+  assert.equal(resolved.items[0].plantsSowed, 60720);
+});
+
+test("papaya sowing line सुपरसन maps to Superson", async () => {
+  const text = `दिनाक - 23/12/26
+पपई सोविंग - 17,100 सुपरसन`;
+  assert.equal(looksLikeSowingSlipMessage(text), true);
+  const parsed = parseSowingSlipRegex(text);
+  assert.equal(parsed.sowDate, "2026-12-23");
+  assert.equal(parsed.items.length, 1);
+  assert.equal(parsed.items[0].rawCrop, "papaya");
+  assert.equal(parsed.items[0].rawVariety, "Superson");
+  assert.equal(parsed.items[0].plantsSowed, 17100);
+
+  const resolved = await parseSowingSlipWithCatalog(text, [PAPAYA], { useAiFallback: false });
+  assert.equal(resolved.items[0].plantName, "Papaya");
+  assert.equal(resolved.items[0].subtypeName, "Superson");
+  assert.equal(resolved.items[0].subtypeId, "s-sup");
+  assert.equal(resolved.items[0].plantsSowed, 17100);
+});
 
 test("sowing-group papaya lines take Vikram 77, 15 नंबर as Pandurang, and W46", async () => {
   const vikram = await parseSowingSlipWithCatalog(
