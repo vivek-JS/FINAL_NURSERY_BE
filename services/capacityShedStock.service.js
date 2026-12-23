@@ -5,6 +5,7 @@ import DispatchBatch from "../models/dispatchBatch.model.js";
 import PlantCms from "../models/plantCms.model.js";
 import Order from "../models/order.model.js";
 import { safeNonNegativeInt } from "../utility/safeMongooseNumber.js";
+import { isWasteStock } from "../utility/wasteStock.js";
 
 const UNASSIGNED = "Unassigned";
 
@@ -108,6 +109,7 @@ export async function loadShedStockPayload({ plantId } = {}) {
         returned: 0,
         remaining: 0,
         readyRemaining: 0,
+        waste: 0,
         destroyed: 0,
         toOrders: 0,
         lines: [],
@@ -131,6 +133,8 @@ export async function loadShedStockPayload({ plantId } = {}) {
       if (sowed < 1) continue;
       const shed = shedName(si.pollyhouse);
       const remaining = remainingOnLine(si);
+      const waste = isWasteStock(si);
+      const counted = waste ? 0 : remaining;
       const { ready, readyDate } = lineReadiness(si, secondaryDays, today);
       const bucket = batchBucket(shed, batchId);
 
@@ -139,8 +143,9 @@ export async function loadShedStockPayload({ plantId } = {}) {
       inwardShed.set(idStr(si._id), shed);
       if (isReturn) bucket.returned += sowed;
       else bucket.sowed += sowed;
-      const readyNow = readyNowOnLine(si, remaining, ready);
-      bucket.remaining += remaining;
+      const readyNow = waste ? 0 : readyNowOnLine(si, remaining, ready);
+      bucket.remaining += counted;
+      bucket.waste += waste ? remaining : 0;
       bucket.destroyed += destroyed;
       bucket.readyRemaining += readyNow;
       bucket.lines.push({
@@ -148,6 +153,8 @@ export async function loadShedStockPayload({ plantId } = {}) {
         size: si.size || "",
         cavity: Number(si.cavity) || 0,
         label: String(si.label || "").trim(),
+        remarks: String(si.remarks || "").trim(),
+        waste,
         lagwadDate: si.secondaryInwardDate || null,
         readyDate: readyDate || null,
         ready,
@@ -225,6 +232,7 @@ export async function loadShedStockPayload({ plantId } = {}) {
         returned: b.returned,
         remaining: b.remaining,
         readyRemaining: b.readyRemaining,
+        waste: b.waste,
         gone,
         destroyed: b.destroyed,
         toOrders,
@@ -245,6 +253,7 @@ export async function loadShedStockPayload({ plantId } = {}) {
       returned: sum("returned"),
       remaining: sum("remaining"),
       readyRemaining: sum("readyRemaining"),
+      waste: sum("waste"),
       gone: sum("gone"),
       destroyed: sum("destroyed"),
       toOrders: sum("toOrders"),
@@ -262,6 +271,7 @@ export async function loadShedStockPayload({ plantId } = {}) {
       sowed: shedRows.reduce((acc, row) => acc + row.sowed, 0),
       remaining: shedRows.reduce((acc, row) => acc + row.remaining, 0),
       readyRemaining: shedRows.reduce((acc, row) => acc + row.readyRemaining, 0),
+      waste: shedRows.reduce((acc, row) => acc + row.waste, 0),
       gone: shedRows.reduce((acc, row) => acc + row.gone, 0),
       destroyed: shedRows.reduce((acc, row) => acc + row.destroyed, 0),
       returned: shedRows.reduce((acc, row) => acc + row.returned, 0),
@@ -280,6 +290,7 @@ function emptyPayload() {
       sowed: 0,
       remaining: 0,
       readyRemaining: 0,
+      waste: 0,
       gone: 0,
       destroyed: 0,
       returned: 0,

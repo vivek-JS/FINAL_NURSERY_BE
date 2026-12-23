@@ -6,6 +6,8 @@ import { alertAdmins } from "../services/whatsappAlertService.js";
 import { sendWhatsAppText } from "../services/whatsapp/transport.js";
 import { parseSowingSlipBlocksWithCatalog } from "../services/sowingWhatsappSlipBlocks.service.js";
 import { recordUnmatchedSowingItem } from "../services/whatsappSowingDirectRecord.service.js";
+import { sendPendingSowingFollowup } from "../services/pendingSowingFollowupSend.service.js";
+import { sendSowingRecordAck } from "../services/sowingRecordAck.service.js";
 
 const DEFAULT_TRAY_SIZE = 104;
 
@@ -209,6 +211,19 @@ export async function approveWhatsAppPendingSowing(req, res) {
     doc.approvedAt = new Date();
     await doc.save();
 
+    try {
+      const ack = await sendSowingRecordAck({
+        groupJid: doc.groupJid,
+        sowDate: doc.sowDate,
+        items: doc.items,
+      });
+      if (!ack?.ok) {
+        console.error("[WhatsAppPendingSowing] ack failed:", ack?.reason || ack);
+      }
+    } catch (ackErr) {
+      console.error("[WhatsAppPendingSowing] ack error:", ackErr?.message || ackErr);
+    }
+
     return res.status(200).json({
       success: true,
       message: "WhatsApp sowing slip approved",
@@ -396,5 +411,25 @@ export async function parseSowingMessageToPending(req, res) {
   } catch (err) {
     console.error("[WhatsAppPendingSowing] parse-message error:", err);
     return res.status(500).json({ success: false, message: err?.message || "Failed to parse message" });
+  }
+}
+
+/**
+ * POST /api/v1/sowing/whatsapp/pending-followup
+ * Sends the day-wise pending sowing follow-up to the sowing group.
+ */
+export async function sendPendingSowingFollowupWhatsApp(req, res) {
+  try {
+    const result = await sendPendingSowingFollowup();
+    return res.status(200).json({
+      success: Boolean(result.sent) || result.reason === "nothing_pending",
+      ...result,
+    });
+  } catch (err) {
+    console.error("[PendingSowingFollowup] send error:", err);
+    return res.status(500).json({
+      success: false,
+      message: err?.message || "Failed to send pending sowing follow-up",
+    });
   }
 }

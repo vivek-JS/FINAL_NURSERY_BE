@@ -74,7 +74,7 @@ export async function getDispatchSlotDetail({ plantId, subtypeId, from, to, incl
   const [orderRows, lineRows, sowingRows] = await Promise.all([
     Order.find(filter)
       .select(
-        "orderId farmer orderFor deliveryDate orderStatus numberOfPlants additionalPlants remainingPlants quotaSource vehicleLoaded vehicleLoadedQuantity"
+        "orderId farmer orderFor deliveryDate oldDeliveryDate orderBookingDate createdAt orderStatus numberOfPlants additionalPlants remainingPlants quotaSource vehicleLoaded vehicleLoadedQuantity"
       )
       .populate("farmer", "name village taluka talukaName district districtName")
       .lean(),
@@ -104,11 +104,15 @@ export async function getDispatchSlotDetail({ plantId, subtypeId, from, to, incl
     if (!plants) continue;
     const deliveryDate = ymdOf(order.deliveryDate);
     if (!orderInSlot(deliveryDate, window)) continue;
+    const bookingDate = ymdOf(order.orderBookingDate) || ymdOf(order.createdAt);
+    const originalDeliveryDate = ymdOf(order.oldDeliveryDate) || deliveryDate;
     orders.push({
       orderId: order.orderId,
       farmerName: farmerName(order),
       ...placeOf(order, villageName),
+      bookingDate,
       deliveryDate,
+      originalDeliveryDate,
       plants,
       pastDue: Boolean(deliveryDate && deliveryDate < today),
     });
@@ -127,6 +131,8 @@ export async function getDispatchSlotDetail({ plantId, subtypeId, from, to, incl
       quantity,
       batchNumber: line.batchNumber || "",
       shed: line.shed || "",
+      label: line.label || "",
+      remarks: line.remarks || "",
     });
   }
 

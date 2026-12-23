@@ -15,9 +15,11 @@ import { istDay } from "../utility/dispatchLagwadBuckets.js";
 import { sowDayFrom } from "../modules/sowingEntries/mapSowingEntry.js";
 import {
   buildDispatchSchedule,
+  parseScheduleSplit,
   parseScheduleWindowDays,
   scheduleBounds,
   scheduleCropKey,
+  scheduleSowingPlants,
   SCHEDULE_DUE_STATUSES,
 } from "../utility/dispatchSchedule.js";
 import { physicalCountAsOn } from "./actualStock.service.js";
@@ -130,14 +132,15 @@ async function loadScheduleLagwadLines() {
  * A sowing-allowed crop takes stock from its sowings (plants left after mortality).
  * A crop that is not sowing-allowed takes stock from lagwad.
  */
-export async function loadDispatchSchedule(now = moment().utcOffset(IST_OFFSET), windowDays) {
+export async function loadDispatchSchedule(now = moment().utcOffset(IST_OFFSET), windowDays, split) {
   const today = now.clone().startOf("day").format("YYYY-MM-DD");
   const size = parseScheduleWindowDays(windowDays);
+  const mode = parseScheduleSplit(split);
   const bounds = scheduleBounds(today);
   const plants = await PlantCms.find({}).select("name sowingAllowed subtypes._id subtypes.name").lean();
   const matched = plants.filter((plant) => scheduleCropKey(plant.name));
   if (!matched.length) {
-    return buildDispatchSchedule({ today, crops: [], orders: [], lines: [], windowDays: size });
+    return buildDispatchSchedule({ today, crops: [], orders: [], lines: [], windowDays: size, split: mode });
   }
 
   const fromYear = Number(bounds.from.slice(0, 4));
@@ -160,10 +163,15 @@ export async function loadDispatchSchedule(now = moment().utcOffset(IST_OFFSET),
       ? SowingEntry.find({
           plantId: { $in: sowingPlantIds },
           isIrrelevant: { $ne: true },
-          remainingPlants: { $gt: 0 },
-          readyPlantsReceived: { $ne: false },
+          $or: [
+            { remainingPlants: { $gt: 0 }, readyPlantsReceived: { $ne: false } },
+            { readyPlantsReceived: false },
+            { shedName: /^pending/i },
+          ],
         })
-          .select("plantId subtypeId plantReadyDate remainingPlants requestNumber sowingDate sowDay sowingName shedName")
+          .select(
+            "plantId subtypeId plantReadyDate remainingPlants requestNumber sowingDate sowDay sowingName shedName readyPlantsReceived plantsSowed destroyedPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality noMortalityReserve isIrrelevant"
+          )
           .lean()
       : [],
   ]);
@@ -192,6 +200,7 @@ export async function loadDispatchSchedule(now = moment().utcOffset(IST_OFFSET),
   const schedule = buildDispatchSchedule({
     today,
     windowDays: size,
+    split: mode,
     crops: matched.map((plant) => ({
       plantId: String(plant._id),
       plantName: plant.name,
@@ -207,7 +216,7 @@ export async function loadDispatchSchedule(now = moment().utcOffset(IST_OFFSET),
       plantId: String(entry.plantId),
       subtypeId: entry.subtypeId ? String(entry.subtypeId) : "",
       expectedReadyDate: sowDayFrom(entry.plantReadyDate),
-      plants: Math.floor(Number(entry.remainingPlants) || 0),
+      plants: scheduleSowingPlants(entry),
       requestNumber: entry.requestNumber || "",
       sowingDate: entry.sowDay || sowDayFrom(entry.sowingDate) || entry.sowingDate || "",
       sowingName: entry.sowingName || "",

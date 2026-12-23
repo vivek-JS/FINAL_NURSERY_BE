@@ -35,19 +35,13 @@ async function routeInbound(raw) {
     const gh = await handleGhWhatsappInboundMessage(msg).catch(logError("GH inbound"));
     if (gh?.handled) return;
 
-    try {
-      const { handleHardeningDailyStatsInboundMessage } = await import(
-        "../whatsappHardeningDailyStatsInbound.service.js"
-      );
-      const dailyStats = await handleHardeningDailyStatsInboundMessage(msg).catch(
-        logError("Hardening daily stats inbound")
-      );
-      if (dailyStats?.handled) return;
-    } catch (err) {
-      if (!/Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(err?.message || err))) {
-        logError("Hardening daily stats inbound")(err);
-      }
-    }
+    const { handleHardeningDailyStatsInboundMessage } = await import(
+      "../whatsappHardeningDailyStatsInbound.service.js"
+    );
+    const dailyStats = await handleHardeningDailyStatsInboundMessage(msg).catch(
+      logError("Hardening daily stats inbound")
+    );
+    if (dailyStats?.handled) return;
 
     const [
       { handleHardeningLoadInboundMessage },
@@ -99,19 +93,13 @@ async function routeInbound(raw) {
     if (bookingOrder?.handled) return;
     const farmerVisit = await handleFarmerVisitInboundMessage(msg).catch(logError("Farmer visit inbound"));
     if (farmerVisit?.handled) return;
-    try {
-      const { handleSowingExcessRequestInboundMessage } = await import(
-        "../whatsappSowingExcessRequestInbound.service.js"
-      );
-      const excessRequest = await handleSowingExcessRequestInboundMessage(msg).catch(
-        logError("Sowing excess request inbound")
-      );
-      if (excessRequest?.handled) return;
-    } catch (err) {
-      if (!/Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(err?.message || err))) {
-        logError("Sowing excess request inbound")(err);
-      }
-    }
+    const { handleSowingExcessRequestInboundMessage } = await import(
+      "../whatsappSowingExcessRequestInbound.service.js"
+    );
+    const excessRequest = await handleSowingExcessRequestInboundMessage(msg).catch(
+      logError("Sowing excess request inbound")
+    );
+    if (excessRequest?.handled) return;
     await handleSowingSlipInboundMessage(msg).catch(logError("Sowing slip inbound"));
     return;
   }
@@ -140,36 +128,17 @@ async function routeInbound(raw) {
   if (ghDm?.handled) return;
 
   await handleCampaignInboundMessage(msg).catch(logError("Campaign inbound"));
-  try {
-    const { handleSowingExcessRequestInboundMessage } = await import(
-      "../whatsappSowingExcessRequestInbound.service.js"
-    );
-    const excessRequest = await handleSowingExcessRequestInboundMessage(msg).catch(
-      logError("Sowing excess request inbound")
-    );
-    if (excessRequest?.handled) return;
-  } catch (err) {
-    if (!/Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(err?.message || err))) {
-      logError("Sowing excess request inbound")(err);
-    }
-  }
+  const { handleSowingExcessRequestInboundMessage } = await import(
+    "../whatsappSowingExcessRequestInbound.service.js"
+  );
+  const excessRequest = await handleSowingExcessRequestInboundMessage(msg).catch(
+    logError("Sowing excess request inbound")
+  );
+  if (excessRequest?.handled) return;
   const sowing = await handleSowingSlipInboundMessage(msg).catch(logError("Sowing slip inbound"));
   if (sowing?.handled) return;
   const agri = await handleAgriLoadInboundMessage(msg);
   if (agri?.handled) return;
-  try {
-    const { handleHardeningDailyStatsInboundMessage } = await import(
-      "../whatsappHardeningDailyStatsInbound.service.js"
-    );
-    const dailyStatsDm = await handleHardeningDailyStatsInboundMessage(msg).catch(
-      logError("Hardening daily stats inbound")
-    );
-    if (dailyStatsDm?.handled) return;
-  } catch (err) {
-    if (!/Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(err?.message || err))) {
-      logError("Hardening daily stats inbound")(err);
-    }
-  }
   const { handlePrimaryWhatsappInboundMessage } = await import("../whatsappPrimaryInbound.service.js");
   const primaryDm = await handlePrimaryWhatsappInboundMessage(msg).catch(logError("Primary slip inbound"));
   if (primaryDm?.handled) return;
@@ -177,6 +146,13 @@ async function routeInbound(raw) {
     logError("Hardening load/return inbound")
   );
   if (hardening?.handled) return;
+  const { handleHardeningDailyStatsInboundMessage } = await import(
+    "../whatsappHardeningDailyStatsInbound.service.js"
+  );
+  const dailyStatsDm = await handleHardeningDailyStatsInboundMessage(msg).catch(
+    logError("Hardening daily stats inbound")
+  );
+  if (dailyStatsDm?.handled) return;
   const folio = await handleFolioExpenseInboundMessage(msg).catch(logError("Folio expense inbound"));
   if (folio?.handled) return;
   await handleWebJsInboundMessage(msg);
@@ -224,21 +200,15 @@ async function routeMessageEdit({ key, editedMessage, messageTimestamp }) {
   }).catch(logError("Farmer visit edit"));
   if (visitEdit?.handled) return;
 
-  try {
-    const { handleHardeningDailyStatsMessageEdit } = await import(
-      "../whatsappHardeningDailyStatsInbound.service.js"
-    );
-    await handleHardeningDailyStatsMessageEdit({
-      messageId,
-      chatJid,
-      newBody,
-      editedAt,
-    }).catch(logError("Hardening daily stats edit"));
-  } catch (err) {
-    if (!/Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(err?.message || err))) {
-      logError("Hardening daily stats edit")(err);
-    }
-  }
+  const { handleHardeningDailyStatsMessageEdit } = await import(
+    "../whatsappHardeningDailyStatsInbound.service.js"
+  );
+  await handleHardeningDailyStatsMessageEdit({
+    messageId,
+    chatJid,
+    newBody,
+    editedAt,
+  }).catch(logError("Hardening daily stats edit"));
 }
 
 async function flushQueuedAlerts() {

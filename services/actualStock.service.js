@@ -15,6 +15,7 @@ import { IST_OFFSET } from "../utility/istSlotDate.js";
 import { splitLagwadQtyForSlot } from "../utility/lagwadSlotPlantsSplit.js";
 import { createShortTtlCache } from "../utility/shortTtlCache.js";
 import { resolveCropContext } from "./dispatchLagwadSources.js";
+import { isWasteStock } from "../utility/wasteStock.js";
 
 /**
  * Physical stock counts (notebook). `group` maps a subtype name / paper batch name to the same key,
@@ -65,7 +66,13 @@ async function loadLagwadAfter(plantId, subtypeId, after) {
   const rows = await PlantOutward.aggregate([
     { $match: { batchId: { $in: batches.map((b) => b._id) }, "secondaryInward.secondaryInwardDate": { $gte: after } } },
     { $unwind: "$secondaryInward" },
-    { $match: { "secondaryInward.secondaryInwardDate": { $gte: after }, "secondaryInward.isReturn": { $ne: true } } },
+    {
+      $match: {
+        "secondaryInward.secondaryInwardDate": { $gte: after },
+        "secondaryInward.isReturn": { $ne: true },
+        "secondaryInward.oldStock": { $ne: true },
+      },
+    },
     {
       $project: {
         _id: 0,
@@ -76,11 +83,13 @@ async function loadLagwadAfter(plantId, subtypeId, after) {
         total: "$secondaryInward.totalQuantity",
         available: "$secondaryInward.availableQuantity",
         readyDate: "$secondaryInward.expectedReadyDate",
+        label: "$secondaryInward.label",
+        remarks: "$secondaryInward.remarks",
       },
     },
     { $sort: { date: -1 } },
   ]);
-  return rows.map((r) => {
+  return rows.filter((r) => !isWasteStock(r)).map((r) => {
     const gross = n(r.total);
     // Stock adds the sellable plants only. The 10% mortality on each line stays out.
     const sellable = splitLagwadQtyForSlot(gross).actualPlants;

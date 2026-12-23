@@ -1195,6 +1195,25 @@ function impliedPlantForVarietyWord(word) {
   return null;
 }
 
+/**
+ * Papaya 15 number names → Pandurang.
+ * "RB १५ नंबर 1150", "15-नंबर Regular 1250", "RB15 1150".
+ * GH 15 stays GH15.
+ */
+function expandPapayaFifteenNumber(ascii) {
+  let raw = String(ascii || "");
+  if (!raw) return raw;
+  raw = raw.replace(
+    /(?:^|[\s,])(?<!gh[\s_-]*)(?:rb[\s_-]*)?15[\s_-]*(?:नंबर|नम्बर|नं|number)(?=$|[\s,])/gi,
+    (full) => `${/^[\s,]/.test(full) ? full[0] : ""}Pandurang`
+  );
+  raw = raw.replace(
+    /(?:^|[\s,])(?<!gh[\s_-]*)rb[\s_-]*15(?![\d])(?=$|[\s,])/gi,
+    (full) => `${/^[\s,]/.test(full) ? full[0] : ""}Pandurang`
+  );
+  return raw;
+}
+
 /** "प्रचंड 26/11 1200" → "टरबूज प्रचंड 26/11 1200" when plant is omitted. */
 function expandImpliedVarietyPlant(ascii) {
   const raw = clean(ascii);
@@ -1254,7 +1273,8 @@ function withGapDirection(lines, gapDirection) {
 function parseOneCrateFollowSegment(ascii) {
   const stripped = stripGapDirectionLead(ascii);
   const gapDirection = stripped.gapDirection;
-  ascii = expandImpliedVarietyPlant(stripped.text);
+  ascii = expandPapayaFifteenNumber(stripped.text);
+  ascii = expandImpliedVarietyPlant(ascii);
   const crates = parseCrateAndLooseReply(ascii);
   if (crates) return withGapDirection([crates], gapDirection);
 

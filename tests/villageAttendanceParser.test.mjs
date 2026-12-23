@@ -137,3 +137,30 @@ test("parses मोठी मुले व मशीन category without double-
   assert.equal(res.totalLadies, 0);
   assert.equal(res.totalWorkers, 13);
 });
+
+const SHED_STOCK_SAMPLE = `देवगिरी मिक्स   1704
+प्रतापगड SB   1680
+प्रतापगड मिक्स  624
+पुरंदर  मिक्स    492
+   टोटल  =4500`;
+
+const SOCIAL_STATS_SAMPLE = `किती शेतकरी आज आले -7
+यूट्यूब सब्सक्रिप्शन-6
+फेसबुक-2
+इंस्टा-0`;
+
+test("shed plant-stock totals are not village attendance", () => {
+  assert.equal(looksLikeVillageAttendanceMessage(SHED_STOCK_SAMPLE), false);
+  const res = parseVillageAttendanceMessage(SHED_STOCK_SAMPLE);
+  assert.equal(res.villages.length, 0);
+  assert.equal(res.totalLadies, 0);
+  assert.equal(res.totalWorkers, 0);
+});
+
+test("youtube facebook instagram and farmer-visit stats are not village attendance", () => {
+  assert.equal(looksLikeVillageAttendanceMessage(SOCIAL_STATS_SAMPLE), false);
+  const res = parseVillageAttendanceMessage(SOCIAL_STATS_SAMPLE);
+  assert.equal(res.villages.length, 0);
+  assert.equal(res.totalLadies, 0);
+  assert.equal(res.totalWorkers, 0);
+});

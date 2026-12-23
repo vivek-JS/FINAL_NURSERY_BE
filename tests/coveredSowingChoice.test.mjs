@@ -39,6 +39,10 @@ test("GH15 and Pandurang match as the same variety (name only)", () => {
   assert.equal(varietyLooseMatch("GH 15", "pandurang"), true);
   assert.equal(varietyLooseMatch("GH15", "Bhujang"), false);
   assert.equal(varietyLooseMatch("15", "Pandurang"), false);
+  assert.equal(varietyLooseMatch("15-नंबर", "Pandurang"), true);
+  assert.equal(varietyLooseMatch("RB 15 नंबर", "Pandurang"), true);
+  assert.equal(varietyLooseMatch("RB15", "Pandurang"), true);
+  assert.equal(varietyLooseMatch("15 नंबर", "GH15"), true);
   assert.equal(varietyLooseMatch("GH Taiwan", "Taiwan"), true);
   assert.equal(varietyLooseMatch("Taiwan", "तैवान"), true);
   assert.equal(varietyLooseMatch("Taiwan", "तायवान"), true);

@@ -37,6 +37,28 @@ import { orderSowBy, todayIstMs } from "../utility/orderSowBy.js";
 
 const ACTIVE_ORDER_STATUSES = NEED_SOW_ORDER_STATUSES;
 
+function istYmd(value) {
+  if (!value) return "";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime()) && !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return String(value);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+function sowDateFromNotes(notes) {
+  const match = String(notes || "").match(/\bsow\s+(\d{4}-\d{2}-\d{2})\b/i);
+  return match ? match[1] : "";
+}
+
+function requestDateOf(request) {
+  return sowDateFromNotes(request?.notes) || request?.requestedDate || request?.issuedDate || null;
+}
+
 const MONTH_INDEX = {
   january: 0,
   jan: 0,
@@ -176,7 +198,7 @@ export const getTodaySowingCardsLite = async (req, res) => {
         sowingCompleted: { $ne: true },
       })
         .select(
-          "plantId subtypeId productId requestNumber packetsRequested packetsIssued packetsUsed packetsReturned raisingPacketsUsed raisingPacketsReturned packetsFromCompany packetsFromRaising seedSource conversionFactor tentativePlantsPerPacket status sowingInProgress issuedDate sowingCompleted linkedOrderIds isExcessiveSowing"
+          "plantId subtypeId productId requestNumber packetsRequested packetsIssued packetsUsed packetsReturned raisingPacketsUsed raisingPacketsReturned packetsFromCompany packetsFromRaising seedSource conversionFactor tentativePlantsPerPacket status sowingInProgress requestedDate issuedDate notes sowingCompleted linkedOrderIds isExcessiveSowing"
         )
         .lean(),
       leftoverBookingSlotIdSet({ plantIds }),
@@ -327,15 +349,12 @@ export const getTodaySowingCardsLite = async (req, res) => {
         sowingInProgress: Boolean(r.sowingInProgress) || status === "issued",
         isExcessiveSowing: Boolean(r.isExcessiveSowing),
         linkedOrderIds,
+        requestedDate: requestDateOf(r),
+        issuedDate: r.issuedDate || null,
+        notes: r.notes || "",
         isIssuedToday: (() => {
-          if (!r.issuedDate) return false;
-          const d = new Date(r.issuedDate);
-          const now = new Date();
-          return (
-            d.getFullYear() === now.getFullYear() &&
-            d.getMonth() === now.getMonth() &&
-            d.getDate() === now.getDate()
-          );
+          const ymd = istYmd(requestDateOf(r));
+          return Boolean(ymd) && ymd === istYmd(new Date());
         })(),
         // UI helper: pending | processing | sowing_in_progress
         displayStatus:

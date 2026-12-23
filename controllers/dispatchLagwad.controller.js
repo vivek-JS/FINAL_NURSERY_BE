@@ -5,7 +5,7 @@ import { getDispatchSlotDetail } from "../services/dispatchSlotDetail.service.js
 import { loadCropOptions } from "../services/dispatchLagwadSources.js";
 import { getActualStock } from "../services/actualStock.service.js";
 import { istDay, parseWindowDays } from "../utility/dispatchLagwadBuckets.js";
-import { parseScheduleWindowDays } from "../utility/dispatchSchedule.js";
+import { parseScheduleSplit, parseScheduleWindowDays } from "../utility/dispatchSchedule.js";
 import { createShortTtlCache } from "../utility/shortTtlCache.js";
 
 const cache = createShortTtlCache(60_000);
@@ -27,10 +27,11 @@ export const getDispatchActualStock = async (req, res) => {
 export const getDispatchSchedule = async (req, res) => {
   try {
     const windowDays = parseScheduleWindowDays(req.query.windowDays);
-    const key = `dispatch-schedule|${windowDays}`;
+    const split = parseScheduleSplit(req.query.split);
+    const key = `dispatch-schedule|${split}|${windowDays}`;
     const hit = req.query._t ? null : cache.get(key);
     if (hit) return res.status(200).json({ success: true, ...hit, cached: true });
-    const body = { ...(await loadDispatchSchedule(undefined, windowDays)), generatedAt: new Date().toISOString() };
+    const body = { ...(await loadDispatchSchedule(undefined, windowDays, split)), generatedAt: new Date().toISOString() };
     cache.set(key, body);
     return res.status(200).json({ success: true, ...body });
   } catch (error) {

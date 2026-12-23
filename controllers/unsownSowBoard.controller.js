@@ -50,6 +50,7 @@ async function slotMetaById(slotIds) {
  * Cover truth = sowingCoverSources across ALL slots/SRs (else partial holds).
  *   stillNeed > 0 → show (need / partial)
  *   fully covered on other slots → hide (even if sowingDone flag is wrong)
+ *   remainingPlants 0 → hide, even if cover is missing
  * sowingDone flag is NOT used to hide — sources decide.
  */
 export const getUnsownSowBoard = async (req, res) => {
@@ -89,7 +90,7 @@ export const getUnsownSowBoard = async (req, res) => {
         ...sowingStillNeedsMatch(),
       })
         .select(
-          "orderId name farmer plantName plantSubtype plantNameSnapshot plantSubtypeSnapshot bookingSlot numberOfPlants additionalPlants sowingPartialCover sowingCoverSources leftoverFromIncomplete deliveryDate sowingDone"
+          "orderId name farmer plantName plantSubtype plantNameSnapshot plantSubtypeSnapshot bookingSlot numberOfPlants additionalPlants remainingPlants sowingPartialCover sowingCoverSources leftoverFromIncomplete deliveryDate orderBookingDate createdAt sowingDone"
         )
         .populate("farmer", "name")
         .limit(ROW_CAP)
@@ -113,10 +114,12 @@ export const getUnsownSowBoard = async (req, res) => {
     for (const order of orders) {
       const plant = plantById.get(String(order.plantName));
       if (!plant) continue;
+      // Dispatch remaining 0 means nothing is left to sow or send.
+      if (order.remainingPlants != null && Number(order.remainingPlants) <= 0) continue;
       const subtype = plant.subtypes.get(String(order.plantSubtype));
       const booked = orderPlantTotal(order);
       const covered = orderAlreadyCovered(order);
-      // Sources across slots = truth. Do NOT use dispatch remainingPlants.
+      // Cover sources decide how many plants still need sowing.
       const remaining = orderPlantRemaining(order);
       const leftover =
         leftoverIds.has(String(order._id)) || Boolean(order.leftoverFromIncomplete);
@@ -149,6 +152,7 @@ export const getUnsownSowBoard = async (req, res) => {
         remainingPlants: remaining,
         status: inProgress ? "progress" : partial ? "partial" : "need",
         requestNumber: requestNumber || "",
+        bookingDate: order.orderBookingDate || order.createdAt || null,
         deliveryDate: order.deliveryDate || null,
         sowByDate,
         readyDate: sow.deliveryDay,

@@ -361,7 +361,7 @@ export function shedStockByVariety(shedPayload) {
       const entry = map.get(key);
       entry.inShed += num(batch.remaining);
       entry.readyNow += num(batch.readyRemaining);
-      const live = (batch.lines || []).filter((line) => num(line.remaining) > 0);
+      const live = (batch.lines || []).filter((line) => num(line.remaining) > 0 && !line.waste);
       const waiting = live.filter((line) => !line.ready);
       entry.batches.push({
         shed: shed.shed,

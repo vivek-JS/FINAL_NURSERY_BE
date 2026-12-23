@@ -298,7 +298,7 @@ test("shed plant variety date or qty loads one or two varieties", () => {
   assert.equal(qty.lines[0].plant, "पपई");
   assert.equal(qty.lines[0].picks[0].kind, "fifo");
   assert.equal(qty.lines[0].picks[0].qty, 1250);
-  assert.match(qty.lines[0].variety, /15-नंबर/i);
+  assert.match(qty.lines[0].variety, /Pandurang/i);
   assert.match(qty.lines[0].nameHint || qty.lines[0].variety, /regular/i);
 
   const named = parseCrateFollowMessage("विशाळगड पपई 15-नंबर Regular RB 9/10");
@@ -372,7 +372,7 @@ test("after crates: banana batch, sowing dates, ready, and Sowing", () => {
 
   const papaya = parseCrateFollowMessage("papay RB15 26/11 800");
   assert.equal(papaya.lines[0].plant, "papay");
-  assert.equal(papaya.lines[0].variety, "RB15");
+  assert.equal(papaya.lines[0].variety, "Pandurang");
   assert.equal(papaya.lines[0].picks[0].qty, 800);
 
   assert.deepEqual(parseCrateFollowMessage("Sowing"), {
@@ -521,7 +521,30 @@ test("RB मिक्स is the shed batch RB Mix, with the plants in front", ()
   }
   const papaya = parseCrateFollowMessage("papay RB15 26/11 800").lines[0];
   assert.equal(papaya.batchNumber, "");
-  assert.equal(papaya.variety, "RB15");
+  assert.equal(papaya.variety, "Pandurang");
+});
+
+test("RB 15 नंबर qty is Papaya Pandurang, not a banana batch", () => {
+  for (const text of [
+    "RB १५ नंबर 1150",
+    "RB 15 नंबर 1150",
+    "RB15 नंबर 1150",
+    "15 नंबर 1150",
+    "15-नंबर 1150",
+    "RB15 1150",
+    "RB 15 1150",
+  ]) {
+    const parsed = parseCrateFollowMessage(text);
+    assert.equal(parsed?.kind, "load", text);
+    assert.equal(parsed.lines.length, 1, text);
+    assert.match(String(parsed.lines[0].variety || ""), /Pandurang/i, text);
+    assert.equal(parsed.lines[0].batchNumber, "", text);
+    assert.equal(parsed.lines[0].picks?.[0]?.kind, "fifo", text);
+    assert.equal(parsed.lines[0].picks?.[0]?.qty, 1150, text);
+  }
+  const gh = parseCrateFollowMessage("GH15 1150");
+  assert.equal(gh?.kind, "load");
+  assert.match(String(gh.lines[0].variety || ""), /GH15/i);
 });
 
 test("pandurang Mj / MJ means Mini Jumbo sowing hint", () => {
@@ -779,3 +802,4 @@ test("sowing slips and compact excess lines are not crate loads", () => {
   );
   assert.equal(parseCrateFollowMessage("23/12/26 W-46 15000"), null);
 });
+

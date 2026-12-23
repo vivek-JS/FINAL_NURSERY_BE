@@ -1,5 +1,9 @@
 import moment from "moment";
 import { excessReadyInWindow } from "./excessCoverWindow.js";
+import {
+  filterAttendanceVillages,
+  isJunkVillageAttendanceRecord,
+} from "../services/villageAttendanceParser.service.js";
 
 const CLOSED = new Set(["CANCELLED", "REJECTED", "TEMPORARY_CANCELLED", "DISPATCHED", "COMPLETED"]);
 const ADVANCE_OK = new Set(["COLLECTED", "BANK_VERIFIED"]);
@@ -329,12 +333,14 @@ export function buildCallCenter({ outcomes = [], messages = [] } = {}) {
 
 export function buildAttendance(records) {
   return ATTENDANCE.map((section) => {
-    const rows = (records || []).filter((row) => row.section === section.section && row.status !== "rejected");
+    const rows = (records || []).filter(
+      (row) => row.section === section.section && row.status !== "rejected" && !isJunkVillageAttendanceRecord(row)
+    );
     const villages = new Map();
     let workers = 0;
     for (const row of rows) {
       workers += Number(row.totalWorkers) || 0;
-      for (const village of row.villages || []) {
+      for (const village of filterAttendanceVillages(row.villages)) {
         const name = String(village.villageName || "").trim();
         if (!name) continue;
         villages.set(name, (villages.get(name) || 0) + (Number(village.count) || 0));

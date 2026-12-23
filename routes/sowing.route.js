@@ -48,6 +48,7 @@ import {
   rejectWhatsAppPendingSowing,
   sendSowPlanWhatsApp,
   parseSowingMessageToPending,
+  sendPendingSowingFollowupWhatsApp,
 } from "../controllers/whatsappSowingPending.controller.js";
 import {
   createExcessiveSowingRequest,
@@ -305,6 +306,7 @@ router.get("/excessive/analyze-purpose/:productId", analyzeInventoryPurpose); //
 // WhatsApp integration for sowing reminders & pending slip approval
 router.post("/whatsapp/reminders", sendSowingRemindersWhatsApp); // Generate and prepare sowing reminders for WhatsApp
 router.post("/whatsapp/send-sow-plan", sendSowPlanWhatsApp);
+router.post("/whatsapp/pending-followup", sendPendingSowingFollowupWhatsApp);
 router.get("/whatsapp-pending", getWhatsAppPendingSowings);
 router.post("/whatsapp-pending/parse-message", parseSowingMessageToPending);
 router.post("/whatsapp-pending/:id/approve", approveWhatsAppPendingSowing);

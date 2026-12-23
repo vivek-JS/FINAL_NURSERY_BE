@@ -1,6 +1,7 @@
 /**
  * FIFO can-book / can-sell across date windows.
- * Later shortages lock earlier surplus (walk from the end).
+ * Later surplus first covers an earlier short.
+ * Then later shortages lock earlier surplus (walk from the end).
  * Same rules as ram-live/src/lib/canSell.ts canSellSlots.
  */
 
@@ -23,24 +24,48 @@ export function canSellSlots(windows) {
       overdue: whole(w.overdueDispatch),
       ownFree,
       short: Math.max(0, -ownFree),
+      reservedForEarlier: 0,
       reservedForLater: 0,
+      coveredByLater: 0,
       canSell: Math.max(0, ownFree),
       oldPlants: whole(w.oldLagwad),
     };
   });
 
+  const earlierNeeds = [];
+  for (let i = 0; i < slots.length; i += 1) {
+    const slot = slots[i];
+    if (slot.ownFree < 0) {
+      earlierNeeds.push({ index: i, left: slot.short });
+      slot.canSell = 0;
+      continue;
+    }
+    let left = slot.ownFree;
+    while (left > 0 && earlierNeeds.length) {
+      const need = earlierNeeds[0];
+      const take = Math.min(left, need.left);
+      slots[need.index].coveredByLater += take;
+      slot.reservedForEarlier += take;
+      need.left -= take;
+      left -= take;
+      if (need.left < 1) earlierNeeds.shift();
+    }
+    slot.canSell = left;
+  }
+
   let carry = 0;
   for (let i = slots.length - 1; i >= 0; i -= 1) {
     const slot = slots[i];
     if (slot.ownFree < 0) {
-      carry += -slot.ownFree;
+      carry += Math.max(0, slot.short - slot.coveredByLater);
       slot.canSell = 0;
       slot.reservedForLater = 0;
       continue;
     }
-    const reserved = Math.min(slot.ownFree, carry);
+    const remaining = slot.ownFree - slot.reservedForEarlier;
+    const reserved = Math.min(remaining, carry);
     slot.reservedForLater = reserved;
-    slot.canSell = slot.ownFree - reserved;
+    slot.canSell = remaining - reserved;
     carry -= reserved;
   }
   return slots;

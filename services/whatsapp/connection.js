@@ -26,10 +26,16 @@ import {
   saveInboundCursor,
   useMongoAuthState,
 } from "./mongoAuthState.js";
+import { isHardeningGroupSubject } from "../hardeningDailyStatsParser.service.js";
+
 /** Discovered Mission 100% Booking group JID(s) — filled after connect via group list. */
 const discoveredVisitGroupJids = new Set();
 /** Discovered Booking-* / Mission groups for order + visit decrypt allowlist. */
 const discoveredBookingGroupJids = new Set();
+/** Discovered Hardening groups so daily farmer/social stats can be decrypted. */
+const discoveredHardeningGroupJids = new Set();
+
+export { isHardeningGroupSubject };
 
 /** Only this WhatsApp group is used for sales farmer-visit captions. */
 export function isMissionBookingVisitGroupSubject(subject = "") {
@@ -55,8 +61,11 @@ function allowedGroupJids() {
         process.env.WHATSAPP_LOAD_GROUP_JIDS,
         process.env.WHATSAPP_FARMER_VISIT_GROUP_JIDS,
         process.env.WHATSAPP_BOOKING_ORDER_GROUP_JIDS,
+        process.env.WHATSAPP_HARDENING_GROUP_JIDS,
+        process.env.WHATSAPP_ROPE_RETURN_GROUP_JID,
         ...discoveredVisitGroupJids,
         ...discoveredBookingGroupJids,
+        ...discoveredHardeningGroupJids,
       ]
         .join(",")
         .split(",")
@@ -72,10 +81,15 @@ async function refreshMissionVisitGroupAllowlist(socket) {
     const groups = await socket.groupFetchAllParticipating();
     const found = [];
     const bookingFound = [];
+    const hardeningFound = [];
     for (const g of Object.values(groups || {})) {
       const id = String(g.id || "").trim();
       if (!id) continue;
       const subject = g.subject || "";
+      if (isHardeningGroupSubject(subject)) {
+        discoveredHardeningGroupJids.add(id);
+        hardeningFound.push({ id, subject, size: Number(g.size ?? g.participants?.length ?? 0) });
+      }
       if (isMissionBookingVisitGroupSubject(subject)) {
         discoveredVisitGroupJids.add(id);
         discoveredBookingGroupJids.add(id);
@@ -99,6 +113,13 @@ async function refreshMissionVisitGroupAllowlist(socket) {
     if (bookingFound.length) {
       console.log(
         `📍 [WhatsApp] Booking order groups allowlisted: ${bookingFound.length} (${bookingFound
+          .map((r) => r.subject)
+          .join(", ")})`
+      );
+    }
+    if (hardeningFound.length) {
+      console.log(
+        `📍 [WhatsApp] Hardening groups allowlisted: ${hardeningFound.length} (${hardeningFound
           .map((r) => r.subject)
           .join(", ")})`
       );

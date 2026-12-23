@@ -28,6 +28,7 @@ The bot finds the open dispatch whose remaining qty matches your total.
 | `pandurang regular 123` / `pandurang reglar 123` | 123 FIFO from the Regular sowing |
 | `pandurang regular rb 123` | 123 FIFO from Regular RB |
 | `Papaya Pandurang Regular RB 60` | 60 from Regular RB, with plant named |
+| `RB १५ नंबर 1150` / `15 नंबर 1150` | 1150 Papaya Pandurang → matches a dispatch with 1150 remaining |
 | `कोंढाणा मिक्स 200` | batch + qty auto-match (shed batch) |
 
 Rules:

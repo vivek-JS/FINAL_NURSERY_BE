@@ -1,6 +1,10 @@
 import GadVillageAttendance from "../models/gadVillageAttendance.model.js";
 import Shade from "../models/shadeSchema.model.js";
-import { parseVillageAttendanceMessage } from "../services/villageAttendanceParser.service.js";
+import {
+  filterAttendanceVillages,
+  isJunkVillageAttendanceRecord,
+  parseVillageAttendanceMessage,
+} from "../services/villageAttendanceParser.service.js";
 
 /**
  * GET /api/v1/gad-village-attendance/pending
@@ -29,7 +33,7 @@ export async function parseVillageAttendanceToPending(req, res) {
     if (!parsed.villages.length) {
       return res.status(400).json({
         success: false,
-        message: "Could not find any village lines (e.g. 'नशिराबाद - 04')",
+        message: "Could not find any village attendance lines (e.g. 'नशिराबाद - 04')",
       });
     }
     const date = parsed.date || new Date().toISOString().slice(0, 10);
@@ -81,12 +85,13 @@ export async function approveVillageAttendance(req, res) {
       totalMule,
       machineLadies,
     } = req.body || {};
-    const cleanVillages = (Array.isArray(villages) ? villages : doc.villages)
-      .map((v) => ({
-        villageName: String(v?.villageName || "").trim(),
-        count: Math.max(0, Math.floor(Number(v?.count) || 0)),
-      }))
-      .filter((v) => v.villageName && Number.isFinite(Number(v.count)) && Number(v.count) >= 0);
+    const cleanVillages = filterAttendanceVillages(Array.isArray(villages) ? villages : doc.villages);
+    if (!cleanVillages.length) {
+      return res.status(400).json({
+        success: false,
+        message: "This slip has no village attendance counts to approve",
+      });
+    }
 
     const villageSum = cleanVillages.reduce((s, v) => s + v.count, 0);
     const allowedCategories = new Set(["", "gad", "mothi_mule_machine"]);
@@ -186,7 +191,9 @@ export async function getVillageAttendanceSummary(req, res) {
       match.section = req.query.section;
     }
 
-    const records = await GadVillageAttendance.find(match).sort({ date: -1, createdAt: -1 }).limit(200).lean();
+    const records = (await GadVillageAttendance.find(match).sort({ date: -1, createdAt: -1 }).limit(200).lean())
+      .filter((r) => !isJunkVillageAttendanceRecord(r))
+      .map((r) => ({ ...r, villages: filterAttendanceVillages(r.villages) }));
     const byVillageMap = new Map();
     let totalLadies = 0;
     let totalGents = 0;

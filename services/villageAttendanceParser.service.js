@@ -26,7 +26,14 @@ const TOTAL_MULE_RE =
 const GENTS_RE = /(?:^|\s)(?:मुले|gents|जेन्ट्स|बॉय|boys)\s*[-–:=.]*\s*(\d+)/i;
 const VILLAGE_LINE_RE = /^\s*(?:\d{1,2}\s*[/.):-]\s*)?([^\d\-–:=.]+?)\s*(?:[-–:=.]+\s*|\s+)(\d{1,4})\s*$/;
 const SKIP_KEY_RE =
-  /^(?:एकूण|ऐकुण|ऐकून|total|लेड[ीि][जसज़]\u093C?|ladies|मुले|gents|जेन्ट्स|स्टार्ट|स्टॉप|start|stop|आज|दिनांक|date|batch|r[123]|प्रायमरी|primary|गड|secondary|मोठ[ीी]\s*मुले|मश[ीी]न)$/i;
+  /^(?:एकूण|ऐकुण|ऐकून|total|टोटल|लेड[ीि][जसज़]\u093C?|ladies|मुले|gents|जेन्ट्स|स्टार्ट|स्टॉप|start|stop|आज|दिनांक|date|batch|r[123]|प्रायमरी|primary|गड|secondary|मोठ[ीी]\s*मुले|मश[ीी]न|हजेरी)$/i;
+/** Shed plant-stock lines such as "देवगिरी मिक्स 1704" or "प्रतापगड SB 1680". */
+const SHED_STOCK_NAME_RE = /(?:मिक्स|\bmix\b|(?:^|\s)(?:SB|RB|CB|MB|VS)(?:\s|$))/i;
+/** Social / farmer-visit stats that are not worker attendance. */
+const NON_ATTENDANCE_NAME_RE =
+  /(?:यूट्यूब|youtube|सब्सक्रिप्शन|subscription|फेसबुक|facebook|इंस्टाग्राम|instagram|इंस्टा|\binsta\b|शेतकरी)/i;
+/** Per-village worker counts stay small; plant-stock lines are hundreds or thousands. */
+const MAX_VILLAGE_WORKER_COUNT = 80;
 
 function parseDate(text) {
   const m = String(text || "").match(DATE_RE);
@@ -37,6 +44,36 @@ function parseDate(text) {
   if (yy < 100) yy += 2000;
   if (dd < 1 || dd > 31 || mm < 1 || mm > 12) return null;
   return `${yy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+}
+
+export function isAttendanceVillageName(name) {
+  const n = String(name || "").replace(/\s+/g, " ").trim();
+  if (n.length < 2) return false;
+  if (SKIP_KEY_RE.test(n)) return false;
+  if (MOTHI_MULE_HEADER_RE.test(n)) return false;
+  if (SHED_STOCK_NAME_RE.test(n)) return false;
+  if (NON_ATTENDANCE_NAME_RE.test(n)) return false;
+  return true;
+}
+
+export function isAttendanceVillageCount(count) {
+  const n = Number(count);
+  return Number.isFinite(n) && n >= 0 && n <= MAX_VILLAGE_WORKER_COUNT;
+}
+
+export function filterAttendanceVillages(villages) {
+  return (Array.isArray(villages) ? villages : [])
+    .map((v) => ({
+      villageName: String(v?.villageName || "").replace(/\s+/g, " ").trim(),
+      count: Math.max(0, Math.floor(Number(v?.count) || 0)),
+    }))
+    .filter((v) => isAttendanceVillageName(v.villageName) && isAttendanceVillageCount(v.count));
+}
+
+export function isJunkVillageAttendanceRecord(record) {
+  const raw = Array.isArray(record?.villages) ? record.villages : [];
+  if (!raw.length) return false;
+  return filterAttendanceVillages(raw).length === 0;
 }
 
 export function parseVillageAttendanceMessage(text) {
@@ -117,7 +154,7 @@ export function parseVillageAttendanceMessage(text) {
     if (vm) {
       const name = vm[1].replace(/\s+/g, " ").trim();
       const count = parseInt(vm[2], 10) || 0;
-      if (name.length >= 2 && !SKIP_KEY_RE.test(name) && !MOTHI_MULE_HEADER_RE.test(name)) {
+      if (isAttendanceVillageName(name) && isAttendanceVillageCount(count)) {
         villages.push({ villageName: name, count });
       }
     }
@@ -164,10 +201,18 @@ export function looksLikeVillageAttendanceMessage(text) {
   if (looksLikeWorkOfMessage(raw)) return false;
   if (/\bR[123]\s*[-–:=]\s*\d+/i.test(raw)) return false;
   if (/सोईंग|सॉइंग|pkt|पाकीट|आजची\s*लागवड/i.test(raw)) return false;
+  if (NON_ATTENDANCE_NAME_RE.test(raw) && !/हजेरी|लेड[ीि][जसज़]|ladies|प्रायमरी|primary|गड/i.test(raw)) {
+    return false;
+  }
   const parsed = parseVillageAttendanceMessage(raw);
   const hasFooter =
     TOTAL_LADIES_BEFORE_RE.test(raw) ||
     TOTAL_LADIES_AFTER_RE.test(raw) ||
     GENTS_RE.test(raw);
-  return parsed.villages.length >= 2 && (hasFooter || parsed.villages.length >= 4);
+  const hasHeader =
+    PRIMARY_HEADER_RE.test(raw) ||
+    SECONDARY_HEADER_RE.test(raw) ||
+    MOTHI_MULE_HEADER_RE.test(raw) ||
+    /हजेरी|शेड\s*no/i.test(raw);
+  return parsed.villages.length >= 2 && (hasFooter || hasHeader || parsed.villages.length >= 4);
 }

@@ -222,7 +222,9 @@ function isPandurangFamily(s) {
   const n = norm(s);
   if (!n) return false;
   if (n.includes("pandurang") || n.includes("पांडुरंग") || n.includes("panduranga")) return true;
-  return PANDURANG_GH15_KEYS.has(n);
+  if (PANDURANG_GH15_KEYS.has(n)) return true;
+  // RB15 / 15 नंबर is the same papaya as Pandurang. Bare "15" stays unmatched.
+  return /^(?:rb)?15(?:नंबर|नम्बर|नं|number|no)?$/.test(n) && n !== "15";
 }
 
 function isTaiwanFamily(s) {
@@ -3400,8 +3402,9 @@ async function ensureRbMixKondhanaInward(batchId) {
   if (!po) return null;
   const existing = (po.secondaryInward || []).find(
     (si) =>
-      pollyhouseMatchesFilter(si.pollyhouse, "Kondhana") ||
-      pollyhouseMatchesFilter(si.pollyhouse, "कोंढाणा")
+      !si?.oldStock &&
+      (pollyhouseMatchesFilter(si.pollyhouse, "Kondhana") ||
+        pollyhouseMatchesFilter(si.pollyhouse, "कोंढाणा"))
   );
   if (existing) {
     if (!existing.allowNegativeStock) {
@@ -3447,7 +3450,7 @@ async function ensureRbMixKondhanaInward(batchId) {
     },
     { new: true }
   );
-  const line = (updated?.secondaryInward || []).find((si) => si.allowNegativeStock);
+  const line = (updated?.secondaryInward || []).find((si) => si.allowNegativeStock && !si.oldStock);
   return line?._id ? String(line._id) : null;
 }
 
@@ -3474,7 +3477,7 @@ async function suggestionsForPickedInwards(ids) {
   for (const po of pos) {
     const batch = batchMap.get(String(po.batchId));
     for (const si of po.secondaryInward || []) {
-      if (!si || !wanted.has(String(si._id))) continue;
+      if (!si || si.oldStock || !wanted.has(String(si._id))) continue;
       const negative = Boolean(si.allowNegativeStock);
       const raw = Math.trunc(Number(si.availableQuantity) || 0);
       if (!negative && raw < 1) continue;

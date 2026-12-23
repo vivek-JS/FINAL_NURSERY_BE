@@ -7,6 +7,7 @@ import PlantOutward from "../models/plantOutward.model.js";
 import DispatchBatch from "../models/dispatchBatch.model.js";
 import { DISPATCH_DUE_STATUSES } from "../utility/dispatchLagwadBuckets.js";
 import { createShortTtlCache } from "../utility/shortTtlCache.js";
+import { isWasteStock } from "../utility/wasteStock.js";
 
 const ORDER_SELECT =
   "-_id orderStatus numberOfPlants additionalPlants remainingPlants deliveryDate plantSubtype quotaSource vehicleLoaded vehicleLoadedQuantity sowingDone sowingCoverSources.plants sowingPartialCover.plants";
@@ -63,7 +64,13 @@ export function loadOpenLagwadLines() {
     const rows = await PlantOutward.aggregate([
       { $match: { "secondaryInward.availableQuantity": { $gt: 0 } } },
       { $unwind: "$secondaryInward" },
-      { $match: { "secondaryInward.availableQuantity": { $gt: 0 }, "secondaryInward.linkedBookingSlotId": { $ne: null } } },
+      {
+        $match: {
+          "secondaryInward.availableQuantity": { $gt: 0 },
+          "secondaryInward.linkedBookingSlotId": { $ne: null },
+          "secondaryInward.oldStock": { $ne: true },
+        },
+      },
       {
         $project: {
           _id: 0,
@@ -72,16 +79,19 @@ export function loadOpenLagwadLines() {
           availableQuantity: "$secondaryInward.availableQuantity",
           expectedReadyDate: "$secondaryInward.expectedReadyDate",
           inwardDate: "$secondaryInward.secondaryInwardDate",
+          label: "$secondaryInward.label",
+          remarks: "$secondaryInward.remarks",
         },
       },
     ]);
-    const missing = [...new Set(rows.filter((r) => !r.expectedReadyDate && r.inwardDate).map((r) => String(r.batchId)))];
+    const live = rows.filter((r) => !isWasteStock(r));
+    const missing = [...new Set(live.filter((r) => !r.expectedReadyDate && r.inwardDate).map((r) => String(r.batchId)))];
     const readyDays = new Map();
     if (missing.length) {
       const batches = await DispatchBatch.find({ _id: { $in: missing.map(oid) } }).select("secondaryPlantReadyDays").lean();
       for (const b of batches) readyDays.set(String(b._id), Number(b.secondaryPlantReadyDays) || 0);
     }
-    return rows.map((r) => ({
+    return live.map((r) => ({
       slotId: String(r.slotId),
       availableQuantity: r.availableQuantity,
       inwardDate: r.inwardDate || null,
@@ -103,6 +113,7 @@ export async function loadSlotLagwadLines(slotIds) {
       $match: {
         "secondaryInward.availableQuantity": { $gt: 0 },
         "secondaryInward.linkedBookingSlotId": { $in: ids },
+        "secondaryInward.oldStock": { $ne: true },
       },
     },
     {
@@ -113,15 +124,18 @@ export async function loadSlotLagwadLines(slotIds) {
         expectedReadyDate: "$secondaryInward.expectedReadyDate",
         inwardDate: "$secondaryInward.secondaryInwardDate",
         shed: "$secondaryInward.pollyhouse",
+        label: "$secondaryInward.label",
+        remarks: "$secondaryInward.remarks",
       },
     },
   ]);
-  const batchIds = [...new Set(rows.map((r) => String(r.batchId || "")).filter((id) => mongoose.isValidObjectId(id)))];
+  const liveRows = rows.filter((r) => !isWasteStock(r));
+  const batchIds = [...new Set(liveRows.map((r) => String(r.batchId || "")).filter((id) => mongoose.isValidObjectId(id)))];
   const batches = batchIds.length
     ? await DispatchBatch.find({ _id: { $in: batchIds.map(oid) } }).select("batchNumber secondaryPlantReadyDays").lean()
     : [];
   const byId = new Map(batches.map((b) => [String(b._id), b]));
-  return rows.map((r) => {
+  return liveRows.map((r) => {
     const batch = byId.get(String(r.batchId));
     return {
       availableQuantity: r.availableQuantity,
@@ -131,6 +145,8 @@ export async function loadSlotLagwadLines(slotIds) {
         (r.inwardDate ? moment(r.inwardDate).add(Number(batch?.secondaryPlantReadyDays) || 0, "days").toDate() : null),
       batchNumber: batch?.batchNumber || "",
       shed: r.shed || "",
+      label: String(r.label || "").trim(),
+      remarks: String(r.remarks || "").trim(),
     };
   });
 }

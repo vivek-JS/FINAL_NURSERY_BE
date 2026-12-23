@@ -41,6 +41,7 @@ const allowedParams = [
   "deliveryDate", // GET /sowing/excess-batches
   "need", // GET /sowing/excess-batches
   "windowDays", // GET /sowing/excess-batches
+  "split", // GET /sowing/dispatch-schedule — days | date
   "pastWindowDays", // GET /sowing/excess-batches — days before delivery to look back
   "releaseOrderId", // GET /sowing/excess-batches — delivery change: count this order's own sowing as free
   "group", // GET /sowing/capacity-sheet/board — N-day column groups
@@ -254,6 +255,7 @@ const allowedParams = [
   // Daily notes list filters; capacity sheet uses from/to, or all=1 for no date range
   "from",
   "to",
+  "includeOverdue", // GET /sowing/dispatch-lagwad/slot — first can-sell window rolls in past-due
   "till", // GET /sowing/capacity-sheet/safe-zone — orders and sowings up to this day
   "all",
   // Money ledger (GET /inventory/money-ledger/parties*)
@@ -307,6 +309,7 @@ allowedQueryKeys.add("all"); // sow-ready entries
 allowedQueryKeys.add("stock"); // GET /sowing/sow-batch-stock
 allowedQueryKeys.add("ready");
 allowedQueryKeys.add("shed");
+allowedQueryKeys.add("includeOverdue"); // GET /sowing/dispatch-lagwad/slot — first window past-due roll-in
 
 const parameterWhiteListing = (req, res, next) => {
   // First: lab / plant outward — never apply global query whitelist (batchId, upcomingDays, …)

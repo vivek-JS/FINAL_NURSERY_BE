@@ -32,6 +32,18 @@ test("canSellSlots locks earlier surplus for later short", () => {
   assert.equal(slots[1].short, 5000);
 });
 
+test("canSellSlots covers an earlier short from the next surplus", () => {
+  const slots = canSellSlots([
+    { key: "a", from: "2026-12-21", to: "2026-12-30", lagwad: 188919, dispatch: 342432 },
+    { key: "b", from: "2026-12-31", to: "2027-01-09", lagwad: 317774, dispatch: 79050 },
+  ]);
+  assert.equal(slots[0].short, 153513);
+  assert.equal(slots[0].coveredByLater, 153513);
+  assert.equal(slots[0].canSell, 0);
+  assert.equal(slots[1].reservedForEarlier, 153513);
+  assert.equal(slots[1].canSell, 85211);
+});
+
 test("windowsFromBoardRow orders past → now → future", () => {
   const windows = windowsFromBoardRow(
     {

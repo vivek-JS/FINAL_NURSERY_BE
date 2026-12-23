@@ -1119,4 +1119,13 @@ server.use(errorHandler);
   }
 })();
 
+(async () => {
+  try {
+    const { initPendingSowingFollowupCron } = await import("./jobs/pendingSowingFollowupCron.js");
+    initPendingSowingFollowupCron();
+  } catch (e) {
+    console.error("[PendingSowingFollowup] Failed to init cron:", e?.message || e);
+  }
+})();
+
 export default server;

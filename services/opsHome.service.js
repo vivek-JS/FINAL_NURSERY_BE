@@ -28,6 +28,8 @@ import { askOpsHomeOpenRouter, buildOpsHomeBrief, mergeOpsHomeAlerts } from "../
 import { readOpsHomeIntel, saveOpsHomeIntel } from "../utility/opsHomeIntelCache.js";
 import { getFarmerVisitBoard } from "./farmerVisitSummary.service.js";
 import { getSalesCommitmentBoard } from "./salesCommitmentWhatsapp.service.js";
+import { getHardeningDailyStats } from "./whatsappHardeningDailyStatsInbound.service.js";
+import { emptyHardeningDailyStats } from "./hardeningDailyStatsParser.service.js";
 
 const ORDER_FIELDS = [
   "orderId",
@@ -574,6 +576,12 @@ export async function fetchOpsHome({ startDate, endDate, today = getIstTodayYmd(
       salesCommitments: await getSalesCommitmentBoard({ commitmentDate: today }).catch((err) => {
         console.warn("[ops-home] salesCommitments:", err?.message || err);
         return { commitmentDate: today, count: 0, employees: [] };
+      }),
+      hardeningDailyStats: await getHardeningDailyStats({
+        reportDate: range.startYmd === range.endYmd ? range.endYmd : today,
+      }).catch((err) => {
+        console.warn("[ops-home] hardeningDailyStats:", err?.message || err);
+        return emptyHardeningDailyStats(range.startYmd === range.endYmd ? range.endYmd : today);
       }),
       callCenter,
       sowing: {

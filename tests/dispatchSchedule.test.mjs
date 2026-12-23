@@ -4,11 +4,16 @@ import {
   buildDispatchSchedule,
   decadeOf,
   dispatchedPlantsOn,
+  listDecades,
   listWindows,
   orderCoverLabel,
   orderDispatchDays,
+  parseScheduleSplit,
   parseScheduleWindowDays,
   scheduleCropKey,
+  scheduleGhTag,
+  scheduleSowingPlants,
+  scheduleSubtypeId,
   weekendDispatchDays,
 } from "../utility/dispatchSchedule.js";
 
@@ -54,6 +59,61 @@ test("decade edges are 10, 11, 20, 21, and month end including February", () => 
   assert.deepEqual([decadeOf("2026-12-31").from, decadeOf("2026-12-31").to], ["2026-12-21", "2026-12-31"]);
   assert.equal(decadeOf("2026-02-28").to, "2026-02-28");
   assert.equal(decadeOf("2024-02-21").to, "2024-02-29");
+});
+
+test("date split uses calendar decades from the block that contains today", () => {
+  assert.equal(parseScheduleSplit(undefined), "days");
+  assert.equal(parseScheduleSplit("date"), "date");
+  assert.equal(parseScheduleSplit("DATE"), "date");
+  assert.deepEqual(
+    listDecades("2026-12-20", "2027-01-10", 2026).map((row) => [row.from, row.to, row.label]),
+    [
+      ["2026-12-11", "2026-12-20", "11–20 Dec"],
+      ["2026-12-21", "2026-12-31", "21–31 Dec"],
+      ["2027-01-01", "2027-01-10", "1–10 Jan 2027"],
+    ]
+  );
+  assert.equal(listDecades("2026-02-22", "2026-02-28", 2026)[0].to, "2026-02-28");
+  assert.equal(listDecades("2024-02-22", "2024-02-29", 2024)[0].to, "2024-02-29");
+
+  const schedule = buildDispatchSchedule({
+    today: "2026-12-20",
+    split: "date",
+    crops: [
+      {
+        plantId: "papaya",
+        plantName: "Papaya",
+        sowingAllowed: true,
+        subtypes: [{ subtypeId: "taiwan", subtypeName: "Taiwan" }],
+      },
+    ],
+    orders: [
+      { plantId: "papaya", subtypeId: "taiwan", orderStatus: "ACCEPTED", numberOfPlants: 100, deliveryDate: ist("2026-12-22") },
+      { plantId: "papaya", subtypeId: "taiwan", orderStatus: "ACCEPTED", numberOfPlants: 80, deliveryDate: ist("2027-01-04") },
+    ],
+  });
+  assert.equal(schedule.split, "date");
+  assert.deepEqual(
+    schedule.crops[0].periods.slice(0, 3).map((period) => period.label),
+    ["11–20 Dec", "21–31 Dec", "1–10 Jan 2027"]
+  );
+  assert.equal(schedule.crops[0].periods[0].current, true);
+
+  const rolling = buildDispatchSchedule({
+    today: "2026-12-20",
+    windowDays: 10,
+    crops: [
+      {
+        plantId: "papaya",
+        plantName: "Papaya",
+        sowingAllowed: true,
+        subtypes: [{ subtypeId: "taiwan", subtypeName: "Taiwan" }],
+      },
+    ],
+    orders: [{ plantId: "papaya", subtypeId: "taiwan", orderStatus: "ACCEPTED", numberOfPlants: 100, deliveryDate: ist("2026-12-22") }],
+  });
+  assert.equal(rolling.split, "days");
+  assert.equal(rolling.crops[0].periods[0].label, "20–29 Dec");
 });
 
 test("window chips accept 10, 15, 20, and a typed day count", () => {
@@ -173,6 +233,91 @@ test("past ready is ready now on the current period only, and future ready stays
   );
   assert.equal(melon.days.find((day) => day.label === "9 Dec").stock[0].kind, "sowing");
   assert.ok(schedule.crops.find((crop) => crop.key === "banana").varieties.every((variety) => variety.subtypeName !== "Vasai"));
+});
+
+test("pending sowings count expected ready plants on the schedule", () => {
+  assert.equal(
+    scheduleSowingPlants({
+      readyPlantsReceived: false,
+      shedName: "Pending receive",
+      remainingPlants: 0,
+      plantsSowed: 30000,
+      bufferPlants: 0,
+    }),
+    30000
+  );
+  assert.equal(
+    scheduleSowingPlants({
+      readyPlantsReceived: true,
+      remainingPlants: 816,
+      plantsSowed: 960,
+      bufferPlants: 144,
+    }),
+    816
+  );
+});
+
+test("GH Taiwan counts as Taiwan on the dispatch schedule", () => {
+  const papaya = {
+    plantId: "papaya",
+    subtypes: [
+      { subtypeId: "taiwan", subtypeName: "Taiwan" },
+      { subtypeId: "ghtaiwan", subtypeName: "GH Taiwan" },
+      { subtypeId: "pandurang", subtypeName: "Pandurang" },
+      { subtypeId: "gh15", subtypeName: "GH15" },
+    ],
+  };
+  assert.equal(scheduleSubtypeId(papaya, "ghtaiwan"), "taiwan");
+  assert.equal(scheduleSubtypeId(papaya, "taiwan"), "taiwan");
+  assert.equal(scheduleSubtypeId(papaya, "gh15"), "gh15");
+  assert.equal(scheduleGhTag("GH Taiwan"), "GH");
+  assert.equal(scheduleGhTag("GH15"), "GH");
+  assert.equal(scheduleGhTag("Taiwan"), "");
+
+  const schedule = buildDispatchSchedule({
+    today: "2026-12-20",
+    windowDays: 10,
+    crops: [
+      {
+        plantId: "papaya",
+        plantName: "Papaya",
+        sowingAllowed: true,
+        subtypes: papaya.subtypes,
+      },
+    ],
+    orders: [
+      { plantId: "papaya", subtypeId: "taiwan", orderStatus: "ACCEPTED", numberOfPlants: 1000, deliveryDate: ist("2026-12-22") },
+      { plantId: "papaya", subtypeId: "ghtaiwan", orderStatus: "ACCEPTED", numberOfPlants: 200, deliveryDate: ist("2026-12-22") },
+      { plantId: "papaya", subtypeId: "gh15", orderStatus: "ACCEPTED", numberOfPlants: 50, deliveryDate: ist("2026-12-22") },
+    ],
+    sowings: [
+      { plantId: "papaya", subtypeId: "taiwan", plants: 400, expectedReadyDate: "2026-12-20", requestNumber: "SR-T" },
+      { plantId: "papaya", subtypeId: "ghtaiwan", plants: 300, expectedReadyDate: "2026-12-20", requestNumber: "SR-GH" },
+      { plantId: "papaya", subtypeId: "gh15", plants: 80, expectedReadyDate: "2026-12-20", requestNumber: "SR-15" },
+    ],
+  });
+
+  const crop = schedule.crops.find((row) => row.key === "papaya");
+  assert.deepEqual(
+    crop.varieties.map((variety) => variety.subtypeName),
+    ["GH15", "Taiwan"]
+  );
+  const taiwan = cell(schedule, "papaya", "20–29 Dec", "papaya|taiwan");
+  assert.equal(taiwan.delivery, 1200);
+  assert.equal(taiwan.alreadyReady, 700);
+  assert.equal(taiwan.position, 700 - 1200);
+  assert.deepEqual(
+    taiwan.readyStock.map((row) => [row.title, row.ghTag]).sort(),
+    [
+      ["SR-GH", "GH"],
+      ["SR-T", ""],
+    ]
+  );
+  assert.equal(taiwan.days.find((day) => day.label === "22 Dec").orders.find((order) => order.plants === 200).ghTag, "GH");
+  const gh15 = cell(schedule, "papaya", "20–29 Dec", "papaya|gh15");
+  assert.equal(gh15.delivery, 50);
+  assert.equal(gh15.alreadyReady, 80);
+  assert.equal(gh15.readyStock[0].ghTag, "GH");
 });
 
 test("Friday and Saturday are the latest weekend, and cover follows sowing", () => {

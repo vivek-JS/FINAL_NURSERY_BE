@@ -47,6 +47,7 @@ export async function handleVillageAttendanceInboundMessage(msg) {
   markSeen(msgId);
 
   const parsed = parseVillageAttendanceMessage(text);
+  if (!parsed.villages.length) return { handled: false, reason: "not_attendance" };
   const date = parsed.date || new Date().toISOString().slice(0, 10);
 
   const category = parsed.category || "";

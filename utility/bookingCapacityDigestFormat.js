@@ -107,12 +107,16 @@ export function buildBookingCapacityVarieties(boardRows = [], todayYmd) {
 function formatSlotLine(slot) {
   const range = formatRangeLabel(slot.from, slot.to);
   if (slot.canSell > 0) {
-    const hold =
-      slot.reservedForLater > 0 ? ` (hold ${fmtQty(slot.reservedForLater)} for later)` : "";
+    const holds = [];
+    if (slot.reservedForEarlier > 0) holds.push(`cover ${fmtQty(slot.reservedForEarlier)} earlier`);
+    if (slot.reservedForLater > 0) holds.push(`hold ${fmtQty(slot.reservedForLater)} for later`);
+    const hold = holds.length ? ` (${holds.join(", ")})` : "";
     return `• ${range}: can book *${fmtQty(slot.canSell)}*${hold}`;
   }
   if (slot.short > 0) {
-    return `• ${range}: short *${fmtQty(slot.short)}* — don't book`;
+    const covered =
+      slot.coveredByLater > 0 ? ` — later dates cover ${fmtQty(slot.coveredByLater)}` : " — don't book";
+    return `• ${range}: short *${fmtQty(slot.short)}*${covered}`;
   }
   if (slot.stillToGive > 0 && slot.available > 0) {
     return `• ${range}: covered (still to give ${fmtQty(slot.stillToGive)})`;

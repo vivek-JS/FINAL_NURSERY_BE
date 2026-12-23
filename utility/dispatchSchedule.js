@@ -1,6 +1,7 @@
 import moment from "moment";
 import { deliveryDateToIstMoment } from "./istSlotDate.js";
 import { lagwadBoardQty, orderDueQty } from "./dispatchLagwadBuckets.js";
+import { sellablePlantsOf } from "../services/sowBatchStock.service.js";
 
 export const SCHEDULE_MONTHS = 6;
 export const DEFAULT_WINDOW_DAYS = 10;
@@ -31,11 +32,56 @@ export function varietyKey(plantId, subtypeId) {
   return `${plantId || ""}|${subtypeId || ""}`;
 }
 
+function subtypeNameKey(name) {
+  return String(name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+}
+
+/** Pending receive sowings stay off remaining stock until Received complete. */
+export function scheduleSowingPending(entry) {
+  return entry?.readyPlantsReceived === false || /^pending/i.test(String(entry?.shedName || ""));
+}
+
+/** Received sowings count remaining plants. Pending sowings count expected ready plants. */
+export function scheduleSowingPlants(entry) {
+  if (!entry || entry.isIrrelevant) return 0;
+  if (scheduleSowingPending(entry)) return sellablePlantsOf(entry);
+  return Math.max(0, Math.floor(Number(entry.remainingPlants) || 0));
+}
+
+function subtypeNameOf(crop, subtypeId) {
+  const id = String(subtypeId || "");
+  return (crop?.subtypes || []).find((row) => String(row.subtypeId) === id)?.subtypeName || "";
+}
+
+/** GH15 and GH Taiwan are greenhouse nursery stock. */
+export function scheduleGhTag(name) {
+  const key = subtypeNameKey(name);
+  return key === "gh15" || key === "ghtaiwan" ? "GH" : "";
+}
+
+/** GH Taiwan is Taiwan from the greenhouse nursery, so the schedule counts it as Taiwan. */
+export function scheduleSubtypeId(crop, subtypeId) {
+  const id = String(subtypeId || "");
+  if (!crop || !id) return id;
+  const subtype = (crop.subtypes || []).find((row) => String(row.subtypeId) === id);
+  if (subtypeNameKey(subtype?.subtypeName) !== "ghtaiwan") return id;
+  const taiwan = (crop.subtypes || []).find((row) => subtypeNameKey(row.subtypeName) === "taiwan");
+  return taiwan ? String(taiwan.subtypeId) : id;
+}
+
 /** Whole days from 1 to 30. Missing or invalid values stay on the 10-day default. */
 export function parseScheduleWindowDays(value) {
   const days = Math.floor(Number(value));
   if (!Number.isFinite(days) || days < MIN_WINDOW_DAYS) return DEFAULT_WINDOW_DAYS;
   return Math.min(MAX_WINDOW_DAYS, days);
+}
+
+/** Date mode splits each month into 1–10, 11–20, and 21 through month end. */
+export function parseScheduleSplit(value) {
+  return String(value || "").trim().toLowerCase() === "date" ? "date" : "days";
 }
 
 function periodLabel(start, end, todayYear) {
@@ -152,6 +198,7 @@ function presentOrder(order, plants, ymd, today) {
     plants,
     pastDue: Boolean(ymd && ymd < today),
     cover: orderCoverLabel(order),
+    ghTag: order.ghTag || "",
   };
 }
 
@@ -225,6 +272,7 @@ function presentStock(entry) {
     readyDate: entry.readyDate || "",
     shed: entry.shed || "",
     plants: entry.plants,
+    ghTag: entry.ghTag || "",
   };
 }
 
@@ -273,12 +321,14 @@ export function buildDispatchSchedule({
   liveCountByPlant,
   months = SCHEDULE_MONTHS,
   windowDays = DEFAULT_WINDOW_DAYS,
+  split = "days",
 }) {
   const bounds = scheduleBounds(today, months);
-  if (!bounds) return { today: "", from: "", to: "", windowDays: parseScheduleWindowDays(windowDays), crops: [] };
+  const mode = parseScheduleSplit(split);
+  if (!bounds) return { today: "", from: "", to: "", windowDays: parseScheduleWindowDays(windowDays), split: mode, crops: [] };
   const size = parseScheduleWindowDays(windowDays);
   const todayYear = Number(bounds.today.slice(0, 4));
-  const periods = listWindows(bounds.from, bounds.to, size, todayYear);
+  const periods = mode === "date" ? listDecades(bounds.from, bounds.to, todayYear) : listWindows(bounds.from, bounds.to, size, todayYear);
   const current = periods[0] || null;
   const cells = new Map();
   const daysByVariety = new Map();
@@ -336,13 +386,19 @@ export function buildDispatchSchedule({
 
   for (const order of orders || []) {
     const qty = SCHEDULE_DUE_SET.has(order.orderStatus) ? orderDueQty(order) : 0;
-    const subtypeId = String(order.subtypeId || order.plantSubtype || "");
+    const rawSubtypeId = String(order.subtypeId || order.plantSubtype || "");
+    const subtypeId = scheduleSubtypeId(cropOf(order.plantId), rawSubtypeId);
     if (!qty || !order.plantId || !subtypeId) continue;
     ensureSubtype(order.plantId, subtypeId);
     const key = varietyKey(order.plantId, subtypeId);
     const ymd = ymdOf(order.deliveryDate);
     if (!ymd || ymd > bounds.to) continue;
-    const shown = presentOrder(order, qty, ymd, bounds.today);
+    const shown = presentOrder(
+      { ...order, ghTag: scheduleGhTag(subtypeNameOf(cropOf(order.plantId), rawSubtypeId)) },
+      qty,
+      ymd,
+      bounds.today
+    );
     if (ymd < bounds.from) {
       if (!current) continue;
       const cell = cellFor(current.key, key);
@@ -364,10 +420,13 @@ export function buildDispatchSchedule({
   }
 
   function placeStock(plantId, subtypeId, ymd, qty, entry) {
+    const rawSubtypeId = String(subtypeId || "");
+    const ghTag = scheduleGhTag(subtypeNameOf(cropOf(plantId), rawSubtypeId));
+    subtypeId = scheduleSubtypeId(cropOf(plantId), rawSubtypeId);
     if (!qty || !plantId || !subtypeId) return;
     ensureSubtype(plantId, subtypeId);
     const key = varietyKey(plantId, subtypeId);
-    const stock = presentStock({ ...entry, plants: qty, readyDate: ymd || bounds.today });
+    const stock = presentStock({ ...entry, plants: qty, readyDate: ymd || bounds.today, ghTag });
     if (!ymd || ymd <= bounds.today) {
       if (!current) return;
       cellFor(current.key, key).alreadyReady += qty;
@@ -501,7 +560,7 @@ export function buildDispatchSchedule({
     });
   }
 
-  return { today: bounds.today, from: bounds.from, to: bounds.to, windowDays: size, crops: payload };
+  return { today: bounds.today, from: bounds.from, to: bounds.to, windowDays: size, split: mode, crops: payload };
 }
 
 export const WEEKEND_DISPATCH_STATUSES = ["DISPATCHED", "COMPLETED", "PARTIALLY_COMPLETED"];
