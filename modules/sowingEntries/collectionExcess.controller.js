@@ -60,8 +60,9 @@ export async function getCollectionExcess(req, res) {
   }
   const releaseId = oid(req.query.releaseOrderId);
   const plantCap = await excessWindowCapForPlant(plantId);
-  const requested = Math.max(0, Math.floor(Number(req.query.windowDays) || 3));
-  const pastRequested = Math.max(0, Math.floor(Number(req.query.pastWindowDays) || 12));
+  const requested = Math.max(0, Math.floor(Number(req.query.windowDays) || 15));
+  const pastRequested = Math.max(0, Math.floor(Number(req.query.pastWindowDays) || 3));
+  const allSowings = ["1", "true", "yes"].includes(String(req.query.allSowings || "").trim().toLowerCase());
   const papaya = plantCap > 15;
   const ceiling = Math.max(plantCap, daysThroughNextMonthEnd(deliveryDate));
   const windowDays = Math.min(ceiling, Math.max(requested, papaya ? plantCap : 0));
@@ -97,6 +98,7 @@ export async function getCollectionExcess(req, res) {
     windowDays,
     pastWindowDays,
     releasedById,
+    allSowings,
   });
   const need = Math.max(0, Math.floor(Number(req.query.need) || 0));
   const subtype = (plant?.subtypes || []).find((row) => String(row._id) === String(subtypeId));
@@ -111,6 +113,7 @@ export async function getCollectionExcess(req, res) {
       need,
       windowDays,
       pastWindowDays,
+      allSowings,
       totalFree: data.totalFree,
       mode: data.totalFree < 1 ? "none" : need > 0 && data.totalFree >= need ? "full" : "partial",
       entries: data.entries,

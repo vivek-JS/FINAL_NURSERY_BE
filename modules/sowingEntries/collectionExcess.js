@@ -78,13 +78,14 @@ export function bookableExcess(doc) {
  * Bookable excess from sowingentries whose ready day sits in the delivery window.
  * `releasedById` adds back plants still covered by the order being moved.
  */
-export function collectionExcessRows(docs, { deliveryDate, windowDays, pastWindowDays, releasedById, today }) {
+export function collectionExcessRows(docs, { deliveryDate, windowDays, pastWindowDays, releasedById, today, allSowings = false }) {
   const deliveryIst = deliveryDateToIstMoment(deliveryDate);
   const todayIst = deliveryDateToIstMoment(today || new Date());
   const handReadyWeek = deliveryWithinHandReadyWeek(deliveryIst, todayIst);
   const win = Math.max(0, Math.floor(Number(windowDays) || 0));
   const past = Math.max(0, Math.floor(Number(pastWindowDays) || 0));
   const released = releasedById || new Map();
+  const showAll = Boolean(allSowings);
   const entries = [];
   for (const doc of docs || []) {
     if (doc?.isIrrelevant) continue;
@@ -96,8 +97,8 @@ export function collectionExcessRows(docs, { deliveryDate, windowDays, pastWindo
       ? stockOffset(doc, deliveryIst, offsetDays)
       : null;
     const includeStock = handReadyWeek && stockDays != null && stockDays <= win;
-    if (!inWindow && !includeStock) continue;
-    const shownOffset = inWindow ? offsetDays : stockDays;
+    if (!showAll && !inWindow && !includeStock) continue;
+    const shownOffset = inWindow || showAll ? offsetDays ?? stockDays ?? 0 : stockDays;
     const extra = intQty(released.get(String(doc._id)));
     const item = toSowingEntryListItem(doc);
     const freePlants = intQty(item.excessPlants) + extra;

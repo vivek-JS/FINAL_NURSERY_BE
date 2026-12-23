@@ -210,6 +210,42 @@ test("Ready and Ready pingat stay in the list when delivery is today or within a
   assert.equal(later.entries.some((row) => row.entryId === "pingat-old"), false);
 });
 
+test("show all sowings keeps a ready day outside the cover window", () => {
+  const docs = [
+    {
+      _id: "near-cover",
+      requestNumber: "SR-NEAR",
+      plantReadyDate: "04-01-2027",
+      plantsSowed: 1000,
+      noMortalityReserve: true,
+    },
+    {
+      _id: "far-cover",
+      requestNumber: "SR-FAR",
+      plantReadyDate: "26-12-2026",
+      plantsSowed: 800,
+      noMortalityReserve: true,
+    },
+  ];
+  const near = collectionExcessRows(docs, {
+    deliveryDate: "2027-01-07",
+    windowDays: 15,
+    pastWindowDays: 3,
+  });
+  assert.deepEqual(
+    near.entries.map((row) => row.requestNumber),
+    ["SR-NEAR"]
+  );
+  const all = collectionExcessRows(docs, {
+    deliveryDate: "2027-01-07",
+    windowDays: 15,
+    pastWindowDays: 3,
+    allSowings: true,
+  });
+  assert.equal(all.entries.length, 2);
+  assert.equal(all.totalFree, 1800);
+});
+
 test("released cover on this order is free again", () => {
   const released = releasedPlantsForEntry(
     { sourceBatchId: "batch-a", requestNumber: "SR-ZERO" },

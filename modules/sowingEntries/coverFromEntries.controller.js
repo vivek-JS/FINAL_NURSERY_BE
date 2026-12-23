@@ -35,8 +35,9 @@ export async function postCoverFromEntries(req, res) {
       order: order._id,
       picks: req.body?.picks,
       userId: req.user?._id,
-      windowDays: Math.max(1, Math.floor(Number(req.body?.windowDays) || 3)),
-      pastWindowDays: Math.max(0, Math.floor(Number(req.body?.pastWindowDays) || 12)),
+      windowDays: Math.max(1, Math.floor(Number(req.body?.windowDays) || 15)),
+      pastWindowDays: Math.max(0, Math.floor(Number(req.body?.pastWindowDays) || 3)),
+      allSowings: Boolean(req.body?.allSowings),
       additionalNeed: rawNeed > 0 ? rawNeed : null,
     });
     return res.json({

@@ -32,8 +32,8 @@ function fail(code, message, status = 400) {
 function coverWindow(cap, deliveryDate, windowDays, pastWindowDays) {
   const ceiling = Math.max(cap, daysThroughNextMonthEnd(deliveryDate));
   return {
-    windowDays: Math.min(ceiling, Math.max(0, int(windowDays) || 3)),
-    pastWindowDays: Math.min(cap, Math.max(0, int(pastWindowDays) || 12)),
+    windowDays: Math.min(ceiling, Math.max(0, int(windowDays) || 15)),
+    pastWindowDays: Math.min(cap, Math.max(0, int(pastWindowDays) || 3)),
   };
 }
 
@@ -51,7 +51,7 @@ async function subtypeQuery(plantId, subtypeId) {
   return { $in: ids };
 }
 
-async function rowsForOrder({ plantId, subtypeId, deliveryDate, releaseOrderId, windowDays, pastWindowDays }) {
+async function rowsForOrder({ plantId, subtypeId, deliveryDate, releaseOrderId, windowDays, pastWindowDays, allSowings = false }) {
   const subtypeMatch = await subtypeQuery(plantId, subtypeId);
   if (!subtypeMatch) return [];
   const releaseId = oid(releaseOrderId);
@@ -73,6 +73,7 @@ async function rowsForOrder({ plantId, subtypeId, deliveryDate, releaseOrderId, 
     windowDays,
     pastWindowDays,
     releasedById,
+    allSowings,
   }).entries;
 }
 
@@ -83,8 +84,9 @@ export async function validateEntryCoverPicks({
   deliveryDate,
   need,
   picks,
-  windowDays = 3,
-  pastWindowDays = 12,
+  windowDays = 15,
+  pastWindowDays = 3,
+  allSowings = false,
 }) {
   const list = normalizeEntryPicks(picks);
   if (!list.length) throw fail("NO_PICKS", "Select at least one sowing to cover the order");
@@ -100,6 +102,7 @@ export async function validateEntryCoverPicks({
     deliveryDate,
     windowDays: span.windowDays,
     pastWindowDays: span.pastWindowDays,
+    allSowings: Boolean(allSowings),
   });
   planEntryTakes(list, rows);
   return list;
@@ -179,9 +182,10 @@ export async function coverOrderFromEntries({
   order: orderInput,
   picks,
   userId,
-  windowDays = 3,
-  pastWindowDays = 12,
+  windowDays = 15,
+  pastWindowDays = 3,
   additionalNeed = null,
+  allSowings = false,
 }) {
   const orderOid = oid(orderInput?._id || orderInput);
   if (!orderOid) throw fail("ORDER_NOT_FOUND", "Order not found", 404);
@@ -207,7 +211,7 @@ export async function coverOrderFromEntries({
   }
 
   const cap = await excessWindowCapForPlant(order.plantName);
-  const span = coverWindow(cap, order.deliveryDate, Math.max(1, int(windowDays) || 3), pastWindowDays);
+  const span = coverWindow(cap, order.deliveryDate, Math.max(1, int(windowDays) || 15), pastWindowDays);
   const rows = await rowsForOrder({
     plantId: order.plantName,
     subtypeId: order.plantSubtype,
@@ -215,6 +219,7 @@ export async function coverOrderFromEntries({
     releaseOrderId: orderOid,
     windowDays: span.windowDays,
     pastWindowDays: span.pastWindowDays,
+    allSowings: Boolean(allSowings),
   });
   let matched;
   try {

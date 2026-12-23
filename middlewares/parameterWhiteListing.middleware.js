@@ -43,6 +43,7 @@ const allowedParams = [
   "windowDays", // GET /sowing/excess-batches
   "split", // GET /sowing/dispatch-schedule — days | date
   "pastWindowDays", // GET /sowing/excess-batches — days before delivery to look back
+  "allSowings", // GET /sowing/entries/excess — show every sowing with free plants
   "releaseOrderId", // GET /sowing/excess-batches — delivery change: count this order's own sowing as free
   "group", // GET /sowing/capacity-sheet/board — N-day column groups
   "year",

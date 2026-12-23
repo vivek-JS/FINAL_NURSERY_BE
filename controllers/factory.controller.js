@@ -585,13 +585,15 @@ const createOne = (Model, modelName) =>
       );
       const sowingCoverPastWindowDays = Math.max(
         0,
-        Math.floor(Number(orderData.sowingCoverPastWindowDays) || EXCESS_COVER_PAST_DAYS)
+        Math.floor(Number(orderData.sowingCoverPastWindowDays) || 3)
       );
+      const sowingCoverAllSowings = Boolean(orderData.sowingCoverAllSowings);
       const sowingCoverOffered = Math.max(0, Math.floor(Number(orderData.sowingCoverOffered) || 0));
       delete orderData.sowingCoverDecision;
       delete orderData.sowingCoverPicks;
       delete orderData.sowingCoverWindowDays;
       delete orderData.sowingCoverPastWindowDays;
+      delete orderData.sowingCoverAllSowings;
       delete orderData.sowingCoverOffered;
       delete orderData.sowingCoverSources;
       delete orderData.sowingCoverReversedAt;
@@ -681,6 +683,7 @@ const createOne = (Model, modelName) =>
               picks: entryCoverPicks,
               windowDays: sowingCoverWindowDays,
               pastWindowDays: sowingCoverPastWindowDays,
+              allSowings: sowingCoverAllSowings,
             });
           } else {
             await validateCoverPicks({
@@ -1541,6 +1544,7 @@ const createOne = (Model, modelName) =>
                 userId: req.user?._id,
                 windowDays: sowingCoverWindowDays,
                 pastWindowDays: sowingCoverPastWindowDays,
+                allSowings: sowingCoverAllSowings,
               })
             : await coverOrderFromBatches({
                 order: createdOrderDoc._id,
@@ -3520,8 +3524,9 @@ const updateOne = (Model, modelName, allowedFields) =>
           Number(req.body?.excessCoverWindowDays) || EXCESS_COVER_WINDOW_DAYS
         );
         const rawCoverPast = Math.floor(
-          Number(req.body?.excessCoverPastWindowDays) || EXCESS_COVER_PAST_DAYS
+          Number(req.body?.excessCoverPastWindowDays) || 3
         );
+        const coverAllSowings = Boolean(req.body?.excessCoverAllSowings);
         const rawCoverNeed = Math.floor(Number(req.body?.excessCoverNeed) || 0);
         try {
           const cover = entryCoverPicks.length
@@ -3532,6 +3537,7 @@ const updateOne = (Model, modelName, allowedFields) =>
                 windowDays: Math.max(1, rawCoverWindow),
                 pastWindowDays: Math.max(0, rawCoverPast),
                 additionalNeed: rawCoverNeed > 0 ? rawCoverNeed : null,
+                allSowings: coverAllSowings,
               })
             : await coverOrderFromBatches({
                 order: updatedDoc._id,
