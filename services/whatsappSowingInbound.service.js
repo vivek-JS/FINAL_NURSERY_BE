@@ -41,10 +41,13 @@ function allowedGroupJids() {
     .filter(Boolean);
 }
 
-/** Sowing slips are accepted from the sowing group and the other allowlisted groups. */
-function isAllowedSource(msg) {
+/** Sowing slips are accepted from personal chats, the sowing group, and the other allowlisted groups. */
+export function isAllowedSource(msg) {
   const ids = [msg?.chatJid, msg?.from].map((value) => String(value || "").trim()).filter(Boolean);
-  return ids.some((id) => allowedGroupJids().includes(id));
+  if (!ids.length) return false;
+  const groupId = ids.find((id) => id.endsWith("@g.us"));
+  if (groupId) return allowedGroupJids().includes(groupId);
+  return true;
 }
 
 function fmt(n) {
@@ -146,7 +149,8 @@ function buildAdminPendingSummary(sections, totalSlips) {
 export async function handleSowingSlipInboundMessage(msg) {
   const from = String(msg?.from || "");
   const skip = (reason) => {
-    if (from.endsWith("@g.us")) console.log(`[SowingInbound] skip reason=${reason} from=${from}`);
+    const chat = String(msg?.chatJid || from || "");
+    if (chat) console.log(`[SowingInbound] skip reason=${reason} from=${chat}`);
     return { handled: false, reason };
   };
   if (!isEnabled()) return skip("disabled");
@@ -193,8 +197,8 @@ export async function handleSowingSlipInboundMessage(msg) {
     const doc = await WhatsAppSowingPending.create({
       status: "pending",
       whatsappMessageId: msgId ? `${msgId}#${i}` : undefined,
-      groupJid: String(msg.from || ""),
-      senderPhone: String(msg.author || msg.participant || "").replace(/\D/g, ""),
+      groupJid: String(msg.chatJid || msg.from || ""),
+      senderPhone: String(msg.senderPhone || msg.author || msg.participant || msg.from || "").replace(/\D/g, ""),
       rawMessage: text,
       sowDate,
       shedName,

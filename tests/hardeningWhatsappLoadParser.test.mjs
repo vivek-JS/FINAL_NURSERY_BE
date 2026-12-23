@@ -770,3 +770,12 @@ test("parseStockListQuery list stock प्रचंड", () => {
   });
   assert.equal(parseStockListQuery("hello"), null);
 });
+
+test("sowing slips and compact excess lines are not crate loads", () => {
+  assert.equal(
+    parseCrateFollowMessage(`दिनाक - 23/12/26
+पपई सोविंग - 17,100 सुपरसन`),
+    null
+  );
+  assert.equal(parseCrateFollowMessage("23/12/26 W-46 15000"), null);
+});

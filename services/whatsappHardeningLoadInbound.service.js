@@ -453,6 +453,11 @@ export async function handleHardeningLoadInboundMessage(msg) {
   const text = String(msg.body || "").trim();
   // Primary lagwad/receive/dispatch slips are not vehicle loads. "Primary 9" / "Ladies 21" look like crate lines.
   if (looksLikePrimarySlip(text)) return { handled: false, reason: "primary_slip" };
+  const { looksLikeSowingSlipMessage } = await import("./sowingWhatsappSlipParser.service.js");
+  const { looksLikeSowingExcessRequestMessage } = await import("./sowingWhatsappExcessRequestParser.service.js");
+  if (looksLikeSowingSlipMessage(text) || looksLikeSowingExcessRequestMessage(text)) {
+    return { handled: false, reason: "sowing_slip" };
+  }
   const chatJid = chatKeyOf(msg);
   const isGroup = chatJid.endsWith("@g.us");
   const isReturnGroup = await isRopeReturnGroupMsg(msg);

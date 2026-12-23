@@ -1,0 +1,130 @@
+/**
+ * Compact WhatsApp excess-sowing request lines.
+ * Example: "२१/१२/२६ १५ नंबर ६०००० , विक्रम ७७ ३००००"
+ * Dashed sowing-completion slips stay on the existing pending-approval parser.
+ */
+
+import { devanagariToAsciiDigits } from "../utility/devanagariNumerals.js";
+import { looksLikeWorkOfMessage } from "./workOfWhatsappSlipParser.service.js";
+import {
+  mapPapayaVarietyLabel,
+  parseSowDate,
+  resolvePlantAndSubtype,
+} from "./sowingWhatsappSlipParser.service.js";
+
+const LEADING_DATE_RE =
+  /^\s*(?:दिनांक|दिनाक|date)?\s*[:\-–—]?\s*\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}\b/i;
+const DATE_STRIP_RE =
+  /(?:दिनांक|दिनाक|date)?\s*[:\-–—]?\s*\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}/i;
+const VARIETY_QTY_RE = /^(.+?)\s+(\d[\d,]*)\s*$/;
+const DASHED_QTY_RE = /^.+\s*[-–—]\s*\d[\d,]*\s*$/;
+const NUMBERED_ITEM_RE = /^\s*\d+\s*[).:\-]\s*\S/;
+const COMPLETION_RE =
+  /(?:सोईंग|सोइंग|सॉइंग|पेरणी|लेड[ीि][जज़]\u093C?|gents|स्टार्ट\s*(?:टाइम|टाईम)|स्ट[ॉा][ॅ]?प\s*(?:टाइम|टाईम)|पाकिट|पाकीट|\bpkt\b|आज\s*टोटल)/i;
+const KOMB_RE = /(?:^|\s)(?:komb\b|कोंब|कोम्ब)/i;
+
+function asciiText(text) {
+  return String(devanagariToAsciiDigits(String(text || "")) || "").trim();
+}
+
+function looksLikeCompletionSlip(ascii) {
+  if (COMPLETION_RE.test(ascii)) return true;
+  const lines = ascii.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.some((line) => NUMBERED_ITEM_RE.test(line))) return true;
+  if (lines.some((line) => DASHED_QTY_RE.test(line))) return true;
+  return false;
+}
+
+function parseVarietyQtyChunk(chunk) {
+  const trimmed = String(chunk || "").trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(VARIETY_QTY_RE);
+  if (!match) return null;
+  const plants = Number(String(match[2] || "").replace(/,/g, ""));
+  if (!Number.isFinite(plants) || plants <= 0) return null;
+  const mapped = mapPapayaVarietyLabel(match[1].trim());
+  if (!mapped.rawVariety) return null;
+  return {
+    rawCrop: mapped.rawCrop,
+    rawVariety: mapped.rawVariety,
+    plants,
+    rawLine: trimmed,
+  };
+}
+
+/**
+ * Fast fingerprint for compact excess-request messages.
+ * Requires a leading date and at least one "variety qty" pair.
+ */
+export function looksLikeSowingExcessRequestMessage(text) {
+  const raw = String(text || "").trim();
+  if (raw.length < 10) return false;
+  if (looksLikeWorkOfMessage(raw)) return false;
+  if (KOMB_RE.test(raw)) return false;
+  const ascii = asciiText(raw);
+  if (!LEADING_DATE_RE.test(ascii)) return false;
+  if (looksLikeCompletionSlip(ascii)) return false;
+  return Boolean(parseSowingExcessRequest(raw)?.items?.length);
+}
+
+/**
+ * Parse a compact excess-request message into sow date + variety/plant rows.
+ * Returns null when the text is not this format.
+ */
+export function parseSowingExcessRequest(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  if (looksLikeWorkOfMessage(raw) || KOMB_RE.test(raw)) return null;
+
+  const ascii = asciiText(raw);
+  if (!LEADING_DATE_RE.test(ascii) || looksLikeCompletionSlip(ascii)) return null;
+
+  const sowDate = parseSowDate(ascii);
+  if (!sowDate) return null;
+
+  const rest = ascii.replace(DATE_STRIP_RE, " ").trim();
+  if (!rest) return null;
+
+  // Keep thousand separators (60,000) from splitting variety chunks.
+  let withoutThousands = rest;
+  for (let i = 0; i < 4; i += 1) {
+    const next = withoutThousands.replace(/(\d),(\d{3})\b/g, "$1$2");
+    if (next === withoutThousands) break;
+    withoutThousands = next;
+  }
+
+  const chunks = withoutThousands
+    .split(/[,，\n]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (!chunks.length) return null;
+
+  const items = [];
+  for (const chunk of chunks) {
+    const item = parseVarietyQtyChunk(chunk);
+    if (!item) return null;
+    items.push(item);
+  }
+  if (!items.length) return null;
+  return { sowDate, items };
+}
+
+/**
+ * Parse + resolve each variety against the PlantCms catalog.
+ */
+export function parseSowingExcessRequestWithCatalog(text, catalog = []) {
+  const parsed = parseSowingExcessRequest(text);
+  if (!parsed) return null;
+  const items = parsed.items.map((item) => {
+    const { plant, subtype } = resolvePlantAndSubtype(item.rawCrop, item.rawVariety, catalog);
+    return {
+      ...item,
+      plantId: plant ? String(plant._id) : null,
+      plantName: plant?.name || item.rawCrop,
+      subtypeId: subtype ? String(subtype._id) : null,
+      subtypeName: subtype?.name || item.rawVariety,
+      plantReadyDays: Number(subtype?.plantReadyDays) || null,
+    };
+  });
+  return { ...parsed, items };
+}

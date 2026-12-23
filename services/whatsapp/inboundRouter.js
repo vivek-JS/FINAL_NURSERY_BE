@@ -99,6 +99,19 @@ async function routeInbound(raw) {
     if (bookingOrder?.handled) return;
     const farmerVisit = await handleFarmerVisitInboundMessage(msg).catch(logError("Farmer visit inbound"));
     if (farmerVisit?.handled) return;
+    try {
+      const { handleSowingExcessRequestInboundMessage } = await import(
+        "../whatsappSowingExcessRequestInbound.service.js"
+      );
+      const excessRequest = await handleSowingExcessRequestInboundMessage(msg).catch(
+        logError("Sowing excess request inbound")
+      );
+      if (excessRequest?.handled) return;
+    } catch (err) {
+      if (!/Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(err?.message || err))) {
+        logError("Sowing excess request inbound")(err);
+      }
+    }
     await handleSowingSlipInboundMessage(msg).catch(logError("Sowing slip inbound"));
     return;
   }
@@ -127,6 +140,19 @@ async function routeInbound(raw) {
   if (ghDm?.handled) return;
 
   await handleCampaignInboundMessage(msg).catch(logError("Campaign inbound"));
+  try {
+    const { handleSowingExcessRequestInboundMessage } = await import(
+      "../whatsappSowingExcessRequestInbound.service.js"
+    );
+    const excessRequest = await handleSowingExcessRequestInboundMessage(msg).catch(
+      logError("Sowing excess request inbound")
+    );
+    if (excessRequest?.handled) return;
+  } catch (err) {
+    if (!/Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(err?.message || err))) {
+      logError("Sowing excess request inbound")(err);
+    }
+  }
   const sowing = await handleSowingSlipInboundMessage(msg).catch(logError("Sowing slip inbound"));
   if (sowing?.handled) return;
   const agri = await handleAgriLoadInboundMessage(msg);
