@@ -231,7 +231,6 @@ export const getMerchantLedger = async (req, res) => {
 
     // Import models dynamically to avoid circular dependencies
     const MerchantSellOrder = (await import('../models/sellOrder.model.js')).default;
-    const AgriSalesOrder = (await import('../models/agriSalesOrder.model.js')).default;
     const Payment = (await import('../models/payment.model.js')).default || null;
 
     // Build date filter
@@ -242,21 +241,10 @@ export const getMerchantLedger = async (req, res) => {
       if (endDate) dateFilter.createdAt.$lte = new Date(endDate);
     }
 
-    // Get classic sell orders + Ram Agri B2B orders
-    const [orders, agriOrders] = await Promise.all([
-      MerchantSellOrder.find({ merchant: id, ...dateFilter })
-        .populate('items.product', 'name code category')
-        .sort({ createdAt: -1 }),
-      AgriSalesOrder.find({
-        merchant: id,
-        orderChannel: 'B2B',
-        orderStatus: { $ne: 'CANCELLED' },
-        ...dateFilter,
-      })
-        .populate('lineItems.productId', 'name code')
-        .populate('lineItems.ramAgriCropId', 'cropName')
-        .sort({ createdAt: -1 }),
-    ]);
+    const orders = await MerchantSellOrder.find({ merchant: id, ...dateFilter })
+      .populate('items.product', 'name code category')
+      .sort({ createdAt: -1 });
+    const agriOrders = [];
 
     // Get all payments from sell orders (unwind payments array)
     const ordersWithPayments = await MerchantSellOrder.find({ merchant: id, ...dateFilter })

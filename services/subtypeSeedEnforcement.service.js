@@ -1,6 +1,5 @@
 import mongoose from "mongoose";
 import Product from "../models/product.model.js";
-import RamAgriInputsProduct from "../models/ramAgriInputsProduct.model.js";
 
 /** Unassign other seed SKUs from the same plant + subtype (keep one). */
 export async function clearOtherSeedProductsOnSubtype(productId, plantId, subtypeId, userId) {
@@ -25,48 +24,17 @@ export async function clearOtherSeedProductsOnSubtype(productId, plantId, subtyp
   return { modified: result.modifiedCount || 0 };
 }
 
-/** Remove sowing map on other Agri seed varieties for this plant + subtype. */
+/** Ram Agri variety sowing maps are gone with the agri models. */
 export async function clearOtherAgriVarietiesOnPlantSubtype(
-  keepCropId,
-  keepVarietyId,
-  plantId,
-  subtypeId,
-  userId
+  _keepCropId,
+  _keepVarietyId,
+  _plantId,
+  _subtypeId,
+  _userId
 ) {
-  if (!plantId || !subtypeId) return { varietiesCleared: 0 };
-
-  const crops = await RamAgriInputsProduct.find({ productType: "seed" });
-  let varietiesCleared = 0;
-
-  for (const crop of crops) {
-    let dirty = false;
-    for (const v of crop.varieties || []) {
-      const isKeeper =
-        keepCropId &&
-        keepVarietyId &&
-        String(crop._id) === String(keepCropId) &&
-        String(v._id) === String(keepVarietyId);
-      if (isKeeper) continue;
-
-      if (
-        String(v.sowingPlantId) === String(plantId) &&
-        String(v.sowingSubtypeId) === String(subtypeId)
-      ) {
-        v.sowingPlantId = undefined;
-        v.sowingSubtypeId = undefined;
-        dirty = true;
-        varietiesCleared += 1;
-      }
-    }
-    if (dirty) {
-      crop.updatedBy = userId;
-      await crop.save({ validateBeforeSave: false });
-    }
-  }
-
-  return { varietiesCleared };
+  return { varietiesCleared: 0 };
 }
 
-export async function clearAllAgriVarietiesOnPlantSubtype(plantId, subtypeId, userId) {
-  return clearOtherAgriVarietiesOnPlantSubtype(null, null, plantId, subtypeId, userId);
+export async function clearAllAgriVarietiesOnPlantSubtype(_plantId, _subtypeId, _userId) {
+  return { varietiesCleared: 0 };
 }

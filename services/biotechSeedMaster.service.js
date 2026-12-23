@@ -1,6 +1,5 @@
 import mongoose from "mongoose";
 import Product from "../models/product.model.js";
-import RamAgriInputsProduct from "../models/ramAgriInputsProduct.model.js";
 
 async function batchCountByProduct(productIds) {
   if (!productIds?.length) return new Map();
@@ -15,27 +14,9 @@ async function batchCountByProduct(productIds) {
   return new Map(rows.map((r) => [String(r._id), Number(r.count) || 0]));
 }
 
-/** Reverse map: biotech productId → linked Agri variety. */
+/** Reverse map: biotech productId → linked Agri variety (agri models removed). */
 export async function buildAgriLinkByProductIdMap() {
-  const crops = await RamAgriInputsProduct.find({ productType: "seed" })
-    .select("cropName varieties.name varieties.linkedInventoryProductId varieties.currentStock varieties.isActive")
-    .lean();
-
-  const map = new Map();
-  for (const crop of crops) {
-    for (const v of crop.varieties || []) {
-      if (v.isActive === false) continue;
-      if (!v.linkedInventoryProductId) continue;
-      map.set(String(v.linkedInventoryProductId), {
-        cropId: crop._id,
-        cropName: crop.cropName,
-        varietyId: v._id,
-        varietyName: v.name,
-        agriStock: v.currentStock || 0,
-      });
-    }
-  }
-  return map;
+  return new Map();
 }
 
 function mapProductRow(product, linkMap, batchMap) {

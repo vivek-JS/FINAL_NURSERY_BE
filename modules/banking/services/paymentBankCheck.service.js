@@ -12,7 +12,6 @@
 
 import crypto from "crypto";
 import Order from "../../../models/order.model.js";
-import AgriSalesOrder from "../../../models/agriSalesOrder.model.js";
 import BankStatementEntry, {
   NOT_STATEMENT_VERIFIED,
 } from "../../../models/bankStatementEntry.model.js";
@@ -87,19 +86,7 @@ async function loadPayment({ source, orderMongoId, paymentId }) {
     };
   }
 
-  const order = await AgriSalesOrder.findById(orderMongoId)
-    .select("orderNumber payment customerName customerMobile")
-    .lean();
-  const p = order?.payment?.find((x) => String(x._id) === String(paymentId));
-  if (!p) return null;
-  return {
-    ...p,
-    source: "agriSales",
-    orderMongoId: String(order._id),
-    paymentId: String(p._id),
-    orderId: order.orderNumber,
-    customerName: order.customerName,
-  };
+  return null;
 }
 
 function alreadyVerified(pay) {

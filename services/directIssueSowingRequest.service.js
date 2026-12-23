@@ -5,7 +5,6 @@ import {
   loadBiotechIssueBatches,
   packetsInRequestUnit,
 } from "./sowingIssueInventory.service.js";
-import { resolveRamAgriForSeedProduct } from "./ramAgriVarietyInventoryLink.service.js";
 
 const companyPacketsOf = (request) => {
   if (
@@ -95,38 +94,6 @@ export async function buildDirectIssueBody(request) {
     : await Product.findById(productId).lean();
   const avail = await buildIssueInventoryAvailability(plantId, subtypeId, productId);
 
-  if (avail.preferredSource === "RAM_AGRI") {
-    const match = await resolveRamAgriForSeedProduct(product);
-    const cropId = String(idOf(match?.cropId) || "");
-    const varietyId = String(idOf(match?.varietyId) || "");
-    const batches = (avail.ramAgriBatches || []).filter((batch) => {
-      const crop = String(idOf(batch.ramAgriCropId) || "");
-      const variety = String(idOf(batch.ramAgriVarietyId) || "");
-      return crop === cropId && variety === varietyId;
-    });
-    const { allocations, shortfall } = allocateFifoPackets(batches, companyQty, null);
-    if (shortfall > 0.01 || !allocations.length) {
-      return { ok: false, message: shortStockMessage(companyQty) };
-    }
-    return {
-      ok: true,
-      body: {
-        purpose: "production",
-        inventorySource: "RAM_AGRI",
-        packetsFromBiotech: 0,
-        packetsFromRamAgri: companyQty,
-        batchAllocations: [],
-        ramAgriBatchAllocations: allocations.map((row) => ({
-          batchId: row.batchId,
-          quantity: row.quantity,
-          ramAgriCropId: row.ramAgriCropId,
-          ramAgriVarietyId: row.ramAgriVarietyId,
-        })),
-        expiryOrder: "fifo",
-        notes: note,
-      },
-    };
-  }
 
   const loaded = await loadBiotechIssueBatches({
     plantId,

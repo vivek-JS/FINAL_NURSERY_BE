@@ -1,11 +1,9 @@
 import LedgerLine from "../ledger/models/ledgerLine.model.js";
 import LedgerReconciliationRun from "../ledger/models/ledgerReconciliationRun.model.js";
 import FarmerPlantOrderLedgerEntry from "../../../models/farmerPlantOrderLedger.model.js";
-import RamAgriCustomerLedgerEntry from "../../../models/ramAgriCustomerLedger.model.js";
 import DealerLedgerEntry from "../../../models/dealerLedgerEntry.model.js";
 import { ACCOUNT_CODES, PARTY_TYPES } from "../domain/constants.js";
 import { roundMoney } from "../domain/roundMoney.js";
-import { getRamAgriRunningBalanceAfterMobile } from "../../../utils/ramAgriLedgerHelper.js";
 import {
   sortLedgerEntriesCanonical,
   computeOutstandingAfterChain,
@@ -92,34 +90,6 @@ export async function runShadowReconciliation({ tenantId = "default", sampleLimi
           subLedgerBalance: sub,
           delta,
           notes: "Farmer plant vs AR_FARMER",
-        });
-      }
-    }
-
-    const agriParties = await RamAgriCustomerLedgerEntry.aggregate([
-      { $group: { _id: "$customerMobile" } },
-      { $limit: sampleLimit },
-    ]);
-
-    for (const row of agriParties) {
-      const mobile = row._id;
-      if (!mobile) continue;
-      totalChecked += 1;
-      const central = await centralPartyBalance(
-        PARTY_TYPES.AGRI_CUSTOMER,
-        mobile,
-        ACCOUNT_CODES.AR_AGRI
-      );
-      const sub = await getRamAgriRunningBalanceAfterMobile(mobile);
-      const delta = roundMoney(central - sub);
-      if (Math.abs(delta) > EPS) {
-        mismatches.push({
-          partyType: "AGRI_CUSTOMER",
-          partyId: mobile,
-          centralBalance: central,
-          subLedgerBalance: sub,
-          delta,
-          notes: "Ram Agri vs AR_AGRI",
         });
       }
     }

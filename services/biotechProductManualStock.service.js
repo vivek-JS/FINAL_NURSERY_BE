@@ -3,8 +3,6 @@ import Product from '../models/product.model.js';
 import Batch from '../models/batch.model.js';
 import InventoryTransaction from '../models/inventoryTransaction.model.js';
 import { sortBatchesByExpiry } from './batchExpiryOrder.js';
-import { buildAgriLinkByProductIdMap } from './biotechSeedMaster.service.js';
-import { applyManualStockAdjustment } from './ramAgriBatchInventory.service.js';
 
 async function generateProductBatchNumber(product) {
   const code = String(product.code || product.name || 'SEED')
@@ -147,7 +145,6 @@ async function addProductStock(productId, qty, userId, { batchNumber, expiryDate
 
 /**
  * Adjust Biotech seed product stock by signed delta.
- * If product is linked to Ram Agri variety, adjust Agri lots (keeps Product in sync).
  */
 export async function applyBiotechProductManualStock(
   productId,
@@ -161,31 +158,6 @@ export async function applyBiotechProductManualStock(
   const delta = Number(quantityDelta);
   if (!Number.isFinite(delta) || delta === 0) {
     throw new Error('quantityDelta must be a non-zero number');
-  }
-
-  const linkMap = await buildAgriLinkByProductIdMap();
-  const agri = linkMap.get(String(productId));
-  if (agri?.cropId && agri?.varietyId) {
-    const product = await Product.findById(productId).select('currentStock').lean();
-    const oldStock = Number(product?.currentStock) || Number(agri.agriStock) || 0;
-    const newStock = Math.max(0, oldStock + delta);
-    const batches =
-      delta > 0
-        ? [
-            {
-              batchNumber: options.batchNumber,
-              expiryDate: options.expiryDate,
-              quantity: delta,
-            },
-          ]
-        : [];
-    return applyManualStockAdjustment(
-      agri.cropId,
-      agri.varietyId,
-      newStock,
-      userId,
-      { batches }
-    );
   }
 
   if (delta > 0) {

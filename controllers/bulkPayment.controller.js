@@ -4,17 +4,14 @@ import generateResponse from "../utility/responseFormat.js";
 import mongoose from "mongoose";
 import BulkPayment from "../models/bulkPayment.model.js";
 import Order from "../models/order.model.js";
-import AgriSalesOrder from "../models/agriSalesOrder.model.js";
 import DealerWallet from "../models/dealerWallet.js";
 import User from "../models/user.model.js";
-import { createCustomerLedgerEntry } from "../utils/ramAgriLedgerHelper.js";
 import {
   ensureFarmerPlantOrderDebit,
   recordFarmerPlantLedgerPaymentTransition,
 } from "../utils/farmerPlantOrderLedgerHelper.js";
 import {
   schedulePlantOrderPaymentWhatsApp,
-  scheduleAgriOrderPaymentWhatsApp,
 } from "../services/orderPaymentWhatsapp.service.js";
 import { sanitizePaymentArrayForOrder } from "../utils/paymentTiming.js";
 
@@ -53,7 +50,7 @@ export const createBulkPayment = catchAsync(async (req, res, next) => {
   const normalizedAllocations = allocations.map((a) => ({
     orderId: new mongoose.Types.ObjectId(a.orderId),
     amount: Number(a.amount),
-    orderType: a.orderType === "AgriSalesOrder" ? "AgriSalesOrder" : "ORDER",
+    orderType: "ORDER",
   }));
 
   const requesterId = req.user?._id || req.user?.id;
@@ -72,11 +69,7 @@ export const createBulkPayment = catchAsync(async (req, res, next) => {
         }
       }
     } else {
-      if (isDealer) {
-        return next(new AppError("Dealers cannot use bulk payment for Ram Agri orders", 403));
-      }
-      const order = await AgriSalesOrder.findById(alloc.orderId).select("_id");
-      if (!order) return next(new AppError(`AgriSalesOrder not found: ${alloc.orderId}`, 400));
+      return next(new AppError("Bulk payment only supports plant orders", 400));
     }
   }
 
@@ -192,32 +185,24 @@ export const getBulkPayments = catchAsync(async (req, res, next) => {
     ]),
   ]);
 
-  const orderIdsByType = { ORDER: [], AgriSalesOrder: [] };
+  const orderIds = [];
   list.forEach((bp) => {
     (bp.allocations || []).forEach((a) => {
-      if (a.orderType === "AgriSalesOrder") orderIdsByType.AgriSalesOrder.push(a.orderId);
-      else orderIdsByType.ORDER.push(a.orderId);
+      if (a.orderId) orderIds.push(a.orderId);
     });
   });
 
-  const [plantOrders, agriOrders] = await Promise.all([
-    Order.find({ _id: { $in: orderIdsByType.ORDER } })
-      .populate("farmer", "name village mobileNumber")
-      .select("orderId farmer dealerOrder")
-      .lean(),
-    AgriSalesOrder.find({ _id: { $in: orderIdsByType.AgriSalesOrder } })
-      .select("orderNumber customerName customerMobile")
-      .lean(),
-  ]);
+  const plantOrders = await Order.find({ _id: { $in: orderIds } })
+    .populate("farmer", "name village mobileNumber")
+    .select("orderId farmer dealerOrder")
+    .lean();
 
   const plantMap = new Map(plantOrders.map((o) => [o._id.toString(), o]));
-  const agriMap = new Map(agriOrders.map((o) => [o._id.toString(), o]));
 
   const enriched = list.map((bp) => {
     const allocationsEnriched = (bp.allocations || []).map((a) => {
       const idStr = a.orderId.toString();
-      const orderType = a.orderType || "ORDER";
-      const order = orderType === "AgriSalesOrder" ? agriMap.get(idStr) : plantMap.get(idStr);
+      const order = plantMap.get(idStr);
       return {
         ...a,
         orderNumber: order?.orderId ?? order?.orderNumber ?? idStr,
@@ -288,46 +273,7 @@ export const acceptBulkPayment = catchAsync(async (req, res, next) => {
       paymentPayload.paidAmount = alloc.amount;
 
       if (alloc.orderType === "AgriSalesOrder") {
-        const agriOrder = await AgriSalesOrder.findById(alloc.orderId).session(session);
-        if (!agriOrder) throw new AppError(`AgriSalesOrder not found: ${alloc.orderId}`, 400);
-        if (!agriOrder.payment) agriOrder.payment = [];
-        agriOrder.payment.push({ ...paymentPayload });
-        agriOrder.totalPaidAmount = (agriOrder.totalPaidAmount || 0) + alloc.amount;
-        if ((agriOrder.totalPaidAmount || 0) >= (agriOrder.totalAmount || 0)) {
-          agriOrder.paymentStatus = "COMPLETED";
-        } else {
-          agriOrder.paymentStatus = "PARTIAL";
-        }
-        await agriOrder.save({ session });
-        const agriLastPayment = agriOrder.payment[agriOrder.payment.length - 1];
-        agriOrderIdsForWati.push({
-          orderId: agriOrder._id,
-          amount: alloc.amount,
-          paymentId: agriLastPayment?._id,
-          receiptPhoto: agriLastPayment?.receiptPhoto,
-        });
-
-        if (shouldLogRamAgriLedger(agriOrder)) {
-          const lastPayment = agriOrder.payment[agriOrder.payment.length - 1];
-          await createCustomerLedgerEntry(
-            {
-              customerMobile: agriOrder.customerMobile,
-              customerName: agriOrder.customerName,
-              refType: "PAYMENT",
-              refId: lastPayment._id,
-              orderId: agriOrder._id,
-              paymentId: lastPayment._id,
-              credit: alloc.amount,
-              reference: agriOrder.orderNumber,
-              category: "Payment",
-              description: `Payment via ${bulk.modeOfPayment || "N/A"} (bulk)`,
-              entryDate: bulk.paymentDate || new Date(),
-              createdBy: userId,
-              metadata: { bulkPaymentId: mainPaymentId.toString() },
-              session,
-            }
-          );
-        }
+        throw new AppError("Bulk payment only supports plant orders", 400);
       } else {
         const order = await Order.findById(alloc.orderId)
           .populate("farmer", "name village mobileNumber")
@@ -403,15 +349,6 @@ export const acceptBulkPayment = catchAsync(async (req, res, next) => {
       receiptPhoto: row.receiptPhoto,
     });
   }
-  for (const row of agriOrderIdsForWati) {
-    scheduleAgriOrderPaymentWhatsApp(row.orderId, {
-      paidAmount: row.amount,
-      modeOfPayment: bulk.modeOfPayment,
-      paymentId: row.paymentId,
-      receiptPhoto: row.receiptPhoto,
-    });
-  }
-
   const updated = await BulkPayment.findById(bulkId)
     .populate("acceptedBy", "name phoneNumber")
     .lean();

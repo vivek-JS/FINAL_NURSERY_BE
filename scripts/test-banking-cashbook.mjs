@@ -31,7 +31,6 @@ function check(name, pass, detail = "") {
 
 await mongoose.connect(`${BASE}/${DB_NAME}`);
 
-const { default: AgriSalesOrder } = await import("../models/agriSalesOrder.model.js");
 const { default: Order } = await import("../models/order.model.js");
 const { default: BulkPayment } = await import("../models/bulkPayment.model.js");
 const { default: ItarKharchEntry } = await import("../models/itarKharchEntry.model.js");
@@ -49,19 +48,19 @@ const B = new mongoose.Types.ObjectId();
 const ACCOUNTANT = new mongoose.Types.ObjectId();
 
 async function agriOrder(createdBy, payments) {
-  return AgriSalesOrder.create({
-    orderNumber: `T-${crypto.randomUUID().slice(0, 8)}`,
-    customerName: "Test Customer",
-    customerMobile: "9999999999",
-    productId: new mongoose.Types.ObjectId(),
-    productName: "Test product",
-    quantity: 1,
-    unit: "pieces",
-    rate: 100000,
-    totalAmount: 100000,
-    createdBy,
-    payment: payments.map((p) => ({ paymentDate: daysAgo(2), modeOfPayment: "Cash", ...p })),
+  const _id = new mongoose.Types.ObjectId();
+  await Order.collection.insertOne({
+    _id,
+    orderId: Math.floor(Math.random() * 1_000_000),
+    salesPerson: createdBy,
+    payment: payments.map((p) => ({
+      _id: new mongoose.Types.ObjectId(),
+      paymentDate: daysAgo(2),
+      modeOfPayment: "Cash",
+      ...p,
+    })),
   });
+  return { _id };
 }
 
 try {

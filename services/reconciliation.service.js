@@ -4,7 +4,6 @@
  */
 
 import Order from "../models/order.model.js";
-import AgriSalesOrder from "../models/agriSalesOrder.model.js";
 import { normalizeUtr, normalizeAmount } from "./iciciBankService.js";
 import { getStoredEntriesForRange } from "./iciciStatement.service.js";
 
@@ -102,9 +101,7 @@ export async function collectPendingBankReconciliationPayments(
     if (dateTo) qAgri["payment.paymentDate"].$lte = new Date(dateTo);
   }
 
-  const agriOrders = await AgriSalesOrder.find(qAgri)
-    .select("orderNumber payment customerName customerMobile")
-    .lean();
+  const agriOrders = [];
 
   for (const order of agriOrders) {
     for (const p of order.payment || []) {
@@ -208,8 +205,7 @@ export async function runReconciliation(dateFrom, dateTo, source = "all") {
           subdoc.bankVerificationStatus = "VERIFY_FAILED";
           await order.save();
         } else {
-          const order = await AgriSalesOrder.findById(pay.orderMongoId);
-          if (!order) continue;
+          continue;
           const subdoc = order.payment.id(pay.paymentId);
           if (!subdoc) continue;
           subdoc.bankReconciliationConflict = true;
@@ -260,11 +256,8 @@ export async function runReconciliation(dateFrom, dateTo, source = "all") {
           console.error("[Finance] shadow bank verify:", shadowErr?.message || shadowErr);
         }
       } else {
-        const order = await AgriSalesOrder.findById(pay.orderMongoId);
-        if (!order) {
-          errors.push({ paymentId: pay.paymentId, message: "Agri order not found" });
-          continue;
-        }
+        errors.push({ paymentId: pay.paymentId, message: "Agri order payments are no longer supported" });
+        continue;
         const subdoc = order.payment.id(pay.paymentId);
         if (!subdoc || subdoc.paymentStatus !== "PENDING") continue;
         subdoc.bankVerificationStatus = "BANK_VERIFIED";

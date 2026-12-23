@@ -6,7 +6,6 @@ import {
 } from "../services/iciciQr.service.js";
 import { checkPaymentStatus } from "../services/iciciStatus.service.js";
 import Order from "../models/order.model.js";
-import AgriSalesOrder from "../models/agriSalesOrder.model.js";
 import IciciQrTransaction from "../models/iciciQrTransaction.model.js";
 
 function matchesMerchantTranId(p, mtid) {
@@ -70,23 +69,6 @@ export async function getIciciPaymentStatus(req, res) {
       order.markModified("payment");
       await order.save();
       orderUpdated = true;
-    }
-
-    const agri = await AgriSalesOrder.findOne({
-      payment: {
-        $elemMatch: {
-          $or: [{ merchantTranId: mtid }, { qrReferenceId: mtid }],
-        },
-      },
-    });
-    if (agri) {
-      for (const p of agri.payment || []) {
-        if (!matchesMerchantTranId(p, mtid)) continue;
-        applyTxnStatusToPayment(p, result);
-      }
-      agri.markModified("payment");
-      await agri.save();
-      agriUpdated = true;
     }
 
     let auditUpdated = false;

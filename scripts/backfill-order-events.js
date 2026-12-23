@@ -11,7 +11,6 @@
 import dotenv from "dotenv";
 import mongoose from "mongoose";
 import Order from "../models/order.model.js";
-import AgriSalesOrder from "../models/agriSalesOrder.model.js";
 import OrderEvent from "../modules/orderEvents/models/orderEvent.model.js";
 import {
   ORDER_DOMAINS,
@@ -265,25 +264,7 @@ async function main() {
   }
 
   if (domain === "ALL" || domain === "AGRI") {
-    let agriCreated = 0;
-    let agriSkipped = 0;
-    const cursor = AgriSalesOrder.find(dateFilter)
-      .select("activityLog updatedAt")
-      .cursor({ batchSize });
-
-    let batch = 0;
-    for await (const lean of cursor) {
-      const { created, skipped } = await backfillAgriOrder(lean, { dryRun });
-      agriCreated += created;
-      agriSkipped += skipped;
-      batch += 1;
-      if (batch % batchSize === 0) {
-        console.log(`AGRI processed ${batch} orders…`);
-      }
-    }
-    totalCreated += agriCreated;
-    totalSkipped += agriSkipped;
-    console.log(`AGRI done. created≈${agriCreated} skipped≈${agriSkipped}`);
+    console.log("AGRI skipped — Ram Agri models removed");
   }
 
   console.log(`Finished. Total created≈${totalCreated} skipped≈${totalSkipped}`);

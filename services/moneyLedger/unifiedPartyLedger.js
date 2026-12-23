@@ -8,7 +8,6 @@ import MoneyLedgerEntry from "../../models/moneyLedgerEntry.model.js";
 import Merchant from "../../models/merchant.model.js";
 import Supplier from "../../models/supplier.model.js";
 import { roundMoney } from "./postEntry.js";
-import { listRamAgriFarmerParties, getRamAgriFarmerStatement } from "../ramAgriMoneyLedgerAr.service.js";
 import { enrichStatementProducts } from "./enrichStatementProducts.js";
 import { ledgerEntrySortTime } from "../../utility/istLedgerDate.js";
 
@@ -29,9 +28,8 @@ export async function listUnifiedBookParties({
   const kind = String(partyKind || "ALL").toUpperCase();
   const lim = Math.min(200, Math.max(1, Number(limit) || 100));
 
-  // Farmers only exist on Ram Agri customer collection
   if (b === "RAM_AGRI" && (kind === "FARMER" || kind === "CUSTOMER")) {
-    return listRamAgriFarmerParties({ q, limit: lim });
+    return [];
   }
 
   const rows = await MoneyLedgerEntry.aggregate([
@@ -84,10 +82,6 @@ export async function listUnifiedBookParties({
     );
   }
 
-  if (b === "RAM_AGRI" && kind === "ALL") {
-    const farmers = await listRamAgriFarmerParties({ q, limit: lim });
-    parties = [...parties, ...farmers].sort((a, b2) => Math.abs(b2.balance) - Math.abs(a.balance));
-  }
 
   return parties.slice(0, lim);
 }
@@ -112,7 +106,7 @@ export async function getUnifiedBookPartyStatement(
 
   const pt = String(partyType || "").toUpperCase();
   if (b === "RAM_AGRI" && (pt === "CUSTOMER" || pt === "FARMER")) {
-    return getRamAgriFarmerStatement(partyId, { limit });
+    return { ok: false, error: "Ram Agri farmer statements are disabled on this server", status: 404 };
   }
 
   if (!mongoose.isValidObjectId(partyId)) {

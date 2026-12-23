@@ -225,7 +225,7 @@ describe("normalizeMatchedBy — every engine rule fits the payment schema enum"
   it("the status engine writes the normalised value, not the raw rule", () => {
     const src = readSource("modules/banking/services/verificationStatusEngine.js");
     const writes = src.match(/subdoc\.bankVerificationMatchedBy = (\w+);/g) || [];
-    assert.equal(writes.length, 2, "order and agriSales branches");
+    assert.equal(writes.length, 1, "order branch");
     for (const w of writes) {
       assert.match(w, /= matchedByEnum;/);
     }
@@ -264,10 +264,10 @@ describe("verifying twice does not post a second entry", () => {
     assert.match(src, /if \(alreadyVerified\(pay\)\)[\s\S]{0,200}alreadyVerified: true/);
   });
 
-  it("the status engine refuses a payment that is not PENDING, for both sources", () => {
+  it("the status engine refuses a payment that is not PENDING", () => {
     const src = readSource("modules/banking/services/verificationStatusEngine.js");
     const guards = src.match(/paymentStatus !== "PENDING"/g) || [];
-    assert.equal(guards.length, 2, "order and agriSales each need the PENDING guard");
+    assert.equal(guards.length, 1, "order branch needs the PENDING guard");
     assert.match(src, /return \{ ok: false, error: "Payment not in PENDING state" \}/);
   });
 

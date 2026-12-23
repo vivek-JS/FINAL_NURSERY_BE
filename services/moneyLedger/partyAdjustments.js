@@ -10,7 +10,6 @@ import Merchant from "../../models/merchant.model.js";
 import Supplier from "../../models/supplier.model.js";
 import MoneyLedgerEntry from "../../models/moneyLedgerEntry.model.js";
 import { postEntry, getPartyBalance, roundMoney } from "./postEntry.js";
-import { syncRamAgriMerchantAr } from "./agriSellPosts.js";
 import { syncSupplierOutstanding } from "./purchasePosts.js";
 import { resolvePartyAdjustEntryDate } from "../../utility/istLedgerDate.js";
 
@@ -166,8 +165,7 @@ export async function postPartyAdjustment({
   if (!posted?.ok) return posted;
 
   if (pt === "MERCHANT") {
-    if (b === "RAM_AGRI") await syncRamAgriMerchantAr(partyId);
-    else await syncBiotechMerchantAr(partyId);
+    if (b === "BIOTECH") await syncBiotechMerchantAr(partyId);
   } else {
     await syncSupplierOutstanding(pt, partyId);
   }

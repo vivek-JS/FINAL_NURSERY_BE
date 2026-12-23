@@ -6,7 +6,6 @@
  */
 
 import Order from "../../../models/order.model.js";
-import AgriSalesOrder from "../../../models/agriSalesOrder.model.js";
 
 /**
  * Collapse a reconciliation rule onto the payment schema's enum.
@@ -75,36 +74,7 @@ export async function transitionPaymentStatus({
         console.error("[Finance] shadow bank verify:", shadowErr?.message || shadowErr);
       }
     } else {
-      const order = await AgriSalesOrder.findById(pay.orderMongoId);
-      if (!order) return { ok: false, error: "Agri order not found" };
-      const subdoc = order.payment.id(pay.paymentId);
-      if (!subdoc || subdoc.paymentStatus !== "PENDING") {
-        return { ok: false, error: "Payment not in PENDING state" };
-      }
-      subdoc.bankVerificationStatus = "BANK_VERIFIED";
-      subdoc.bankVerificationSource = source;
-      subdoc.bankVerificationMatchedBy = matchedByEnum;
-      if (bankEntry) {
-        subdoc.bankReferenceNumber = bankEntry.referenceNumber || "";
-        subdoc.bankNarration = bankEntry.narration || "";
-        subdoc.bankAmount = bankEntry.amount;
-        subdoc.bankEntryDate = bankEntry.txnDate;
-        subdoc.bankRawResponse = bankEntry.rawResponse || bankEntry;
-      }
-      subdoc.bankReconciliationConflict = false;
-      await order.save();
-
-      try {
-        const fs = await import("../../finance/integration/financeShadow.js");
-        await fs.shadowBankPaymentVerified({
-          paymentId: pay.paymentId,
-          orderMongoId: pay.orderMongoId,
-          amount: pay.paidAmount,
-          userId: null,
-        });
-      } catch (shadowErr) {
-        console.error("[Finance] shadow bank verify agri:", shadowErr?.message || shadowErr);
-      }
+      return { ok: false, error: "Unsupported payment source" };
     }
   }
 

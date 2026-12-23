@@ -247,13 +247,6 @@ export async function getSupplierReturnableBatches(supplierId) {
     });
   }
 
-  // Ram Agri batches purchased from this party
-  const {
-    getAgriSupplierReturnableBatches,
-  } = await import("./purchaseReturnAgri.helpers.js");
-  const agriBatches = await getAgriSupplierReturnableBatches(supplierId);
-  batches.push(...agriBatches);
-
   batches.sort((a, b) => {
     const ae = a.expiryDate ? new Date(a.expiryDate).getTime() : Number.MAX_SAFE_INTEGER;
     const be = b.expiryDate ? new Date(b.expiryDate).getTime() : Number.MAX_SAFE_INTEGER;
@@ -313,11 +306,8 @@ export async function listEligibleSuppliersForReturn({ search = "", limit = 80 }
     },
   ]);
 
-  const { aggregateAgriReturnableBySupplier } = await import("./purchaseReturnAgri.helpers.js");
-  const agriAgg = await aggregateAgriReturnableBySupplier();
-
   const byParty = new Map();
-  for (const row of [...classicAgg, ...agriAgg]) {
+  for (const row of classicAgg) {
     const key = String(row._id);
     if (!byParty.has(key)) {
       byParty.set(key, { _id: row._id, returnableQty: 0, returnableBatchCount: 0 });

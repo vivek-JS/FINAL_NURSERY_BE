@@ -1,9 +1,7 @@
 import mongoose from "mongoose";
 import Product from "../models/product.model.js";
-import { upsertVarietyInventoryLink } from "./ramAgriVarietyInventoryLink.service.js";
 import {
   addBiotechSubtypeLink,
-  addRamAgriSubtypeLink,
   removeSubtypeInventoryLink,
   listSubtypeInventoryLinks,
   enrichLinkRows,
@@ -28,41 +26,7 @@ export async function assignSubtypeSeed({
   }
 
   if (source === "agri") {
-    if (!cropId || !varietyId) {
-      throw new Error("Select Ram Agri crop and variety");
-    }
-    // Keep product sync for sowing cards when plant packing product is needed.
-    const result = await upsertVarietyInventoryLink({
-      cropId,
-      varietyId,
-      plantId,
-      subtypeId,
-      productId: productId || undefined,
-      tentativePlantsPerPacket,
-      userId,
-      allowMultiLink: true,
-    });
-    const link = await addRamAgriSubtypeLink({
-      plantId,
-      subtypeId,
-      cropId,
-      varietyId,
-      userId,
-    });
-    // If upsert created/updated a Biotech SKU, also register BIOTECH link.
-    if (result?.product?._id) {
-      try {
-        await addBiotechSubtypeLink({
-          plantId,
-          subtypeId,
-          productId: result.product._id,
-          userId,
-        });
-      } catch {
-        /* already linked */
-      }
-    }
-    return { source: "agri", link, ...result };
+    throw new Error("Ram Agri Input seed links are disabled on this server");
   }
 
   if (source === "biotech") {
@@ -87,35 +51,10 @@ export async function assignSubtypeSeed({
       userId,
     });
 
-    let agri = null;
-    if (cropId && varietyId) {
-      const { linkProductToAgriVariety } = await import(
-        "./ramAgriVarietyInventoryLink.service.js"
-      );
-      agri = await linkProductToAgriVariety({
-        productId: product._id,
-        cropId,
-        varietyId,
-        tentativePlantsPerPacket,
-        userId,
-      });
-      try {
-        await addRamAgriSubtypeLink({
-          plantId,
-          subtypeId,
-          cropId,
-          varietyId,
-          userId,
-        });
-      } catch {
-        /* already linked */
-      }
-    }
-
     return {
       source: "biotech",
       link,
-      agri,
+      agri: null,
       product: product.toObject ? product.toObject() : product,
     };
   }

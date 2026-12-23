@@ -5,7 +5,6 @@
 
 import mongoose from "mongoose";
 import Order from "../../../models/order.model.js";
-import AgriSalesOrder from "../../../models/agriSalesOrder.model.js";
 import { normalizeUtr } from "../../../services/iciciBankService.js";
 import { findExistingPaymentByUtr } from "../../../services/orderPayment.service.js";
 
@@ -27,8 +26,8 @@ export async function correctPendingPaymentUtr({ source, orderMongoId, paymentId
   if (!roleAllowed(user)) {
     return fail(403, "Only an accountant or super admin can correct a UTR");
   }
-  if (!["order", "agriSales"].includes(source)) {
-    return fail(400, "source must be order or agriSales");
+  if (source !== "order") {
+    return fail(400, "source must be order");
   }
   if (!mongoose.isValidObjectId(orderMongoId) || !mongoose.isValidObjectId(paymentId)) {
     return fail(400, "Invalid payment");
@@ -39,7 +38,7 @@ export async function correctPendingPaymentUtr({ source, orderMongoId, paymentId
     return fail(400, "Enter a UTR or transaction id of 6 to 40 letters or digits");
   }
 
-  const Model = source === "order" ? Order : AgriSalesOrder;
+  const Model = Order;
   const order = await Model.findById(orderMongoId);
   if (!order) return fail(404, "Order not found");
   const payment = order.payment.id(paymentId);

@@ -2,7 +2,7 @@ import express from "express";
 import { check } from "express-validator";
 import mongoose from "mongoose";
 import checkErrors from "../middlewares/checkErrors.middleware.js";
-import { restrictRamAgriSalesManager, requirePaymentAccess } from "../middlewares/auth.middleware.js";
+import { restrictRamAgriSalesManager } from "../middlewares/auth.middleware.js";
 import path from "path";
 import { fileURLToPath } from "url";
 import fs from "fs/promises";
@@ -32,24 +32,6 @@ import {
   getInventoryDashboard,
 } from "../controllers/inventory.controller.js";
 import {
-  createCrop,
-  getAllCrops,
-  getCropById,
-  updateCrop,
-  deleteCrop,
-  addVariety,
-  updateVariety,
-  deleteVariety,
-  addRate,
-  updateRate,
-  deleteRate,
-} from "../controllers/ramAgriInputsProduct.controller.js";
-import {
-  getInventoryLink,
-  upsertInventoryLink,
-  clearAllInventoryLinks,
-} from "../controllers/ramAgriVarietyLink.controller.js";
-import {
   getBiotechSeedMaster,
   getSeedDualInventoryLinks,
   postAssignSubtypeSeed,
@@ -66,36 +48,6 @@ import {
   updateBiotechVariety,
   deleteBiotechVariety,
 } from "../controllers/ramBiotechSeedProduct.controller.js";
-import {
-  getPendingPayments as getAgriSalesPendingPayments,
-  getPendingPaymentsCount as getAgriSalesPendingPaymentsCount,
-  getOutstandingAnalysis as getAgriSalesOutstandingAnalysis,
-  getSalesAnalysis as getAgriSalesSalesAnalysis,
-  getCustomerOutstanding as getAgriSalesCustomerOutstanding,
-} from "../controllers/agriSalesOrder.controller.js";
-import { getRamAgriSalesDashboard } from "../controllers/ramAgriSalesDashboard.controller.js";
-import {
-  getRamAgriDailyClosingStock,
-  upsertRamAgriDailyClosingStock,
-} from "../controllers/ramAgriDailyClosingStock.controller.js";
-import { getRamAgriSalesRankboard } from "../controllers/ramAgriSalesRankboard.controller.js";
-import {
-  getVarietyLedger,
-  getCustomerLedger,
-  clearCustomerLedger,
-  searchRamAgriCustomersForLedgerTransfer,
-  transferRamAgriCustomerAdvance,
-  createManualRamAgriCustomerLedgerEntry,
-  getRamAgriLedgerParties,
-} from "../controllers/ramAgriLedger.controller.js";
-import { getMerchantLedger } from "../controllers/ramAgriMerchantLedger.controller.js";
-import { getRamAgriSalesTargets, upsertRamAgriSalesTarget } from "../controllers/ramAgriSalesTarget.controller.js";
-import { generateRamAgriVideoSummary } from "../controllers/ramAgriVideoSummary.controller.js";
-import {
-  getAllRamAgriBatches,
-  getRamAgriVarietyBatches,
-  getRamAgriBatchSummary,
-} from "../controllers/ramAgriBatch.controller.js";
 
 const router = express.Router();
 
@@ -279,106 +231,6 @@ router
 
 router.get("/dashboard", getInventoryDashboard);
 
-// ==================== AGRI SALES PENDING PAYMENTS ROUTE ====================
-// Dedicated endpoint for Ram Agri Sales pending payments (for accountant)
-router.get("/agri-sales-pending-payments", getAgriSalesPendingPayments);
-router.get("/agri-sales-pending-payments/count", getAgriSalesPendingPaymentsCount);
-
-// ==================== AGRI SALES OUTSTANDING ROUTES ====================
-router.get("/agri-sales-outstanding-analysis", getAgriSalesOutstandingAnalysis);
-router.get("/agri-sales-customer-outstanding", getAgriSalesCustomerOutstanding);
-
-// ==================== AGRI SALES SALES ANALYSIS ROUTES ====================
-router.get("/agri-sales-sales-analysis", getAgriSalesSalesAnalysis);
-
-// ==================== RAM AGRI INPUTS PRODUCT MASTER ROUTES ====================
-router
-  .post(
-    "/ram-agri-inputs",
-    [
-      check("cropName").notEmpty().withMessage("Crop name is required"),
-      check("varieties").optional().isArray().withMessage("Varieties must be an array"),
-      check("displayOrder")
-        .optional()
-        .isInt({ min: 0 })
-        .withMessage("displayOrder must be a non-negative integer"),
-    ],
-    checkErrors,
-    createCrop
-  )
-  .get("/ram-agri-inputs", getAllCrops);
-
-router
-  .get("/ram-agri-inputs/batches/summary", getRamAgriBatchSummary)
-  .get("/ram-agri-inputs/batches", getAllRamAgriBatches)
-  .get("/ram-agri-inputs/:cropId/varieties/:varietyId/batches", getRamAgriVarietyBatches);
-
-router
-  .get("/ram-agri-inputs/:id", getCropById)
-  .patch(
-    "/ram-agri-inputs/:id",
-    [
-      check("cropName").optional().notEmpty().withMessage("Crop name cannot be empty"),
-      check("displayOrder")
-        .optional()
-        .isInt({ min: 0 })
-        .withMessage("displayOrder must be a non-negative integer"),
-    ],
-    checkErrors,
-    updateCrop
-  )
-  .delete("/ram-agri-inputs/:id", deleteCrop)
-  .post(
-    "/ram-agri-inputs/:id/varieties",
-    [
-      check("name").notEmpty().withMessage("Variety name is required"),
-      check("displayOrder")
-        .optional()
-        .isInt({ min: 0 })
-        .withMessage("displayOrder must be a non-negative integer"),
-    ],
-    checkErrors,
-    addVariety
-  )
-  .patch(
-    "/ram-agri-inputs/:id/varieties/:varietyId",
-    [
-      check("name").optional().notEmpty().withMessage("Variety name cannot be empty"),
-      check("displayOrder")
-        .optional()
-        .isInt({ min: 0 })
-        .withMessage("displayOrder must be a non-negative integer"),
-    ],
-    checkErrors,
-    updateVariety
-  )
-  .delete("/ram-agri-inputs/:id/varieties/:varietyId", deleteVariety)
-  .get("/ram-agri-inputs/:id/varieties/:varietyId/inventory-link", getInventoryLink)
-  .patch("/ram-agri-inputs/:id/varieties/:varietyId/inventory-link", upsertInventoryLink)
-  .post("/ram-agri-inputs/inventory-links/clear-all", clearAllInventoryLinks)
-  .post(
-    "/ram-agri-inputs/:id/varieties/:varietyId/rates",
-    [
-      check("minRate").optional().isNumeric().withMessage("Min rate must be a number"),
-      check("maxRate").optional().isNumeric().withMessage("Max rate must be a number"),
-      check("rate").optional().isNumeric().withMessage("Rate must be a number"),
-      check("startDate").notEmpty().withMessage("Start date is required"),
-      check("endDate").notEmpty().withMessage("End date is required"),
-    ],
-    checkErrors,
-    addRate
-  )
-  .patch(
-    "/ram-agri-inputs/:id/varieties/:varietyId/rates/:rateId",
-    [
-      check("minRate").optional().isNumeric().withMessage("Min rate must be a number"),
-      check("maxRate").optional().isNumeric().withMessage("Max rate must be a number"),
-      check("rate").optional().isNumeric().withMessage("Rate must be a number"),
-    ],
-    checkErrors,
-    updateRate
-  )
-  .delete("/ram-agri-inputs/:id/varieties/:varietyId/rates/:rateId", deleteRate);
 
 // ==================== INVENTORY CHANGE LOG ROUTES ====================
 import {
@@ -400,7 +252,7 @@ router.post(
   [
     check("plantId").notEmpty().withMessage("plantId is required"),
     check("subtypeId").notEmpty().withMessage("subtypeId is required"),
-    check("source").isIn(["biotech", "agri"]).withMessage("source must be biotech or agri"),
+    check("source").equals("biotech").withMessage("Only biotech seed links are enabled (Ram Agri Input unwired)"),
   ],
   checkErrors,
   postAssignSubtypeSeed
@@ -433,48 +285,5 @@ router
   )
   .patch("/biotech-seed-products/:id/varieties/:varietyId", updateBiotechVariety)
   .delete("/biotech-seed-products/:id/varieties/:varietyId", deleteBiotechVariety);
-
-// ==================== RAM AGRI SALES DASHBOARD ====================
-router.get("/ram-agri-sales-dashboard", getRamAgriSalesDashboard);
-router.get("/ram-agri-daily-closing-stock", getRamAgriDailyClosingStock);
-router.post("/ram-agri-daily-closing-stock", upsertRamAgriDailyClosingStock);
-router.get("/ram-agri-sales-rankboard", getRamAgriSalesRankboard);
-router
-  .get("/ram-agri-sales-targets", getRamAgriSalesTargets)
-  .post("/ram-agri-sales-targets", upsertRamAgriSalesTarget);
-router.get("/ram-agri-video-summary", generateRamAgriVideoSummary);
-
-// ==================== RAM AGRI LEDGERS ====================
-router.get("/ram-agri-variety-ledger", getVarietyLedger);
-router.get(
-  "/ram-agri-customer-ledger/search-customers",
-  requirePaymentAccess,
-  searchRamAgriCustomersForLedgerTransfer
-);
-router.post(
-  "/ram-agri-customer-ledger/transfer-advance",
-  requirePaymentAccess,
-  transferRamAgriCustomerAdvance
-);
-router.post(
-  "/ram-agri-customer-ledger/manual-entry",
-  requirePaymentAccess,
-  createManualRamAgriCustomerLedgerEntry
-);
-router.get("/ram-agri-customer-ledger/parties", requirePaymentAccess, getRamAgriLedgerParties);
-router.get("/ram-agri-customer-ledger", getCustomerLedger);
-router.delete(
-  "/ram-agri-customer-ledger",
-  [
-    check("customerMobile")
-      .notEmpty()
-      .withMessage("Customer mobile is required")
-      .isLength({ min: 10, max: 10 })
-      .withMessage("Customer mobile must be 10 digits"),
-  ],
-  checkErrors,
-  clearCustomerLedger
-);
-router.get("/ram-agri-merchant-ledger", getMerchantLedger);
 
 export default router; 

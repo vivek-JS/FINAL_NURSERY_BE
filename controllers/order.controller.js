@@ -4536,28 +4536,7 @@ const handleQRPaymentCallback = catchAsync(async (req, res) => {
     }
     return false;
   };
-  let updated = await tryOrder();
-  if (!updated) {
-    const AgriSalesOrder = (await import("../models/agriSalesOrder.model.js")).default;
-    const agriDoc = await AgriSalesOrder.findOne(buildQuery()).select("payment");
-    if (agriDoc) {
-      for (const p of agriDoc.payment || []) {
-        if (p.paymentStatus !== "PENDING") continue;
-        if (p.qrExpiresAt && new Date(p.qrExpiresAt) < now) continue;
-        const matchRef = ref && p.qrReferenceId && String(p.qrReferenceId).trim() === ref;
-        const matchAmount = amt != null && p.paidAmount === amt;
-        if (!matchRef && !matchAmount) continue;
-        if (ref && !matchRef) continue;
-        if (amt != null && !matchAmount) continue;
-        p.bankVerificationStatus = "BANK_VERIFIED";
-        p.bankVerificationSource = "STATEMENT_API";
-        if (utr && String(utr).trim()) p.transactionId = String(utr).trim();
-        await agriDoc.save();
-        updated = true;
-        break;
-      }
-    }
-  }
+  const updated = await tryOrder();
   return res.status(200).json({ success: true, updated });
 });
 

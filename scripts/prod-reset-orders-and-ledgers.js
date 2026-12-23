@@ -2,7 +2,6 @@ import dotenv from "dotenv";
 import mongoose from "mongoose";
 
 import Order from "../models/order.model.js";
-import AgriSalesOrder from "../models/agriSalesOrder.model.js";
 import DealerOrder from "../models/dealerOrder.model.js";
 import SellOrder from "../models/sellOrder.model.js";
 import PurchaseOrder from "../models/purchaseOrder.model.js";
@@ -15,7 +14,6 @@ import PaymentActivity from "../models/paymentActivity.model.js";
 import FarmerPlantOrderLedgerEntry from "../models/farmerPlantOrderLedger.model.js";
 import DealerLedgerEntry from "../models/dealerLedgerEntry.model.js";
 import DealerPlantInventoryLedger from "../models/dealerPlantInventoryLedger.model.js";
-import RamAgriCustomerLedgerEntry from "../models/ramAgriCustomerLedger.model.js";
 import FarmerPlantOrderArchive from "../models/farmerPlantOrderArchive.model.js";
 
 import DealerBooking from "../models/dealerBooking.model.js";
@@ -201,7 +199,6 @@ const main = async () => {
 
   const deletionPlans = [
     { label: "Orders - Farmer Order", model: Order, strategy: "mongoose" },
-    { label: "Orders - Agri Sales Order", model: AgriSalesOrder, strategy: "mongoose" },
     { label: "Orders - Dealer Order", model: DealerOrder, strategy: "mongoose" },
     { label: "Orders - Sell Order", model: SellOrder, strategy: "mongoose" },
     { label: "Orders - Purchase Order", model: PurchaseOrder, strategy: "mongoose" },
@@ -226,11 +223,6 @@ const main = async () => {
     {
       label: "Ledger - DealerPlantInventoryLedger",
       model: DealerPlantInventoryLedger,
-      strategy: "native",
-    },
-    {
-      label: "Ledger - RamAgriCustomerLedgerEntry",
-      model: RamAgriCustomerLedgerEntry,
       strategy: "native",
     },
     {

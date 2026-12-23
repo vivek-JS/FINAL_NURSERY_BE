@@ -3,9 +3,7 @@
  * Keep under 700 lines — shared layout helpers + two builders.
  */
 import PDFDocument from "pdfkit";
-import AgriSalesReturnRequest from "../models/agriSalesReturnRequest.model.js";
 import PurchaseReturn from "../models/purchaseReturn.model.js";
-import Merchant from "../models/merchant.model.js";
 
 function money(n) {
   return Number(n || 0).toLocaleString("en-IN", {
@@ -152,156 +150,8 @@ function drawFooter(doc, note) {
 /**
  * Sale return credit note PDF.
  */
-export async function buildSaleReturnInvoicePdf(returnId) {
-  const docRow = await AgriSalesReturnRequest.findById(returnId)
-    .populate("dealer", "name phone")
-    .populate("requestedBy", "name")
-    .populate("reviewedBy", "name")
-    .populate("orderId", "orderNumber customerName customerMobile merchant")
-    .lean();
-  if (!docRow) {
-    return { ok: false, error: "Sell return not found", status: 404 };
-  }
-  const st = String(docRow.status || "").toUpperCase();
-  if (["REJECTED", "CANCELLED"].includes(st)) {
-    return { ok: false, error: "Cannot invoice a rejected/cancelled return", status: 400 };
-  }
-
-  let invoiceNumber = docRow.invoiceNumber;
-  if (!invoiceNumber) {
-    invoiceNumber = await nextInvoiceNumber(AgriSalesReturnRequest, "invoiceNumber", "SRI");
-    await AgriSalesReturnRequest.updateOne(
-      { _id: docRow._id },
-      { $set: { invoiceNumber, invoiceGeneratedAt: new Date() } }
-    );
-  }
-
-  let partyName =
-    docRow.dealer?.name ||
-    docRow.orderId?.customerName ||
-    (docRow.affectedOrders || []).map((o) => o.customerName).filter(Boolean)[0] ||
-    "Customer";
-
-  // Merchant batch — resolve merchant if noted on first order
-  const firstOrderMerchant = docRow.orderId?.merchant;
-  if (firstOrderMerchant) {
-    const m = await Merchant.findById(firstOrderMerchant).select("name phone").lean();
-    if (m?.name) partyName = m.name;
-  }
-
-  const accent = "#c2410c";
-  const pdf = new PDFDocument({ size: "A4", margin: 40, info: { Title: `Sale Return ${invoiceNumber}` } });
-  const done = bufferFromDoc(pdf);
-
-  drawHeader(pdf, {
-    title: "SALE RETURN INVOICE",
-    subtitle: "Ram Agri Input · Credit note",
-    accent,
-  });
-
-  pdf
-    .fillColor(accent)
-    .font("Helvetica-Bold")
-    .fontSize(11)
-    .text(invoiceNumber, 40, 86, { align: "right", width: pdf.page.width - 80 });
-
-  let y = 110;
-  y = drawMetaBox(pdf, y, [
-    ["Invoice #", invoiceNumber],
-    ["Return date", formatDate(docRow.reviewedAt || docRow.requestedAt || docRow.createdAt)],
-    ["Source", String(docRow.source || "—").replace(/_/g, " ")],
-    ["Party", partyName],
-    ["Status", st || "—"],
-    ["Reason", docRow.returnReason || "—"],
-  ]);
-
-  const lineRows = [];
-  if ((docRow.appliedBatches || []).length) {
-    for (const b of docRow.appliedBatches) {
-      lineRows.push([
-        b.productName || "Product",
-        b.batchNumber || "—",
-        String(b.quantity ?? 0),
-        "—",
-      ]);
-    }
-  } else if ((docRow.lineReturns || []).length) {
-    for (const l of docRow.lineReturns) {
-      const batches = (l.batchReturns || [])
-        .map((br) => br.batchNumber || "")
-        .filter(Boolean)
-        .join(", ");
-      lineRows.push([l.productName || "Product", batches || "—", String(l.returnQuantity ?? 0), "—"]);
-    }
-  } else if ((docRow.affectedOrders || []).length) {
-    for (const o of docRow.affectedOrders) {
-      lineRows.push([
-        o.orderNumber || "Order",
-        o.customerName || "—",
-        String(o.returnQuantity ?? 0),
-        `₹${money(o.creditAmount)}`,
-      ]);
-    }
-  }
-  if (!lineRows.length) {
-    lineRows.push(["Return lines", "—", "—", `₹${money(docRow.creditAmount)}`]);
-  }
-
-  pdf.fillColor("#0f172a").font("Helvetica-Bold").fontSize(11).text("Return lines", 40, y);
-  y += 16;
-  y = drawTable(
-    pdf,
-    y,
-    [
-      { label: "Item / Order", width: 200 },
-      { label: "Batch / Party", width: 160 },
-      { label: "Qty", width: 70, align: "right" },
-      { label: "Amount", width: 85, align: "right" },
-    ],
-    lineRows,
-    { accent }
-  );
-
-  if ((docRow.affectedOrders || []).length > 1) {
-    pdf.fillColor("#0f172a").font("Helvetica-Bold").fontSize(10).text("Affected orders", 40, y);
-    y += 14;
-    for (const o of docRow.affectedOrders) {
-      pdf
-        .fillColor("#475569")
-        .font("Helvetica")
-        .fontSize(8)
-        .text(
-          `${o.orderNumber || "—"} · ${o.customerName || "—"} · qty ${o.returnQuantity || 0} · ₹${money(
-            o.creditAmount
-          )}`,
-          40,
-          y,
-          { width: pdf.page.width - 80 }
-        );
-      y += 12;
-    }
-    y += 8;
-  }
-
-  y = drawTotals(
-    pdf,
-    y,
-    [
-      ["Credit amount", `₹ ${money(docRow.creditAmount)}`, true],
-      ["Prepared by", docRow.requestedBy?.name || docRow.dealer?.name || "—", false],
-    ],
-    accent
-  );
-
-  drawFooter(pdf, "Sale return credit note · stock restored where applicable");
-  pdf.end();
-  const buffer = await done;
-  return {
-    ok: true,
-    buffer,
-    filename: `${invoiceNumber}.pdf`,
-    invoiceNumber,
-  };
+export async function buildSaleReturnInvoicePdf(_returnId) {
+  return { ok: false, error: "Ram Agri sales returns are disabled on this server", status: 404 };
 }
 
 /**

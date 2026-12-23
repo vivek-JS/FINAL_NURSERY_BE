@@ -1,6 +1,6 @@
 /**
- * Centralized money ledger — Biotech AR/AP + Ram Agri AP,
- * plus adapter for Ram Agri customer AR.
+ * Centralized money ledger — Biotech AR/AP. RAM_AGRI book rows remain
+ * readable for historical entries; agri order/customer models are removed.
  */
 export {
   postEntry,
@@ -10,8 +10,6 @@ export {
   roundMoney,
 } from "./postEntry.js";
 
-export { postAgriCustomerEntry, normalizeAgriCustomerMobile } from "./agriAdapter.js";
-
 export {
   postPurchaseFromGrn,
   postPurchaseReturnAp,
@@ -19,19 +17,6 @@ export {
 } from "./purchasePosts.js";
 
 export { postSellOrderAr, postSellPaymentAr } from "./sellPosts.js";
-export {
-  postAgriSalesOrderAr,
-  postAgriSalesPaymentAr,
-  reverseAgriSalesPaymentAr,
-  reverseAgriSalesOrderAr,
-  syncRamAgriMerchantAr,
-} from "./agriSellPosts.js";
-export {
-  resolveAgriB2bMerchant,
-  postAgriB2bMoneyLedgerSoft,
-  retryAgriSalesOrderMoneyLedgerById,
-} from "./agriOrderMoneyLedger.helpers.js";
-export { postSellReturnAr, postAgriSalesReturnLedgers } from "../salesReturnLedger.service.js";
 
 export { addDocumentPayment, collectDocumentPayment } from "./documentPayments.js";
 

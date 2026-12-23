@@ -2,7 +2,6 @@ import mongoose from "mongoose";
 import Order from "../models/order.model.js";
 import User from "../models/user.model.js";
 import DealerWallet from "../models/dealerWallet.js";
-import AgriSalesOrder from "../models/agriSalesOrder.model.js";
 import AppError from "../utility/appError.js";
 import { normalizeUtr } from "./iciciBankService.js";
 import { applyPaymentTimingToPayment } from "../utils/paymentTiming.js";
@@ -154,7 +153,6 @@ export async function findExistingPaymentByUtr(utrRaw, { excludePaymentId, sessi
 
   for (const [Model, source, label] of [
     [Order, "order", (o) => `#${o.orderId ?? o._id}`],
-    [AgriSalesOrder, "agriSales", (o) => `#${o.orderNumber ?? o._id}`],
   ]) {
     let q = Model.find(query).select("orderId orderNumber payment").lean();
     if (session) q = q.session(session);

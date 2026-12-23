@@ -3,7 +3,6 @@
  */
 
 import Order from "../models/order.model.js";
-import AgriSalesOrder from "../models/agriSalesOrder.model.js";
 import PlantCms from "../models/plantCms.model.js";
 import {
   sendOrderPlacedWhatsApp,
@@ -335,13 +334,10 @@ export async function tryAutoSendPlantOrderPaymentWhatsApp(orderId, paymentInfo 
  * @param {string|import('mongoose').Types.ObjectId} orderId
  * @param {{ paidAmount?: number, modeOfPayment?: string }} [paymentInfo]
  */
-export async function tryAutoSendAgriOrderPaymentWhatsApp(orderId, paymentInfo = {}) {
-  // Payment WhatsApp disabled unless explicitly re-enabled.
-  if (process.env.WATI_PAYMENT_WHATSAPP_ENABLED !== "true") {
-    return { skipped: true, reason: "disabled" };
-  }
+export async function tryAutoSendAgriOrderPaymentWhatsApp(_orderId, _paymentInfo = {}) {
+  return { skipped: true, reason: "ram_agri_removed" };
   try {
-    const order = await AgriSalesOrder.findById(orderId);
+    const order = null;
     if (!order) {
       console.warn(`[WATI agri payment] Order not found: ${orderId}`);
       return { skipped: true, reason: "not_found" };

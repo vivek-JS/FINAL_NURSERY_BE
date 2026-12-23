@@ -7,32 +7,16 @@ import {
   resolvePreferredIssueSource,
 } from "../services/sowingIssueInventory.service.js";
 
-test("prefers Ram Agri only for an exact product or linked variety", () => {
+test("sowing issue stays on Biotech after Ram Agri models were removed", () => {
   assert.equal(resolvePreferredIssueSource(null), "BIOTECH");
   assert.equal(resolvePreferredIssueSource({}), "BIOTECH");
   assert.equal(
     resolvePreferredIssueSource({
       cropId: "c1",
       varietyId: "v1",
-      matchedBy: "plantSubtype",
-    }),
-    "BIOTECH"
-  );
-  assert.equal(
-    resolvePreferredIssueSource({
-      cropId: "c1",
-      varietyId: "v1",
       matchedBy: "productFields",
     }),
-    "RAM_AGRI"
-  );
-  assert.equal(
-    resolvePreferredIssueSource({
-      cropId: "c1",
-      varietyId: "v1",
-      matchedBy: "linkedProduct",
-    }),
-    "RAM_AGRI"
+    "BIOTECH"
   );
 });
 

@@ -107,14 +107,12 @@ async function routeInbound(raw) {
   const [
     { handleCampaignInboundMessage },
     { handleSowingSlipInboundMessage },
-    { handleAgriLoadInboundMessage },
     { handleHardeningLoadInboundMessage },
     { handleWebJsInboundMessage },
     { handleFolioExpenseInboundMessage },
   ] = await Promise.all([
     import("../whatsappCampaignBridge.service.js"),
     import("../whatsappSowingInbound.service.js"),
-    import("../whatsappAgriLoadInbound.service.js"),
     import("../whatsappHardeningLoadInbound.service.js"),
     import("../whatsappOrderWebInbound.js"),
     import("../folioExpenseInbound.service.js"),
@@ -137,8 +135,6 @@ async function routeInbound(raw) {
   if (excessRequest?.handled) return;
   const sowing = await handleSowingSlipInboundMessage(msg).catch(logError("Sowing slip inbound"));
   if (sowing?.handled) return;
-  const agri = await handleAgriLoadInboundMessage(msg);
-  if (agri?.handled) return;
   const { handlePrimaryWhatsappInboundMessage } = await import("../whatsappPrimaryInbound.service.js");
   const primaryDm = await handlePrimaryWhatsappInboundMessage(msg).catch(logError("Primary slip inbound"));
   if (primaryDm?.handled) return;

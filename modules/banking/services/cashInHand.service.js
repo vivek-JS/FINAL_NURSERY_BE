@@ -12,7 +12,6 @@
 
 import mongoose from "mongoose";
 import Order from "../../../models/order.model.js";
-import AgriSalesOrder from "../../../models/agriSalesOrder.model.js";
 import BulkPayment from "../../../models/bulkPayment.model.js";
 import ItarKharchEntry from "../../../models/itarKharchEntry.model.js";
 import User from "../../../models/user.model.js";
@@ -90,11 +89,8 @@ async function loadMovements({ employeeId } = {}) {
   const emp = employeeId ? toObjectId(employeeId) : null;
   if (employeeId && !emp) return { start, rows: [] };
 
-  const [plant, agri, bulk, spent, deposits] = await Promise.all([
+  const [plant, bulk, spent, deposits] = await Promise.all([
     Order.aggregate(orderCashPipeline({ start, employeeId: emp, fallbackFields: ["salesPerson"] })),
-    AgriSalesOrder.aggregate(
-      orderCashPipeline({ start, employeeId: emp, fallbackFields: ["salesPerson", "createdBy"] })
-    ),
     BulkPayment.find({
       modeOfPayment: "Cash",
       paymentDate: { $gte: start },
@@ -116,7 +112,7 @@ async function loadMovements({ employeeId } = {}) {
   ]);
 
   const rows = [];
-  for (const p of [...plant.map((r) => ({ ...r, src: "PLANT" })), ...agri.map((r) => ({ ...r, src: "AGRI" }))]) {
+  for (const p of plant.map((r) => ({ ...r, src: "PLANT" }))) {
     rows.push({
       kind: "RECEIVED",
       confirmed: RECEIVED.includes(p.status),

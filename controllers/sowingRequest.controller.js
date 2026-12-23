@@ -1310,6 +1310,13 @@ export const issueStockFromRequest = async (req, res) => {
     const needBiotech = issueSplit.packetsFromBiotech > 0.01;
     const needAgri = issueSplit.packetsFromRamAgri > 0.01;
 
+    if (needAgri) {
+      return res.status(400).json({
+        success: false,
+        message: "Issuing packets from Ram Agri Input is disabled on this server",
+      });
+    }
+
     if (needBiotech && batchAllocations.length === 0) {
       return res.status(400).json({
         success: false,
@@ -1330,7 +1337,7 @@ export const issueStockFromRequest = async (req, res) => {
 
     if (needBiotech) {
     const { RAM_AGRI_MIRROR_NOTE_REGEX } = await import(
-      '../services/ramAgriLinkedProductSync.service.js'
+      '../services/sowingIssueInventory.service.js'
     );
     const { resolveBiotechIssueProductIds } = await import(
       '../services/sowingIssueInventory.service.js'
@@ -1422,65 +1429,13 @@ export const issueStockFromRequest = async (req, res) => {
         : Math.max(0, Number(request.packetsNeeded) || 0);
     excessPackets = Math.max(0, companyIssueQty - companyNeeded);
 
-    // Ram Agri packets: create internal PO (Ram Agri → Biotech), then issue from transferred batch.
     let agriAllocations = [];
     const transferBatchAllocations = [];
     if (needAgri) {
-      const transferProduct = await Product.findById(request.productId);
-      if (!transferProduct) {
-        return res.status(404).json({
-          success: false,
-          message: 'Product not found',
-        });
-      }
-      try {
-        const { maybeCreateSowingTransferPurchaseOrder } = await import(
-          '../services/sowingRamAgriTransfer.service.js'
-        );
-        const transferResult = await maybeCreateSowingTransferPurchaseOrder({
-          product: transferProduct,
-          companyPackets: issueSplit.packetsFromRamAgri,
-          sowingRequest: request,
-          userId: req.user._id,
-          forceQty: true,
-          ramAgriBatchAllocations,
-          expiryOrder: issueExpiryOrder,
-        });
-        if (!transferResult || transferResult.skipped) {
-          return res.status(400).json({
-            success: false,
-            message:
-              transferResult?.reason ||
-              'Cannot create internal PO. Link this packing to a Ram Agri seed variety first.',
-          });
-        }
-        request.transferPurchaseOrderId = transferResult.purchaseOrder?._id;
-        request.transferShortfallQty = transferResult.shortfall || issueSplit.packetsFromRamAgri;
-        agriAllocations = (transferResult.agriAllocations || []).map((a) => ({
-          batchId: a.batchId,
-          batchNumber: a.batchNumber,
-          quantityDeducted: a.quantityDeducted,
-          ramAgriCropId: a.ramAgriCropId,
-          ramAgriVarietyId: a.ramAgriVarietyId,
-        }));
-        const tb = transferResult.batch;
-        if (!tb?._id) {
-          return res.status(400).json({
-            success: false,
-            message: 'Internal PO created but no Biotech batch was inwarded',
-          });
-        }
-        transferBatchAllocations.push({
-          batchId: tb._id,
-          batchNumber: tb.batchNumber,
-          quantity: issueSplit.packetsFromRamAgri,
-        });
-      } catch (transferErr) {
-        return res.status(400).json({
-          success: false,
-          message: transferErr.message || 'Failed to create internal transfer PO',
-        });
-      }
+      return res.status(400).json({
+        success: false,
+        message: 'Issuing packets from Ram Agri Input is disabled on this server',
+      });
     }
 
     const outwardAllocations = [...batchAllocations, ...transferBatchAllocations];

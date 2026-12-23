@@ -3,9 +3,7 @@
  * A seed order is created when every line matches the Ram Agri catalog.
  * Stock is only a reply. Purchase, sell, and both returns are saved and do not move stock.
  */
-import { createAgriSalesOrder } from "../controllers/agriSalesOrder.controller.js";
 import Merchant from "../models/merchant.model.js";
-import RamAgriInputsProduct from "../models/ramAgriInputsProduct.model.js";
 import Supplier from "../models/supplier.model.js";
 import User from "../models/user.model.js";
 import WhatsAppInventorySlip from "../models/whatsappInventorySlip.model.js";
@@ -101,9 +99,7 @@ function pickOne(query, rows, label) {
 }
 
 async function catalog() {
-  return RamAgriInputsProduct.find({ isActive: { $ne: false } })
-    .select("cropName isActive varieties.name varieties.currentStock varieties.isActive")
-    .lean();
+  return [];
 }
 
 function activeVarieties(crop) {
@@ -121,31 +117,7 @@ async function resolveEmployee(phone) {
     .lean();
 }
 
-function callCreate(req) {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const finish = (value, err) => {
-      if (settled) return;
-      settled = true;
-      if (err) reject(err);
-      else resolve(value);
-    };
-    const res = {
-      status() {
-        return this;
-      },
-      json(body) {
-        finish(body);
-        return this;
-      },
-    };
-    try {
-      createAgriSalesOrder(req, res, (err) => finish(null, err || new Error("create failed")));
-    } catch (err) {
-      finish(null, err);
-    }
-  });
-}
+const RAM_AGRI_DISABLED_REPLY = "Ram Agri Input module is disabled on this server.";
 
 async function saveSlip(fields) {
   return WhatsAppInventorySlip.create(fields);
@@ -190,16 +162,11 @@ export async function handleInventoryWhatsappInboundMessage(msg) {
     return { handled: true, reason: "invalid", kind: parsed.kind };
   }
 
-  if (parsed.kind === "stock") {
-    const text = await stockReply(parsed.lines[0]);
-    await saveSlip({ ...base, status: "answered", note: text });
+  if (parsed.kind === "stock" || parsed.kind === "seed") {
+    await saveSlip({ ...base, status: "failed", note: RAM_AGRI_DISABLED_REPLY });
     markSeen(msgId);
-    await reply(msg, text);
-    return { handled: true, reason: "stock" };
-  }
-
-  if (parsed.kind === "seed") {
-    return createSeedOrder(msg, parsed, base, msgId, phone);
+    await reply(msg, RAM_AGRI_DISABLED_REPLY);
+    return { handled: true, reason: "ram_agri_disabled", kind: parsed.kind };
   }
 
   if (parsed.kind === "purchase" || parsed.kind === "sell") {

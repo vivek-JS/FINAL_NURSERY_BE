@@ -5,9 +5,7 @@
 
 import moment from "moment";
 import Order from "../models/order.model.js";
-import AgriSalesOrder from "../models/agriSalesOrder.model.js";
 import PaymentActivity from "../models/paymentActivity.model.js";
-import RamAgriInputsProduct from "../models/ramAgriInputsProduct.model.js";
 import { fetchAdminDailyMis } from "./adminDailyMis.service.js";
 import { getIstTodayYmd, istDayBoundsFromYmd } from "../utility/istOrderDateStats.js";
 import { formatAdminDailyMisMarathiMessages } from "../utility/adminDailyMisMarathiFormat.js";
@@ -82,6 +80,7 @@ async function fetchPaymentSnapshot(rangeStart, rangeEnd) {
       },
     ]).then((rows) => ({ ...(rows[0] || {}), source: sourceLabel }));
 
+  const zeroAgri = Promise.resolve({ count: 0, amount: 0 });
   const [collectedActivity, collectedPlant, collectedAgri, pendingPlant, pendingAgri] =
     await Promise.all([
     PaymentActivity.aggregate([
@@ -110,7 +109,7 @@ async function fetchPaymentSnapshot(rangeStart, rangeEnd) {
       },
     ]),
     collectedFromOrders(Order, "plant"),
-    collectedFromOrders(AgriSalesOrder, "agri"),
+    zeroAgri,
     Order.aggregate([
       {
         $match: {
@@ -128,23 +127,7 @@ async function fetchPaymentSnapshot(rangeStart, rangeEnd) {
         },
       },
     ]),
-    AgriSalesOrder.aggregate([
-      {
-        $match: {
-          orderStatus: { $nin: ["CANCELLED", "REJECTED"] },
-          "payment.paymentStatus": "PENDING",
-        },
-      },
-      { $unwind: "$payment" },
-      { $match: { "payment.paymentStatus": "PENDING" } },
-      {
-        $group: {
-          _id: null,
-          count: { $sum: 1 },
-          amount: { $sum: { $ifNull: ["$payment.paidAmount", 0] } },
-        },
-      },
-    ]),
+    zeroAgri,
   ]);
 
   const pendingSamples = [];
@@ -194,42 +177,6 @@ async function fetchPaymentSnapshot(rangeStart, rangeEnd) {
     });
   }
 
-  const agriPending = await AgriSalesOrder.aggregate([
-    {
-      $match: {
-        orderStatus: { $nin: ["CANCELLED", "REJECTED"] },
-        "payment.paymentStatus": "PENDING",
-      },
-    },
-    { $unwind: "$payment" },
-    { $match: { "payment.paymentStatus": "PENDING" } },
-    {
-      $project: {
-        orderNumber: 1,
-        amount: "$payment.paidAmount",
-        paymentStatus: "$payment.paymentStatus",
-        receiptPhoto: "$payment.receiptPhoto",
-        screenshots: 1,
-        customerName: 1,
-      },
-    },
-    { $sort: { amount: -1 } },
-    { $limit: 3 },
-  ]);
-
-  for (const p of agriPending) {
-    pendingSamples.push({
-      label: p.orderNumber || p.customerName || "Agri",
-      amount: p.amount,
-      source: "Ram Agri",
-      paymentStatus: p.paymentStatus || "PENDING",
-      attachmentUrls: collectPaymentAttachmentUrls(
-        { receiptPhoto: p.receiptPhoto },
-        p.screenshots
-      ),
-    });
-  }
-
   pendingSamples.sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
 
   const collected = collectedActivity[0] || {};
@@ -250,29 +197,7 @@ async function fetchPaymentSnapshot(rangeStart, rangeEnd) {
 }
 
 async function fetchRamAgriStockSnapshot() {
-  const crops = await RamAgriInputsProduct.find({ isActive: { $ne: false } })
-    .select("cropName varieties")
-    .populate("varieties.primaryUnit", "abbreviation name")
-    .lean();
-
-  const rows = [];
-  let totalLines = 0;
-
-  for (const crop of crops) {
-    for (const v of crop.varieties || []) {
-      if (v.isActive === false) continue;
-      const stock = Number(v.currentStock) || 0;
-      totalLines += 1;
-      rows.push({
-        label: `${crop.cropName || "—"} / ${v.name || "—"}`,
-        stock,
-        unit: v.primaryUnit?.abbreviation || v.primaryUnit?.name || "",
-      });
-    }
-  }
-
-  rows.sort((a, b) => b.stock - a.stock);
-  return { rows, totalLines };
+  return { rows: [], totalLines: 0 };
 }
 
 /**

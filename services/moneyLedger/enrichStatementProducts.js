@@ -2,7 +2,6 @@
  * Attach product summaries onto ledger statement rows (SELL / PURCHASE / returns).
  */
 import GRN from "../../models/grn.model.js";
-import AgriSalesOrder from "../../models/agriSalesOrder.model.js";
 import PurchaseReturn from "../../models/purchaseReturn.model.js";
 import MerchantSellOrder from "../../models/sellOrder.model.js";
 
@@ -142,13 +141,7 @@ export async function enrichStatementProducts(entries = []) {
     grnIds.length
       ? GRN.find({ _id: { $in: unique(grnIds) } }).select("items").lean()
       : [],
-    agriIds.length
-      ? AgriSalesOrder.find({ _id: { $in: unique(agriIds) } })
-          .select(
-            "lineItems productName quantity rate totalAmount ramAgriCropName ramAgriVarietyName"
-          )
-          .lean()
-      : [],
+    [],
     prIds.length
       ? PurchaseReturn.find({ _id: { $in: unique(prIds) } }).select("lines").lean()
       : [],

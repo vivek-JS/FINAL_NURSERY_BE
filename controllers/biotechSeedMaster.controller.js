@@ -6,11 +6,6 @@ import { buildBiotechSeedMaster } from "../services/biotechSeedMaster.service.js
 import { buildSeedDualInventoryLinks } from "../services/seedDualInventoryLinks.service.js";
 import { assignSubtypeSeed } from "../services/subtypeSeedLink.service.js";
 import { buildProductStockLedger } from "../services/biotechProductStockLedger.service.js";
-import {
-  getProductAgriLink,
-  linkProductToAgriVariety,
-  clearProductAgriLink,
-} from "../services/ramAgriVarietyInventoryLink.service.js";
 import { canDirectStockUpdate } from "../utility/directStockAccess.js";
 import { applyBiotechProductManualStock } from "../services/biotechProductManualStock.service.js";
 
@@ -100,50 +95,13 @@ export const getProductAgriLinkHandler = catchAsync(async (req, res, next) => {
   if (!mongoose.isValidObjectId(productId)) {
     return next(new AppError("Invalid product ID", 400));
   }
-  const data = await getProductAgriLink(productId);
   return res.status(200).json(
-    generateResponse("Success", "Product Agri link fetched", data, undefined)
+    generateResponse("Success", "Product Agri link fetched", { linked: false }, undefined)
   );
 });
 
-export const patchProductAgriLinkHandler = catchAsync(async (req, res, next) => {
-  const productId = routeProductId(req);
-  const { cropId, varietyId, tentativePlantsPerPacket, clearLink } = req.body;
-  const userId = req.user?._id || req.user?.id;
-
-  if (!mongoose.isValidObjectId(productId)) {
-    return next(new AppError("Invalid product ID", 400));
-  }
-
-  if (clearLink === true) {
-    const cleared = await clearProductAgriLink(productId, userId);
-    return res.status(200).json(
-      generateResponse("Success", "Agri link removed", cleared, undefined)
-    );
-  }
-
-  if (!cropId || !varietyId) {
-    return next(new AppError("cropId and varietyId are required", 400));
-  }
-  if (!mongoose.isValidObjectId(cropId) || !mongoose.isValidObjectId(varietyId)) {
-    return next(new AppError("Invalid crop or variety ID", 400));
-  }
-
-  try {
-    const result = await linkProductToAgriVariety({
-      productId,
-      cropId,
-      varietyId,
-      tentativePlantsPerPacket,
-      userId,
-    });
-    const linkData = await getProductAgriLink(productId);
-    return res.status(200).json(
-      generateResponse("Success", "Product linked to Ram Agri variety", { ...result, link: linkData }, undefined)
-    );
-  } catch (err) {
-    return next(new AppError(err.message || "Failed to link product", 400));
-  }
+export const patchProductAgriLinkHandler = catchAsync(async (_req, _res, next) => {
+  return next(new AppError("Ram Agri Input product links are disabled on this server", 400));
 });
 
 export const postProductManualStockHandler = catchAsync(async (req, res, next) => {

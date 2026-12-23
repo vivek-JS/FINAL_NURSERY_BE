@@ -122,37 +122,12 @@ export async function processPurchaseReturn({
     const linePoId = meta.purchaseOrderId || primaryPoId;
     if (!primaryPoId) primaryPoId = linePoId;
 
-    // Ram Agri batch return
     if (meta.isRamAgriProduct || meta.inventoryKind === "RAM_AGRI") {
-      const { applyAgriPurchaseReturnLine } = await import("./purchaseReturnAgri.helpers.js");
-      const agri = await applyAgriPurchaseReturnLine({
-        meta: { ...meta, purchaseOrderId: linePoId },
-        qty,
-        returnNumber,
-        returnReason,
-        returnNotes,
-        userId,
-      });
-      if (!agri.ok) return agri;
-
-      const poKey = String(linePoId);
-      if (!poTotals.has(poKey)) {
-        poTotals.set(poKey, {
-          purchaseOrder: linePoId,
-          poNumber: agri.poNumber || meta.poNumber || "",
-          returnQuantity: 0,
-          returnAmount: 0,
-        });
-      }
-      const pt = poTotals.get(poKey);
-      pt.returnQuantity += qty;
-      pt.returnAmount += agri.amount;
-      if (!pt.poNumber && agri.poNumber) pt.poNumber = agri.poNumber;
-
-      lines.push({ ...agri.line, poNumber: pt.poNumber });
-      totalQuantity += qty;
-      totalAmount += agri.amount;
-      continue;
+      return {
+        ok: false,
+        error: "Ram Agri Input purchase returns are disabled on this server",
+        status: 400,
+      };
     }
 
     const batch = await Batch.findById(batchId);

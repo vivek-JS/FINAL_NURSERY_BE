@@ -331,24 +331,10 @@ export const approveGRN = async (req, res) => {
     for (const item of grn.items) {
       if (item.acceptedQuantity > 0) {
         if (item.isRamAgriProduct && item.ramAgriCropId && item.ramAgriVarietyId) {
-          const { processRamAgriGrnItem } = await import('../services/ramAgriBatchInventory.service.js');
-          const ramBatch = await processRamAgriGrnItem(item, grn, req.user._id);
-          if (ramBatch) {
-            item.ramAgriBatch = ramBatch._id;
-            item.batchNumber = ramBatch.batchNumber;
-            scheduleStockInwardAlert({
-              productName:
-                [item.ramAgriCropName, item.ramAgriVarietyName].filter(Boolean).join(" - ") ||
-                "Ram Agri Product",
-              quantity: item.acceptedQuantity,
-              unit: item.unit?.name || item.unit || "",
-              referenceNumber: grn.grnNumber,
-              newStock: ramBatch.remainingQuantity ?? item.acceptedQuantity,
-              performedByName: req.user?.name || "System",
-              source: "GRN Approve (Ram Agri)",
-            });
-          }
-          continue;
+          return res.status(400).json({
+            success: false,
+            message: "Ram Agri product lines cannot be approved — Ram Agri Input is disabled",
+          });
         }
 
         // Ensure batch number exists - auto-generate if blank

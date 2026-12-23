@@ -2,27 +2,16 @@ import mongoose from "mongoose";
 import { getSubtypeInventoryCandidates } from "./subtypeInventoryLink.service.js";
 import Product from "../models/product.model.js";
 import Batch from "../models/batch.model.js";
-import RamAgriBatch from "../models/ramAgriBatch.model.js";
-import { RAM_AGRI_MIRROR_NOTE_REGEX } from "./ramAgriLinkedProductSync.service.js";
-import { resolveRamAgriForSeedProduct } from "./ramAgriVarietyInventoryLink.service.js";
-import { deductStockFIFO, deductStockFromBatches } from "./ramAgriBatchInventory.service.js";
-import { RAM_AGRI_MOVEMENT_TYPES } from "./ramAgriStockMovement.service.js";
 
 const SOURCES = new Set(["BIOTECH", "RAM_AGRI", "BOTH"]);
 
+/** Historical Ram Agri mirror batches on Biotech products; exclude from warehouse issue. */
+export const RAM_AGRI_MIRROR_NOTE_REGEX = /Ram Agri Input/i;
+
 /**
- * Prefer Ram Agri only when this exact product originates from a linked
- * Ram Agri Input variety. A plant/subtype fallback must not flip Biotech
- * warehouse products to Ram Agri.
+ * Ram Agri Input stock is no longer an issue source on this server.
  */
-export function resolvePreferredIssueSource(ramAgriMatch) {
-  if (
-    ramAgriMatch?.cropId &&
-    ramAgriMatch?.varietyId &&
-    ramAgriMatch.matchedBy !== "plantSubtype"
-  ) {
-    return "RAM_AGRI";
-  }
+export function resolvePreferredIssueSource(_ramAgriMatch) {
   return "BIOTECH";
 }
 
@@ -161,9 +150,8 @@ export async function loadBiotechIssueBatches({
 }
 
 /**
- * Biotech products linked to a Ram Agri variety carry mirror batches of the
- * Ram Agri lots, and their currentStock includes them. Those packets are
- * already counted under Ram Agri, so drop them from Biotech availability.
+ * Biotech products that still carry historical Ram Agri mirror batches.
+ * Those packets are not warehouse Biotech stock.
  */
 async function withoutRamAgriMirrorStock(biotechLinks) {
   const productIds = biotechLinks
@@ -201,25 +189,11 @@ async function withoutRamAgriMirrorStock(biotechLinks) {
  */
 export async function buildIssueInventoryAvailability(plantId, subtypeId, productId) {
   const candidates = await getSubtypeInventoryCandidates(plantId, subtypeId);
-  const exactProductId = productId?._id || productId;
-  const exactProduct = exactProductId
-    ? await Product.findById(exactProductId).lean()
-    : null;
-  const exactRamAgri = exactProduct
-    ? await resolveRamAgriForSeedProduct(exactProduct)
-    : null;
-  const preferredSource = resolvePreferredIssueSource(exactRamAgri);
+  const preferredSource = resolvePreferredIssueSource(null);
 
   let biotechLinks = candidates.biotech || [];
-  let ramAgriLinks = candidates.ramAgri || [];
 
-  // Fallback:
-  // Some plant/subtype pairs may have no active SubtypeInventoryLink rows yet.
-  // In that case, still compute availability from the underlying inventory sources.
-  // This prevents the issue dialog from showing 0 stock when Agri/Biotech stock exists.
-  if (biotechLinks.length === 0 && ramAgriLinks.length === 0) {
-    // Biotech fallback from seed products stored against plant/subtype.
-    // (Only applies if those legacy fields are present.)
+  if (biotechLinks.length === 0) {
     const biotechProducts = await Product.find({
       plantId: plantId,
       subtypeId: subtypeId,
@@ -233,200 +207,31 @@ export async function buildIssueInventoryAvailability(plantId, subtypeId, produc
       productId: p?._id,
       availableStock: Number(p?.currentStock) || 0,
     }));
-
-    // Ram Agri fallback: map seed product -> Ram Agri crop/variety using the inventory link
-    // service, then compute availability from RamAgriBatch remainingQuantity.
-    // NOTE: this dialog selection ultimately depends on seed variety, not solely plant/subtype.
-    if (exactRamAgri?.cropId && exactRamAgri?.varietyId) {
-        const agriQty = await RamAgriBatch.aggregate([
-          {
-            $match: {
-              ramAgriCropId: exactRamAgri.cropId,
-              ramAgriVarietyId: exactRamAgri.varietyId,
-              status: "active",
-              remainingQuantity: { $gt: 0 },
-            },
-          },
-          { $group: { _id: null, total: { $sum: "$remainingQuantity" } } },
-        ]);
-        const total = Number(agriQty?.[0]?.total) || 0;
-        ramAgriLinks = [
-          {
-            source: "RAM_AGRI",
-            displayName:
-              exactRamAgri?.crop?.cropName && exactRamAgri?.variety?.name
-                ? `${exactRamAgri.crop.cropName} — ${exactRamAgri.variety.name}`
-                : "Ram Agri variety",
-            ramAgriCropId: exactRamAgri.cropId,
-            ramAgriVarietyId: exactRamAgri.varietyId,
-            availableStock: total,
-          },
-        ];
-    }
   }
 
   biotechLinks = await withoutRamAgriMirrorStock(biotechLinks);
 
   const biotechAvailable = biotechLinks.reduce((s, l) => s + (Number(l.availableStock) || 0), 0);
-  const ramAgriAvailable = ramAgriLinks.reduce((s, l) => s + (Number(l.availableStock) || 0), 0);
-  const ramAgriBatchFilters = ramAgriLinks
-    .map((link) => ({
-      ramAgriCropId: link.ramAgriCropId?._id || link.ramAgriCropId,
-      ramAgriVarietyId: link.ramAgriVarietyId?._id || link.ramAgriVarietyId,
-    }))
-    .filter((link) => link.ramAgriCropId && link.ramAgriVarietyId);
-  const ramAgriBatches = ramAgriBatchFilters.length
-    ? await RamAgriBatch.find({
-        $or: ramAgriBatchFilters,
-        status: { $in: ["active", "expired"] },
-        remainingQuantity: { $gt: 0 },
-      })
-        .select(
-          "batchNumber ramAgriCropId ramAgriVarietyId remainingQuantity expiryDate status"
-        )
-        .sort({ expiryDate: 1, receivedDate: 1 })
-        .lean()
-    : [];
 
   return {
     ...candidates,
     biotech: biotechLinks,
-    ramAgri: ramAgriLinks,
-    ramAgriBatches,
+    ramAgri: [],
+    ramAgriBatches: [],
     preferredSource,
     totals: {
       biotechAvailable,
-      ramAgriAvailable,
+      ramAgriAvailable: 0,
     },
   };
 }
 
-/**
- * Deduct Ram Agri packets for sowing issue (no classic Product mirror double-count).
- * Prefer explicit batchReturns; else FEFO across all linked varieties until qty filled.
- */
-export async function deductRamAgriForSowingIssue({
-  plantId,
-  subtypeId,
-  qtyPrimary,
-  ramAgriBatchAllocations,
-  preferredCropId,
-  preferredVarietyId,
-  userId,
-  sowingRequestId,
-  requestNumber,
-}) {
-  const qty = Number(qtyPrimary) || 0;
-  if (qty <= 0) return { ok: true, restored: [], allocations: [] };
-
-  const candidates = await getSubtypeInventoryCandidates(plantId, subtypeId);
-  let agriLinks = candidates.ramAgri || [];
-
-  if (preferredCropId && preferredVarietyId) {
-    agriLinks = agriLinks.filter(
-      (l) =>
-        String(l.ramAgriCropId?._id || l.ramAgriCropId) === String(preferredCropId) &&
-        String(l.ramAgriVarietyId) === String(preferredVarietyId)
-    );
-    if (!agriLinks.length) {
-      agriLinks = [
-        {
-          ramAgriCropId: preferredCropId,
-          ramAgriVarietyId: preferredVarietyId,
-        },
-      ];
-    }
-  }
-
-  if (!agriLinks.length) {
-    return {
-      ok: false,
-      error:
-        "No Ram Agri Input variety linked to this plant/subtype. Add a link on Seed Dual Inventory Links first.",
-    };
-  }
-
-  const metaBase = {
-    userId,
-    referenceType: "SowingRequest",
-    referenceId: sowingRequestId,
-    referenceNumber: requestNumber,
-    description: `Sowing issue from Ram Agri Input (${requestNumber})`,
-    movementType: RAM_AGRI_MOVEMENT_TYPES.SOWING_RAISING_OUT,
-    metadata: { sowingIssue: true, inventorySource: "RAM_AGRI" },
+export async function deductRamAgriForSowingIssue() {
+  return {
+    ok: false,
+    error: "Ram Agri Input sowing issue is disabled on this server",
+    allocations: [],
   };
-
-  // Explicit per-batch picks from UI (FIFO fill, latest-expiry fill, or manual edits)
-  if (Array.isArray(ramAgriBatchAllocations) && ramAgriBatchAllocations.length > 0) {
-    const picks = ramAgriBatchAllocations
-      .map((row) => ({
-        batchId: row.batchId || row._id,
-        quantity: Number(row.quantity || row.quantityDeducted) || 0,
-        ramAgriCropId: row.ramAgriCropId,
-        ramAgriVarietyId: row.ramAgriVarietyId,
-      }))
-      .filter((row) => row.batchId && row.quantity > 0);
-    if (picks.length > 0) {
-      const result = await deductStockFromBatches(picks, {
-        ...metaBase,
-        cropId: preferredCropId,
-        varietyId: preferredVarietyId,
-      });
-      if (!result.ok) return result;
-      return { ok: true, allocations: result.allocations || [] };
-    }
-  }
-
-  // FEFO across linked varieties until qty filled
-  const sorted = [...agriLinks].sort(
-    (a, b) => (Number(b.availableStock) || 0) - (Number(a.availableStock) || 0)
-  );
-  let remaining = qty;
-  const allocations = [];
-  for (const link of sorted) {
-    if (remaining <= 0.01) break;
-    const cropId = link.ramAgriCropId?._id || link.ramAgriCropId;
-    const varietyId = link.ramAgriVarietyId;
-    if (!cropId || !varietyId) continue;
-    const result = await deductStockFIFO(cropId, varietyId, remaining, metaBase);
-    if (result.ok) {
-      for (const a of result.allocations || []) {
-        allocations.push({
-          ...a,
-          ramAgriCropId: cropId,
-          ramAgriVarietyId: varietyId,
-        });
-        remaining -= Number(a.quantityDeducted) || 0;
-      }
-      remaining = Math.max(0, remaining);
-      continue;
-    }
-    // Insufficient on this variety — try next if partial unavailable
-    const avail = Number(link.availableStock) || 0;
-    if (avail > 0.01) {
-      const take = Math.min(remaining, avail);
-      const partial = await deductStockFIFO(cropId, varietyId, take, metaBase);
-      if (!partial.ok) continue;
-      for (const a of partial.allocations || []) {
-        allocations.push({
-          ...a,
-          ramAgriCropId: cropId,
-          ramAgriVarietyId: varietyId,
-        });
-        remaining -= Number(a.quantityDeducted) || 0;
-      }
-    }
-  }
-
-  if (remaining > 0.01) {
-    return {
-      ok: false,
-      error: `Insufficient Ram Agri stock. Still need ${remaining} packets.`,
-      allocations,
-    };
-  }
-
-  return { ok: true, allocations };
 }
 
 export function isValidObjectId(id) {

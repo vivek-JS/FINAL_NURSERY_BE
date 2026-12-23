@@ -75,7 +75,6 @@ const toNumber = (value) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-import { buildAgriLoadConfirmPageUrl } from "./agriLoadLink.service.js";
 
 const buildNurseryOrderRef = (order = {}) =>
   String(
@@ -1052,14 +1051,7 @@ export async function sendLinkedAgriAlert(data = {}) {
 
     const allNurseryRefs = Array.from(pendingOrderRefs);
     const primaryRef = allNurseryRefs[0] || agriOrderNumbers[0] || "";
-    const confirmPageUrl =
-      primaryRef && actorPhone
-        ? buildAgriLoadConfirmPageUrl({
-            orderRef: primaryRef,
-            actorPhone,
-            agriOrderNumbers: [...new Set(agriOrderNumbers.filter(Boolean))],
-          })
-        : "";
+    const confirmPageUrl = "";
 
     const trimmedOrderLines = orderLines.slice(0, 10);
     const pendingLabel = allNurseryRefs.length > 0 ? allNurseryRefs.join(", ") : "—";

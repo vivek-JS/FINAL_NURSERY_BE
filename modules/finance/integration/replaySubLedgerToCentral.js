@@ -4,9 +4,7 @@
  */
 import mongoose from "mongoose";
 import Order from "../../../models/order.model.js";
-import AgriSalesOrder from "../../../models/agriSalesOrder.model.js";
 import FarmerPlantOrderLedgerEntry from "../../../models/farmerPlantOrderLedger.model.js";
-import RamAgriCustomerLedgerEntry from "../../../models/ramAgriCustomerLedger.model.js";
 import DealerLedgerEntry from "../../../models/dealerLedgerEntry.model.js";
 import DealerWallet from "../../../models/dealerWallet.js";
 import FinancialEvent from "../ledger/models/financialEvent.model.js";
@@ -50,7 +48,7 @@ export function createOrderCache() {
       if (!orderId) return null;
       const key = `agri:${orderId}`;
       if (map.has(key)) return map.get(key);
-      const order = await AgriSalesOrder.findById(orderId).lean();
+      const order = null;
       map.set(key, order);
       return order;
     },
@@ -446,28 +444,6 @@ async function scanBankVerifiedPayments(onEach) {
     }
   }
 
-  const agriOrders = await AgriSalesOrder.find({
-    $or: [
-      { "payment.bankVerificationStatus": "BANK_VERIFIED" },
-      { "payment.paymentStatus": "BANK_VERIFIED" },
-    ],
-  })
-    .select("payment")
-    .lean();
-
-  for (const order of agriOrders) {
-    for (const p of order.payment || []) {
-      if (p.bankVerificationStatus !== "BANK_VERIFIED" && p.paymentStatus !== "BANK_VERIFIED") {
-        continue;
-      }
-      await onEach({
-        paymentId: p._id,
-        orderMongoId: order._id,
-        amount: p.paidAmount,
-        entryDate: p.bankEntryDate || p.paymentDate || p.updatedAt,
-      });
-    }
-  }
 }
 
 export async function replayAllSubLedgersToCentral({
@@ -517,20 +493,6 @@ export async function replayAllSubLedgersToCentral({
     }
   }
 
-  if (sources.includes("agri")) {
-    const cursor = RamAgriCustomerLedgerEntry.find(entryDateQuery)
-      .sort({ entryDate: 1, _id: 1 })
-      .cursor();
-    for await (const entry of cursor) {
-      if (dryRun) {
-        stats.agri.total += 1;
-        continue;
-      }
-      const { status } = await replayRamAgriLedgerEntry(entry, ctx);
-      bump(stats.agri, status);
-      onProgress?.({ source: "agri", entryId: entry._id, status });
-    }
-  }
 
   if (sources.includes("dealer")) {
     const cursor = DealerLedgerEntry.find(entryDateQuery)
@@ -580,6 +542,5 @@ export async function replayAllSubLedgersToCentral({
 
 export {
   FarmerPlantOrderLedgerEntry,
-  RamAgriCustomerLedgerEntry,
   DealerLedgerEntry,
 };

@@ -34,7 +34,7 @@ const daysAgo = (n) => {
 
 await mongoose.connect(`${BASE}/${DB_NAME}`);
 
-const { default: AgriSalesOrder } = await import("../models/agriSalesOrder.model.js");
+const { default: Order } = await import("../models/order.model.js");
 const { default: BankStatementEntry } = await import("../models/bankStatementEntry.model.js");
 const { default: SuspenseEntry } = await import("../modules/banking/models/suspenseEntry.model.js");
 const { runEnhancedReconciliation } = await import(
@@ -43,19 +43,14 @@ const { runEnhancedReconciliation } = await import(
 const { resolveSuspense } = await import("../modules/banking/services/suspense.service.js");
 
 async function makeOrder(payment) {
-  const order = await AgriSalesOrder.create({
-    orderNumber: `T-${crypto.randomUUID().slice(0, 8)}`,
-    customerName: "Test Customer",
-    customerMobile: "9999999999",
-    productId: new mongoose.Types.ObjectId(),
-    productName: "Test product",
-    quantity: 1,
-    unit: "pieces",
-    rate: payment.paidAmount,
-    totalAmount: payment.paidAmount,
-    createdBy: new mongoose.Types.ObjectId(),
+  const _id = new mongoose.Types.ObjectId();
+  const paymentId = new mongoose.Types.ObjectId();
+  await Order.collection.insertOne({
+    _id,
+    orderId: Math.floor(Math.random() * 1_000_000),
     payment: [
       {
+        _id: paymentId,
         modeOfPayment: "NEFT/RTGS",
         paymentStatus: "PENDING",
         bankVerificationStatus: "PENDING",
@@ -63,7 +58,7 @@ async function makeOrder(payment) {
       },
     ],
   });
-  return { order, paymentId: String(order.payment[0]._id) };
+  return { order: { _id }, paymentId: String(paymentId) };
 }
 
 async function makeLine({ amount, txnDate, ref = "", chequeNumber = "", narration = "CR" }) {
@@ -81,7 +76,7 @@ async function makeLine({ amount, txnDate, ref = "", chequeNumber = "", narratio
 }
 
 async function paymentOf({ order }) {
-  const fresh = await AgriSalesOrder.findById(order._id).lean();
+  const fresh = await Order.findById(order._id).lean();
   return fresh.payment[0];
 }
 

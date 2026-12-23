@@ -18,7 +18,6 @@ import {
 import { ensureHotPathIndexes } from "../services/ensureHotPathIndexes.service.js";
 import Order from "../models/order.model.js";
 import Farmer from "../models/farmer.model.js";
-import AgriSalesOrder from "../models/agriSalesOrder.model.js";
 import ReadyDispatchGroup from "../models/readyDispatchGroup.model.js";
 import PlantSlot from "../models/slots.model.js";
 import mongoose from "mongoose";
@@ -76,7 +75,6 @@ import {
 import {
   getPendingLinkedAgriLoads,
   hasPendingLinkedAgriLoadForOrder,
-  isLinkedAgriLoadSatisfied,
 } from "../services/linkedAgriLoadGuard.service.js";
 import { uploadToS3 } from "../services/uploadService.js";
 import {
@@ -404,55 +402,6 @@ const resolveDispatchedStatusWithAgriGuard = async ({
   return { orderStatus: proposedStatus, canAssignDc: true };
 };
 
-const linkedAgriLoadSatisfiedForNursery = isLinkedAgriLoadSatisfied;
-
-const markLinkedAgriLoadedForDispatch = async ({
-  orderIds = [],
-  user = null,
-  dispatchRequest = {},
-  dispatchId = null,
-  session = null,
-}) => {
-  const normalizedOrderIds = (Array.isArray(orderIds) ? orderIds : [])
-    .filter((id) => mongoose.isValidObjectId(String(id)))
-    .map((id) => new mongoose.Types.ObjectId(String(id)));
-  if (!normalizedOrderIds.length) return;
-
-  const linkedOrders = await AgriSalesOrder.find({
-    linkedNurseryOrderId: { $in: normalizedOrderIds },
-    orderStatus: { $nin: ["CANCELLED", "REJECTED"] },
-  }).session(session);
-
-  if (!linkedOrders.length) return;
-
-  const performedBy = user?._id || user?.id || null;
-  const performedByName = user?.name || "Unknown";
-
-  for (const linkedOrder of linkedOrders) {
-    if (linkedAgriLoadSatisfiedForNursery(linkedOrder)) continue;
-    linkedOrder.agriLoadStatus = "LOADED";
-    linkedOrder.loadedAt = new Date();
-    linkedOrder.loadedBy = performedBy;
-    if (!Array.isArray(linkedOrder.activityLog)) linkedOrder.activityLog = [];
-    linkedOrder.activityLog.push({
-      action: "DISPATCH_UPDATED",
-      description: `Auto-marked LOADED from plant dispatch${dispatchId ? ` #${dispatchId}` : ""}.`,
-      performedBy,
-      performedByName,
-      metadata: {
-        agriLoadStatus: "LOADED",
-        loadedAt: linkedOrder.loadedAt,
-        source: "PLANT_DISPATCH",
-        dispatchId: dispatchId || null,
-        driverName: dispatchRequest?.driverName || "",
-        driverMobile: dispatchRequest?.driverMobile || "",
-        vehicleName: dispatchRequest?.vehicleName || "",
-      },
-    });
-    await linkedOrder.save({ session });
-  }
-};
-
 const createDispatch = catchAsync(async (req, res, next) => {
   const startedAt = Date.now();
   let session = null;
@@ -654,16 +603,6 @@ const createDispatch = catchAsync(async (req, res, next) => {
         },
         { session }
       );
-    }
-
-    if (autoMarkLinkedAgriLoaded && pendingLinkedAgriOrders.length > 0) {
-      await markLinkedAgriLoadedForDispatch({
-        orderIds: dispatchRequest.orderIds,
-        user: req.user,
-        dispatchRequest,
-        dispatchId: dispatch[0]._id,
-        session,
-      });
     }
 
     let freightSlip = null;
@@ -3606,34 +3545,6 @@ const removeTransport = async (req, res) => {
     )
       .filter((id) => mongoose.isValidObjectId(id))
       .map((id) => new mongoose.Types.ObjectId(id));
-
-    if (affectedOrderIds.length > 0) {
-      const linkedAgriRows = await AgriSalesOrder.find({
-        linkedNurseryOrderId: { $in: affectedOrderIds },
-        agriLoadStatus: "LOADED",
-        orderStatus: { $nin: ["CANCELLED", "REJECTED"] },
-      }).session(session);
-
-      for (const row of linkedAgriRows) {
-        row.agriLoadStatus = "PENDING_LOAD";
-        row.loadedAt = null;
-        row.loadedBy = null;
-        if (!Array.isArray(row.activityLog)) row.activityLog = [];
-        row.activityLog.push({
-          action: "DISPATCH_UPDATED",
-          description: `Reset to PENDING_LOAD because dispatch ${dispatch.transportId} was removed.`,
-          performedBy: req.user?._id || req.user?.id || null,
-          performedByName: req.user?.name || "System",
-          metadata: {
-            agriLoadStatus: "PENDING_LOAD",
-            source: "DISPATCH_DELETE_ROLLBACK",
-            dispatchId: dispatch._id,
-            transportId: dispatch.transportId,
-          },
-        });
-        await row.save({ session });
-      }
-    }
 
     // Delete the dispatch document
     await Dispatch.deleteOne({ _id: dispatch._id }, { session });

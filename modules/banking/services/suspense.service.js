@@ -1,7 +1,6 @@
 import SuspenseEntry from "../models/suspenseEntry.model.js";
 import BankStatementEntry from "../../../models/bankStatementEntry.model.js";
 import Order from "../../../models/order.model.js";
-import AgriSalesOrder from "../../../models/agriSalesOrder.model.js";
 import { transitionPaymentStatus } from "./verificationStatusEngine.js";
 
 const ACTIVE = ["OPEN", "IN_REVIEW"];
@@ -174,8 +173,8 @@ async function releaseLine(lineId) {
 }
 
 async function setPaymentBankFlags(pay, { status, conflict, onlyFrom }) {
-  if (!["order", "agriSales"].includes(pay.source)) return;
-  const Model = pay.source === "order" ? Order : AgriSalesOrder;
+  if (pay.source !== "order") return;
+  const Model = Order;
   const order = await Model.findById(pay.orderMongoId);
   if (!order) return;
   const sub = order.payment.id(pay.paymentId);

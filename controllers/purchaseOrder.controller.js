@@ -825,29 +825,13 @@ export const createPurchaseOrder = async (req, res) => {
           if (item.acceptedQuantity > 0) {
             // Ram Agri: create batch + sync variety stock via service
             if (item.isRamAgriProduct && item.ramAgriCropId && item.ramAgriVarietyId) {
-              const { processRamAgriGrnItem } = await import('../services/ramAgriBatchInventory.service.js');
-              const ramBatch = await processRamAgriGrnItem(item, savedGRN, req.user._id);
-              if (ramBatch) {
-                item.ramAgriBatch = ramBatch._id;
-                item.batchNumber = ramBatch.batchNumber;
-                console.log(`✅ Ram Agri batch ${ramBatch.batchNumber} created for ${item.ramAgriCropName} - ${item.ramAgriVarietyName}`);
-                scheduleStockInwardAlert({
-                  productName:
-                    [item.ramAgriCropName, item.ramAgriVarietyName].filter(Boolean).join(" - ") ||
-                    "Ram Agri Product",
-                  quantity: item.acceptedQuantity,
-                  unit: item.unit?.name || item.unit || "",
-                  referenceNumber: `${purchaseOrder.poNumber} / ${savedGRN.grnNumber}`,
-                  supplierName:
-                    purchaseOrder.supplier?.name ||
-                    purchaseOrder.supplier?.companyName ||
-                    "",
-                  newStock: ramBatch.remainingQuantity ?? item.acceptedQuantity,
-                  performedByName: req.user?.name || "System",
-                  source: "Purchase Order GRN (Ram Agri)",
-                });
-              }
-            } else if (!item.isRamAgriProduct) {
+              return res.status(400).json({
+                success: false,
+                message:
+                  "Ram Agri product lines cannot be received — Ram Agri Input is disabled on this server",
+              });
+            }
+            if (!item.isRamAgriProduct) {
               // Ensure batch number exists
               let batchNumber = item.batchNumber || item.lotNumber;
               if (!batchNumber || !batchNumber.trim()) {

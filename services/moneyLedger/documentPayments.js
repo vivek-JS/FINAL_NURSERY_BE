@@ -1,13 +1,11 @@
 import mongoose from "mongoose";
 import PurchaseOrder from "../../models/purchaseOrder.model.js";
 import MerchantSellOrder from "../../models/sellOrder.model.js";
-import AgriSalesOrder from "../../models/agriSalesOrder.model.js";
 import Supplier from "../../models/supplier.model.js";
 import Merchant from "../../models/merchant.model.js";
 import { postEntry, roundMoney } from "./postEntry.js";
 import { syncSupplierOutstanding } from "./purchasePosts.js";
 import { postSellPaymentAr } from "./sellPosts.js";
-import { postAgriSalesPaymentAr } from "./agriSellPosts.js";
 
 function paymentStatusFromPaid(total, paid) {
   if (paid <= 0) return "pending";
@@ -162,41 +160,7 @@ export async function addDocumentPayment({
     type === "agriorder" ||
     type === "aso"
   ) {
-    const order = await AgriSalesOrder.findById(documentId);
-    if (!order) return { ok: false, error: "Agri sales order not found", status: 404 };
-    if (!order.merchant) {
-      return {
-        ok: false,
-        error: "Order has no merchant — use farmer payment flow on the order",
-        status: 400,
-      };
-    }
-
-    if (!order.payment) order.payment = [];
-    order.payment.push({
-      paidAmount: amt,
-      paymentDate: paymentDate ? new Date(paymentDate) : new Date(),
-      modeOfPayment,
-      paymentStatus: status,
-      bankName,
-      transactionId,
-      chequeNumber,
-      upiId,
-      remark,
-    });
-    // pre-save hook recomputes totalPaidAmount / balance / paymentStatus
-    await order.save();
-    const savedPayment = order.payment[order.payment.length - 1];
-
-    let ledgerResult = { ok: true, skipped: true };
-    if (status === "COLLECTED") {
-      ledgerResult = await postAgriSalesPaymentAr(order, savedPayment, userId);
-    }
-
-    return {
-      ok: true,
-      data: { agriSalesOrder: order, payment: savedPayment, ledger: ledgerResult },
-    };
+    return { ok: false, error: "Ram Agri sales orders are disabled on this server", status: 400 };
   }
 
   return { ok: false, error: "Unsupported documentType", status: 400 };

@@ -29,7 +29,7 @@ const whatsappInventorySlipSchema = new mongoose.Schema(
     senderName: { type: String, default: "" },
     rawMessage: { type: String, default: "" },
     parsed: { type: mongoose.Schema.Types.Mixed, default: {} },
-    orderId: { type: mongoose.Schema.Types.ObjectId, ref: "AgriSalesOrder", default: null },
+    orderId: { type: mongoose.Schema.Types.ObjectId, default: null },
     orderNumber: { type: String, default: "" },
     note: { type: String, default: "" },
   },

@@ -10,7 +10,6 @@ import path from "path";
 import { fileURLToPath } from "url";
 import Product from "../models/product.model.js";
 import Batch from "../models/batch.model.js";
-import { clearAllVarietyInventoryLinks } from "../services/ramAgriVarietyInventoryLink.service.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../.env") });
@@ -32,8 +31,7 @@ const stockBefore = before.reduce((s, p) => s + (Number(p.currentStock) || 0), 0
 console.log(`Before: ${before.length} seed products, ${linkedBefore.length} linked to Plant CMS`);
 console.log(`Total seed currentStock: ${stockBefore}`);
 
-const result = await clearAllVarietyInventoryLinks(USER_ID);
-console.log("clearAllVarietyInventoryLinks:", result);
+console.log("Ram Agri variety inventory links skipped — agri models removed");
 
 const after = await Product.find({
   category: { $regex: /^seeds$/i },

@@ -17,7 +17,6 @@ import "../models/user.model.js";
 import "../models/plantCms.model.js";
 import "../models/tray.model.js";
 import "../models/trip.model.js";
-import "../models/agriSalesOrder.model.js";
 
 const SHARED_NEXT = 3582;
 const SHARED_PREFIX = "R";

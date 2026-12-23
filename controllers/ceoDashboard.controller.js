@@ -1,8 +1,6 @@
 import catchAsync from "../utility/catchAsync.js";
 import generateResponse from "../utility/responseFormat.js";
 import { InventoryProduct } from "../models/inventory.model.js";
-import RamAgriInputsProduct from "../models/ramAgriInputsProduct.model.js";
-import AgriSalesOrder from "../models/agriSalesOrder.model.js";
 import SellOrder from "../models/sellOrder.model.js";
 import mongoose from "mongoose";
 
@@ -31,10 +29,7 @@ export const getCEODashboard = catchAsync(async (req, res, next) => {
     .populate('supplier')
     .lean();
 
-  // Get all Ram Agri crops with varieties
-  const crops = await RamAgriInputsProduct.find({ isActive: true })
-    .populate('varieties.primaryUnit varieties.secondaryUnit')
-    .lean();
+  const crops = [];
 
   // Calculate stock summary
   const totalProducts = products.length;
@@ -111,11 +106,7 @@ export const getCEODashboard = catchAsync(async (req, res, next) => {
 
   // ==================== LEDGER DATA ====================
 
-  // Get all agri sales orders
-  const agriSalesOrders = await AgriSalesOrder.find()
-    .populate('productId')
-    .populate('ramAgriCropId')
-    .lean();
+  const agriSalesOrders = [];
 
   // Get all sell orders
   const sellOrders = await SellOrder.find()

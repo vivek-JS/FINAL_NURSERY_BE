@@ -1,7 +1,6 @@
 import mongoose from "mongoose";
 import SubtypeInventoryLink from "../models/subtypeInventoryLink.model.js";
 import Product from "../models/product.model.js";
-import RamAgriInputsProduct from "../models/ramAgriInputsProduct.model.js";
 
 /**
  * List active multi-links for a CMS plant + subtype.
@@ -17,9 +16,7 @@ export async function listSubtypeInventoryLinks(plantId, subtypeId) {
       path: "productId",
       select:
         "name code currentStock category primaryUnit tentativePlantsPerPacket ramAgriCropId ramAgriVarietyId",
-      populate: { path: "ramAgriCropId", select: "cropName varieties" },
     })
-    .populate("ramAgriCropId", "cropName productType varieties")
     .sort({ source: 1, createdAt: 1 })
     .lean();
 }
@@ -115,56 +112,10 @@ export async function addBiotechSubtypeLink({
 }
 
 /**
- * Add a Ram Agri variety link (1:N — does not clear other links).
+ * Ram Agri variety links are disabled on this server.
  */
-export async function addRamAgriSubtypeLink({
-  plantId,
-  subtypeId,
-  cropId,
-  varietyId,
-  label,
-  userId,
-}) {
-  if (!mongoose.isValidObjectId(plantId) || !mongoose.isValidObjectId(subtypeId)) {
-    throw new Error("Invalid plant or subtype ID");
-  }
-  if (!cropId || !varietyId) {
-    throw new Error("Select Ram Agri crop and variety");
-  }
-
-  const crop = await RamAgriInputsProduct.findById(cropId);
-  if (!crop) throw new Error("Ram Agri crop not found");
-  const variety = crop.varieties.id(varietyId);
-  if (!variety) throw new Error("Ram Agri variety not found");
-
-  // Sync legacy sowing fields on this variety only (do not clear siblings).
-  variety.sowingPlantId = plantId;
-  variety.sowingSubtypeId = subtypeId;
-  crop.updatedBy = userId;
-  await crop.save({ validateBeforeSave: false });
-
-  const link = await SubtypeInventoryLink.findOneAndUpdate(
-    {
-      plantId,
-      subtypeId,
-      source: "RAM_AGRI",
-      ramAgriCropId: cropId,
-      ramAgriVarietyId: varietyId,
-    },
-    {
-      $set: {
-        isActive: true,
-        label: label || `${crop.cropName} — ${variety.name}`,
-        updatedBy: userId,
-      },
-      $setOnInsert: {
-        createdBy: userId,
-      },
-    },
-    { upsert: true, new: true }
-  );
-
-  return link.toObject ? link.toObject() : link;
+export async function addRamAgriSubtypeLink() {
+  throw new Error("Ram Agri Input seed links are disabled on this server");
 }
 
 /**
@@ -226,24 +177,6 @@ export async function removeSubtypeInventoryLink({
           },
         }
       );
-    }
-  }
-  if (link.source === "RAM_AGRI" && link.ramAgriCropId && link.ramAgriVarietyId) {
-    const other = await SubtypeInventoryLink.countDocuments({
-      ramAgriCropId: link.ramAgriCropId,
-      ramAgriVarietyId: link.ramAgriVarietyId,
-      source: "RAM_AGRI",
-      isActive: true,
-    });
-    if (other === 0) {
-      const crop = await RamAgriInputsProduct.findById(link.ramAgriCropId);
-      const variety = crop?.varieties?.id(link.ramAgriVarietyId);
-      if (variety) {
-        variety.sowingPlantId = undefined;
-        variety.sowingSubtypeId = undefined;
-        crop.updatedBy = userId;
-        await crop.save({ validateBeforeSave: false });
-      }
     }
   }
 

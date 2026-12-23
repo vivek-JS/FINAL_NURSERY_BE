@@ -1,6 +1,5 @@
 import mongoose from "mongoose";
 import Product from "../models/product.model.js";
-import RamAgriInputsProduct from "../models/ramAgriInputsProduct.model.js";
 import RamBiotechSeedProduct from "../models/ramBiotechSeedProduct.model.js";
 import SubtypeInventoryLink from "../models/subtypeInventoryLink.model.js";
 import { buildAgriLinkByProductIdMap } from "./biotechSeedMaster.service.js";
@@ -224,16 +223,13 @@ export async function buildSeedDualInventoryLinks({ unlinkedOnly = false, search
     Product.find({ category: { $regex: /^seeds$/i }, isActive: { $ne: false } })
       .select("_id code name plantId subtypeId currentStock")
       .lean(),
-    RamAgriInputsProduct.find({ productType: "seed", isActive: { $ne: false } })
-      .select("cropName varieties")
-      .lean(),
+    Promise.resolve([]),
     RamBiotechSeedProduct.find({ isActive: { $ne: false } })
       .select("plantName varieties")
       .lean(),
     buildAgriLinkByProductIdMap(),
     SubtypeInventoryLink.find({ isActive: true })
       .populate("productId", "name code currentStock category")
-      .populate("ramAgriCropId", "cropName varieties")
       .lean(),
   ]);
 

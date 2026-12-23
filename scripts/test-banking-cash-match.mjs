@@ -33,7 +33,7 @@ function check(name, pass, detail = "") {
 
 await mongoose.connect(`${BASE}/${DB_NAME}`);
 
-const { default: AgriSalesOrder } = await import("../models/agriSalesOrder.model.js");
+const { default: Order } = await import("../models/order.model.js");
 const { default: User } = await import("../models/user.model.js");
 const { default: BankStatementEntry } = await import("../models/bankStatementEntry.model.js");
 const { default: SuspenseEntry } = await import("../modules/banking/models/suspenseEntry.model.js");
@@ -53,24 +53,21 @@ const E = new mongoose.Types.ObjectId();
 const ACCOUNTANT = new mongoose.Types.ObjectId();
 
 async function agriOrder(payments) {
-  return AgriSalesOrder.create({
-    orderNumber: `T-${crypto.randomUUID().slice(0, 8)}`,
-    customerName: "Test Customer",
-    customerMobile: "9999999999",
-    productId: new mongoose.Types.ObjectId(),
-    productName: "Test product",
-    quantity: 1,
-    unit: "pieces",
-    rate: 100000,
-    totalAmount: 100000,
-    createdBy: E,
-    payment: payments.map((p) => ({
-      paymentDate: daysAgo(1),
-      modeOfPayment: "Cash",
-      paymentStatus: "PENDING",
-      ...p,
-    })),
+  const _id = new mongoose.Types.ObjectId();
+  const payment = payments.map((p) => ({
+    _id: new mongoose.Types.ObjectId(),
+    paymentDate: daysAgo(1),
+    modeOfPayment: "Cash",
+    paymentStatus: "PENDING",
+    ...p,
+  }));
+  await Order.collection.insertOne({
+    _id,
+    orderId: Math.floor(Math.random() * 1_000_000),
+    salesPerson: E,
+    payment,
   });
+  return { _id, payment };
 }
 
 const line = (amount, narration, when = daysAgo(1, 15)) =>
@@ -84,7 +81,7 @@ const line = (amount, narration, when = daysAgo(1, 15)) =>
   });
 
 const run = () => runEnhancedReconciliation(daysAgo(10), new Date(), { source: "all", userId: ACCOUNTANT });
-const paymentOf = async (order) => (await AgriSalesOrder.findById(order._id).lean()).payment[0];
+const paymentOf = async (order) => (await Order.findById(order._id).lean()).payment[0];
 const openRow = (paymentId, extra = {}) =>
   SuspenseEntry.findOne({ paymentId: String(paymentId), status: "OPEN", ...extra }).lean();
 
@@ -155,7 +152,7 @@ try {
   check("rerun does not duplicate rows", rows === 1 && r2.cashMatches === 0, `${rows} / ${r2.cashMatches}`);
 
   const link = await linkSuspenseToPayment(rowDirect._id, {
-    source: "agriSales",
+    source: "order",
     orderMongoId: String(direct._id),
     paymentId: String(pDirect._id),
     userId: ACCOUNTANT,

@@ -4,7 +4,6 @@
  */
 
 import Order from "../models/order.model.js";
-import AgriSalesOrder from "../models/agriSalesOrder.model.js";
 import { runReconciliation } from "./reconciliation.service.js";
 
 /**
@@ -62,13 +61,14 @@ export async function getUnclearedPayments(options = {}) {
     }
   }
 
-  if (source === "all" || source === "agriSales") {
+  if (false && (source === "all" || source === "agriSales")) {
     const query = { "payment.paymentStatus": { $in: ["PENDING", "BANK_VERIFIED"] } };
     if (dateFrom || dateTo) {
       query["payment.paymentDate"] = {};
       if (dateFrom) query["payment.paymentDate"].$gte = new Date(dateFrom);
       if (dateTo) query["payment.paymentDate"].$lte = new Date(dateTo);
     }
+    const AgriSalesOrder = { find: async () => [] };
     const agriOrders = await AgriSalesOrder.find(query)
       .select("orderNumber payment customerName customerMobile")
       .lean();
@@ -163,7 +163,7 @@ export async function getPaymentsForApproval(options = {}) {
     }
   }
 
-  if (source === "all" || source === "agriSales") {
+  if (false && (source === "all" || source === "agriSales")) {
     const query = {
       $or: [
         { "payment.paymentStatus": "BANK_VERIFIED" },
@@ -175,6 +175,7 @@ export async function getPaymentsForApproval(options = {}) {
       if (dateFrom) query["payment.paymentDate"].$gte = new Date(dateFrom);
       if (dateTo) query["payment.paymentDate"].$lte = new Date(dateTo);
     }
+    const AgriSalesOrder = { find: async () => [] };
     const agriOrders = await AgriSalesOrder.find(query)
       .select("orderNumber payment customerName customerMobile")
       .lean();

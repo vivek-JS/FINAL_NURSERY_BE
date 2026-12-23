@@ -28,7 +28,6 @@
 
 import crypto from "crypto";
 import Order from "../../../models/order.model.js";
-import AgriSalesOrder from "../../../models/agriSalesOrder.model.js";
 import BankStatementEntry, {
   NOT_STATEMENT_VERIFIED,
 } from "../../../models/bankStatementEntry.model.js";

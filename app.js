@@ -343,7 +343,6 @@ import {
   getCeoReportOrders,
 } from "./modules/ceoReport/ceoReport.controller.js";
 import { getFarmerPlantLedger, getFarmerPlantLedgerParties } from "./controllers/farmerPlantOrderLedger.controller.js";
-import { getRamAgriLedgerParties } from "./controllers/ramAgriLedger.controller.js";
 import userRoute from "./routes/user.route.js";
 import {
   getDealerDispatchOutstandingOrders,
@@ -485,11 +484,9 @@ import inventoryRoute from "./routes/inventory.route.js";
 import purchaseRoute from "./routes/purchase.route.js";
 import sellOrderRoute from "./routes/sellOrder.route.js";
 import returnRequestRoute from "./routes/returnRequest.route.js";
-import agriSalesOrderRoute from "./routes/agriSalesOrder.route.js";
 import motivationalQuoteRoute from "./routes/motivationalQuote.route.js";
 import dailyNoteRoute from "./routes/dailyNote.route.js";
 import telecallerRoute from "./routes/telecaller.route.js";
-import agriLoadLinkRoute from "./routes/agriLoadLink.route.js";
 import rateChangeRequestRoute from "./routes/rateChangeRequest.route.js";
 import commissionRoute from "./routes/commission.route.js";
 import rewardsRoute from "./routes/rewards.route.js";
@@ -528,13 +525,6 @@ server.use(
   authenticateToken,
   farmerPlantLedgerPartiesRouter
 );
-const ramAgriLedgerPartiesRouter = express.Router();
-ramAgriLedgerPartiesRouter.get("/", requirePaymentAccess, getRamAgriLedgerParties);
-server.use(
-  "/api/v1/inventory/ram-agri-customer-ledger/parties",
-  authenticateToken,
-  ramAgriLedgerPartiesRouter
-);
 
 // dummy route
 server.get("/api/dummyData", (req, res) => {
@@ -570,7 +560,6 @@ server.use("/api/v1/whatsapp-status", whatsappStatusWebhookRoute);
 server.use("/api/v1/motivational-quote", motivationalQuoteRoute); // Motivational quotes (today endpoint is public)
 server.use("/api/v1/daily-notes", dailyNoteRoute); // Per-user daily notes (JWT)
 server.use("/api/v1/telecaller", telecallerRoute);
-server.use("/api/v1/agri-load-link", agriLoadLinkRoute); // Public one-click agri load link
 server.use("/api/v1/rate-change-requests", authenticateToken, rateChangeRequestRoute); // Rate change approval flow (by-token + approve-via-link are in publicPaths)
 server.use("/api/v1/commission", commissionRoute);
 server.use("/api/v1/rewards", rewardsRoute);
@@ -982,9 +971,6 @@ server.use("/api/v1/inventory/purchase-returns", authenticateToken, purchaseRetu
 server.use("/api/v1/inventory/money-ledger", authenticateToken, moneyLedgerRoute);
 server.use("/api/v1/inventory/grn", authenticateToken, grnRoute);
 server.use("/api/v1/inventory/sell-orders", authenticateToken, sellOrderRoute);
-server.use("/api/v1/inventory/agri-sales-orders", authenticateToken, agriSalesOrderRoute);
-// Proxy compatibility: some gateways strip `/api/v1` before forwarding.
-server.use("/inventory/agri-sales-orders", authenticateToken, agriSalesOrderRoute);
 server.use("/api/v1/inventory/outward", authenticateToken, inventoryOutwardRoute);
 server.use("/api/v1/inventory/transactions", authenticateToken, inventoryTransactionRoute);
 server.use("/api/v1/inventory/return-requests", authenticateToken, returnRequestRoute);

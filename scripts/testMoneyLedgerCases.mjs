@@ -10,10 +10,8 @@ import {
   postPartyAdjustment,
   getPartyNetBalance,
   getUnifiedBookPartyStatement,
-  postAgriSalesOrderAr,
   postLedgerReversal,
 } from "../services/moneyLedger/index.js";
-import AgriSalesOrder from "../models/agriSalesOrder.model.js";
 import MoneyLedgerEntry from "../models/moneyLedgerEntry.model.js";
 import Merchant from "../models/merchant.model.js";
 
@@ -212,47 +210,8 @@ async function main() {
     fail("BIOTECH statement loads", bioStmt?.error || "empty");
   }
 
-  // --- 8) B2B agri order money-ledger post (idempotent on latest merchant order) ---
-  const agriOrder = await AgriSalesOrder.findOne({
-    merchant: dharti._id,
-    orderStatus: { $nin: ["CANCELLED", "REJECTED"] },
-    totalAmount: { $gt: 0 },
-  })
-    .sort({ createdAt: -1 })
-    .lean();
-  if (agriOrder) {
-    const ar = await postAgriSalesOrderAr(agriOrder, null);
-    if (ar?.ok) {
-      pass(
-        "postAgriSalesOrderAr idempotent",
-        `${agriOrder.orderNumber} skipped=${Boolean(ar.skipped)} created=${ar.sellPost?.created}`
-      );
-    } else {
-      fail("postAgriSalesOrderAr idempotent", ar?.error || JSON.stringify(ar));
-    }
-  } else {
-    pass("postAgriSalesOrderAr idempotent", "skipped — no active B2B order for Dharti");
-  }
-
-  // Reject B2B path still blocks cancelled no-merchant (documentation assert)
-  const cancelledNoMerchant = await AgriSalesOrder.findOne({
-    orderNumber: "AGR-260504-008",
-  })
-    .select("orderNumber merchant orderStatus totalAmount")
-    .lean();
-  if (cancelledNoMerchant) {
-    const skip = await postAgriSalesOrderAr(cancelledNoMerchant, null);
-    if (skip?.skipped || skip?.reason === "no_merchant" || skip?.ok) {
-      pass(
-        "AGR-260504-008 still skipped for money ledger (no merchant)",
-        `status=${cancelledNoMerchant.orderStatus} merchant=${cancelledNoMerchant.merchant}`
-      );
-    } else {
-      fail("AGR-260504-008 skip expected", JSON.stringify(skip));
-    }
-  } else {
-    pass("AGR-260504-008 check", "order not found (ok)");
-  }
+  pass("postAgriSalesOrderAr idempotent", "skipped — Ram Agri models removed");
+  pass("AGR-260504-008 check", "skipped — Ram Agri models removed");
 
   // --- cleanup: reverse ₹1 tests ---
   console.log("\n[cleanup] reversing AUTOTEST ₹1 entries…");

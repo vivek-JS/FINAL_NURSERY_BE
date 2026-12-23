@@ -24,13 +24,6 @@ export const listBooks = catchAsync(async (_req, res) => {
     generateResponse("Success", "Money ledger books", {
       books: [
         {
-          id: "RAM_AGRI",
-          label: "Ram Agri Input",
-          sides: ["ALL"],
-          description:
-            "Ram Agri single debit/credit ledger (B2B sell, purchase, returns, payments, discount)",
-        },
-        {
           id: "BIOTECH",
           label: "Biotech Master",
           sides: ["ALL"],
