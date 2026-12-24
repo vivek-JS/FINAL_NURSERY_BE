@@ -61,9 +61,9 @@ test("shed board reads stored not-ready expected", () => {
   );
 });
 
-test("ready leftover stays on the shed board", () => {
+test("ready leftover keeps mortality on the shed board", () => {
   assert.deepEqual(expectedOnLine({ waste: false, ready: true, remaining: 3840, readyNow: 3456 }), {
-    expected: 384,
-    expectedMortality: 0,
+    expected: 345,
+    expectedMortality: 39,
   });
 });

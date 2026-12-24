@@ -10,6 +10,7 @@ import { isWasteStock } from "../utility/wasteStock.js";
 import { splitLagwadQtyForSlot } from "../utility/lagwadSlotPlantsSplit.js";
 import { lagwadExpectedFields, stockToday } from "../utility/stockExpected.js";
 import { refreshPlantOutwardExpected } from "./stockExpectedRefresh.service.js";
+import { startOfIstSunday } from "./secondaryHardeningDispatch/logic.js";
 
 /** Not-ready shed Expected is shown after this lagwad mortality. Ready stock is unchanged. */
 export const SHED_EXPECTED_MORTALITY_PCT = 10;
@@ -49,15 +50,34 @@ function readyNowOnLine(si, remaining, ready) {
  * Expected plants still to become ready.
  * Not ready: stored 90% of remaining. Ready board still shows remainder not counted as Current.
  */
+/** WhatsApp / shed Gone counts only loads on or after this IST Sunday. */
+export function goneLoadIsCurrentWeek(loadedAt, weekStart) {
+  if (!loadedAt || !weekStart) return false;
+  return new Date(loadedAt).getTime() >= weekStart.getTime();
+}
+
 export function expectedOnLine({ waste, ready, remaining, readyNow, si, today, secondaryDays }) {
   if (waste) return { expected: 0, expectedMortality: 0 };
   const rem = qty(remaining);
   if (ready) {
     const waiting = Math.max(0, rem - qty(readyNow));
-    return { expected: waiting, expectedMortality: 0 };
+    if (waiting < 1) return { expected: 0, expectedMortality: 0 };
+    const split = splitLagwadQtyForSlot(waiting, SHED_EXPECTED_MORTALITY_PCT);
+    return { expected: split.actualPlants, expectedMortality: split.expectedMortality };
   }
   if (si && si.expectedPlants != null && si.expectedMortality != null && si.mortalityPct != null) {
-    return { expected: qty(si.expectedPlants), expectedMortality: qty(si.expectedMortality) };
+    let expected = qty(si.expectedPlants);
+    let expectedMortality = qty(si.expectedMortality);
+    if (rem > 0 && expectedMortality < 1 && expected >= rem) {
+      const fields = lagwadExpectedFields(
+        { ...(si || {}), availableQuantity: rem, oldStock: false },
+        today,
+        secondaryDays
+      );
+      expected = fields.expectedPlants;
+      expectedMortality = fields.expectedMortality;
+    }
+    return { expected, expectedMortality };
   }
   const fields = lagwadExpectedFields(
     { ...(si || {}), availableQuantity: rem, oldStock: false },
@@ -98,6 +118,15 @@ export function goneFlowDates({ dispatch, order, dispatchId, loadedAt } = {}) {
       ? order.vehicleLoadedAt
       : null);
   return { dispatchedAt, loadedAt: loadAt || null };
+}
+
+/** Batches that still hold plants in the shed (finished batches drop out of shed totals). */
+function stockBatches(batches) {
+  return (batches || []).filter((batch) => qty(batch.remaining) > 0);
+}
+
+function sumStockBatches(batches, key) {
+  return stockBatches(batches).reduce((acc, row) => acc + qty(row[key]), 0);
 }
 
 function lineReadiness(si, secondaryDays, today) {
@@ -142,29 +171,30 @@ export function finalizeShedStockPayload(shedRows, today) {
         expectedMortality,
       };
     });
-    const sum = (key) => batches.reduce((acc, row) => acc + qty(row[key]), 0);
+    const sumAll = (key) => batches.reduce((acc, row) => acc + qty(row[key]), 0);
     return {
       ...shed,
       batches,
       batchCount: batches.length,
-      activeBatchCount: batches.filter((row) => qty(row.remaining) > 0).length,
-      sowed: sum("sowed"),
-      returned: sum("returned"),
-      remaining: sum("remaining"),
-      current: sum("current"),
-      readyRemaining: sum("current"),
-      expected: sum("expected"),
-      expectedMortality: sum("expectedMortality"),
-      waste: sum("waste"),
-      gone: sum("gone"),
-      destroyed: sum("destroyed"),
-      toOrders: sum("toOrders"),
-      otherGone: sum("otherGone"),
+      activeBatchCount: stockBatches(batches).length,
+      sowed: sumStockBatches(batches, "sowed"),
+      returned: sumStockBatches(batches, "returned"),
+      remaining: sumAll("remaining"),
+      current: sumAll("current"),
+      readyRemaining: sumAll("current"),
+      expected: sumAll("expected"),
+      expectedMortality: sumAll("expectedMortality"),
+      waste: sumStockBatches(batches, "waste"),
+      gone: sumStockBatches(batches, "gone"),
+      destroyed: sumStockBatches(batches, "destroyed"),
+      toOrders: sumStockBatches(batches, "toOrders"),
+      otherGone: sumStockBatches(batches, "otherGone"),
     };
   });
   const sum = (key) => sheds.reduce((acc, row) => acc + qty(row[key]), 0);
   return {
     today: day,
+    goneWeekStart: null,
     totals: {
       sheds: sheds.length,
       batches: sheds.reduce((acc, row) => acc + row.batchCount, 0),
@@ -187,6 +217,7 @@ export function finalizeShedStockPayload(shedRows, today) {
 
 export async function loadShedStockPayload({ plantId } = {}) {
   const today = stockToday();
+  const goneWeekStart = startOfIstSunday(today.toDate());
   const batchQuery = { isActive: { $ne: false } };
   if (plantId && mongoose.Types.ObjectId.isValid(String(plantId))) {
     batchQuery.plantCmsId = new mongoose.Types.ObjectId(String(plantId));
@@ -383,8 +414,7 @@ export async function loadShedStockPayload({ plantId } = {}) {
 
   const shedRows = [...sheds.entries()].map(([shed, byBatch]) => {
     const batchRows = [...byBatch.values()].map((b) => {
-      const gone = Math.max(0, b.sowed + b.returned - b.remaining);
-      const toOrders = Math.min(b.toOrders, gone || b.toOrders);
+      const gonePhysical = Math.max(0, b.sowed + b.returned - b.remaining);
       const orderFields = (orderId) => {
         const order = orderById.get(orderId);
         return {
@@ -425,20 +455,27 @@ export async function loadShedStockPayload({ plantId } = {}) {
             dispatchId: entry.dispatchId,
             loadedAt: entry.loadedAt,
           });
+          const loadedAt = dates.loadedAt;
           return {
             loadId: entry.loadId,
             orderId: entry.orderId,
             inwardId: entry.inwardId || "",
             ...orderFields(entry.orderId),
             plants: entry.plants,
-            loadedAt: dates.loadedAt,
+            loadedAt,
             dispatchedAt: dates.dispatchedAt,
             dispatchId: entry.dispatchId || "",
             transportId: dispatch?.transportId || "",
             vehicleNumber: dispatch?.vehicleNumber || dispatch?.vehicleName || "",
+            isOldGone: !goneLoadIsCurrentWeek(loadedAt, goneWeekStart),
           };
         })
         .sort((a, c) => new Date(c.loadedAt || 0) - new Date(a.loadedAt || 0));
+      const toOrders = loads
+        .filter((row) => !row.isOldGone)
+        .reduce((acc, row) => acc + qty(row.plants), 0);
+      const gone = gonePhysical;
+      const otherGone = Math.max(0, gonePhysical - toOrders - b.destroyed);
       return {
         batchId: b.batchId,
         batchNumber: b.batchNumber,
@@ -457,7 +494,7 @@ export async function loadShedStockPayload({ plantId } = {}) {
         gone,
         destroyed: b.destroyed,
         toOrders,
-        otherGone: Math.max(0, gone - toOrders - b.destroyed),
+        otherGone,
         lines: b.lines.sort((a, c) => new Date(a.lagwadDate || 0) - new Date(c.lagwadDate || 0)),
         orders,
         loads,
@@ -466,29 +503,31 @@ export async function loadShedStockPayload({ plantId } = {}) {
     batchRows.sort(
       (a, c) => c.remaining - a.remaining || c.sowed - a.sowed || a.batchNumber.localeCompare(c.batchNumber)
     );
-    const sum = (key) => batchRows.reduce((acc, row) => acc + row[key], 0);
+    const sumAll = (key) => batchRows.reduce((acc, row) => acc + row[key], 0);
     return {
       shed,
       batchCount: batchRows.length,
-      activeBatchCount: batchRows.filter((row) => row.remaining > 0).length,
-      sowed: sum("sowed"),
-      returned: sum("returned"),
-      remaining: sum("remaining"),
-      readyRemaining: sum("readyRemaining"),
-      expected: sum("expected"),
-      expectedMortality: sum("expectedMortality"),
-      waste: sum("waste"),
-      gone: sum("gone"),
-      destroyed: sum("destroyed"),
-      toOrders: sum("toOrders"),
-      otherGone: sum("otherGone"),
+      activeBatchCount: stockBatches(batchRows).length,
+      sowed: sumStockBatches(batchRows, "sowed"),
+      returned: sumStockBatches(batchRows, "returned"),
+      remaining: sumAll("remaining"),
+      readyRemaining: sumAll("readyRemaining"),
+      expected: sumAll("expected"),
+      expectedMortality: sumAll("expectedMortality"),
+      waste: sumStockBatches(batchRows, "waste"),
+      gone: sumStockBatches(batchRows, "gone"),
+      destroyed: sumStockBatches(batchRows, "destroyed"),
+      toOrders: sumStockBatches(batchRows, "toOrders"),
+      otherGone: sumStockBatches(batchRows, "otherGone"),
       batches: batchRows,
     };
   });
 
   shedRows.sort((a, c) => c.remaining - a.remaining || c.sowed - a.sowed || a.shed.localeCompare(c.shed));
 
-  return finalizeShedStockPayload(shedRows, today.format("YYYY-MM-DD"));
+  const payload = finalizeShedStockPayload(shedRows, today.format("YYYY-MM-DD"));
+  payload.goneWeekStart = goneWeekStart.toISOString();
+  return payload;
 }
 
 function emptyPayload() {

@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  finalizeShedStockPayload,
+  goneLoadIsCurrentWeek,
+} from "../services/capacityShedStock.service.js";
+
+test("gone loads before this IST Sunday are old", () => {
+  const weekStart = new Date("2026-12-20T00:00:00+05:30");
+  assert.equal(goneLoadIsCurrentWeek("2026-12-19T06:30:00.000Z", weekStart), false);
+  assert.equal(goneLoadIsCurrentWeek("2026-12-23T06:41:57.041Z", weekStart), true);
+});
+
+test("shed sowed and gone sum only batches that still have stock", () => {
+  const payload = finalizeShedStockPayload(
+    [
+      {
+        shed: "Rajgad",
+        batches: [
+          {
+            batchNumber: "RB_1601",
+            sowed: 1000,
+            returned: 0,
+            remaining: 800,
+            waste: 0,
+            gone: 200,
+            destroyed: 0,
+            toOrders: 200,
+            otherGone: 0,
+            lines: [],
+          },
+          {
+            batchNumber: "RB 510",
+            sowed: 5000,
+            returned: 0,
+            remaining: 0,
+            waste: 0,
+            gone: 5000,
+            destroyed: 0,
+            toOrders: 3000,
+            otherGone: 2000,
+            lines: [],
+          },
+        ],
+      },
+    ],
+    "2026-12-24"
+  );
+
+  assert.equal(payload.sheds[0].sowed, 1000);
+  assert.equal(payload.sheds[0].gone, 200);
+  assert.equal(payload.sheds[0].toOrders, 200);
+  assert.equal(payload.sheds[0].activeBatchCount, 1);
+  assert.equal(payload.totals.sowed, 1000);
+});
