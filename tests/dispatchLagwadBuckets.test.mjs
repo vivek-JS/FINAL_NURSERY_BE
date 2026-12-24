@@ -88,6 +88,15 @@ test("live count day keeps full plants; lagwad after it drops 10 percent mortali
   assert.equal(lagwadBoardQty({ availableQuantity: 1000, inwardDate: ist("2026-10-04") }, "2026-10-04"), 1000);
   assert.equal(lagwadBoardQty({ availableQuantity: 1000, inwardDate: ist("2026-09-16") }, "2026-10-04"), 1000);
   assert.equal(lagwadBoardQty({ availableQuantity: 1000, inwardDate: ist("2026-10-05") }, "2026-10-04"), 900);
+});
+
+test("old june lagwad is excluded from sellable dispatch qty", () => {
+  assert.equal(lagwadBoardQty({ availableQuantity: 5000, label: "खुप जुने" }, null), 0);
+  assert.equal(lagwadBoardQty({ availableQuantity: 5000, batchNumber: "SB Old" }, null), 0);
+  assert.equal(lagwadBoardQty({ availableQuantity: 1000, label: "जुने Fresh" }, null), 900);
+});
+
+test("notebook count keeps gross qty for lagwad before count day", () => {
   const windows = bucketWindows("2026-11-08", "2026-11-12", 5);
   fillLagwad(windows, [
     { availableQuantity: 438924, inwardDate: ist("2026-09-30"), expectedReadyDate: ist("2026-10-20") },

@@ -7,7 +7,7 @@ import PlantOutward from "../models/plantOutward.model.js";
 import DispatchBatch from "../models/dispatchBatch.model.js";
 import { DISPATCH_DUE_STATUSES } from "../utility/dispatchLagwadBuckets.js";
 import { createShortTtlCache } from "../utility/shortTtlCache.js";
-import { isWasteStock } from "../utility/wasteStock.js";
+import { isOldBatchName, isOldLagwadStock, isWasteStock } from "../utility/wasteStock.js";
 
 const ORDER_SELECT =
   "-_id orderStatus numberOfPlants additionalPlants remainingPlants deliveryDate plantSubtype quotaSource vehicleLoaded vehicleLoadedQuantity sowingDone sowingCoverSources.plants sowingPartialCover.plants";
@@ -85,20 +85,28 @@ export function loadOpenLagwadLines() {
       },
     ]);
     const live = rows.filter((r) => !isWasteStock(r));
-    const missing = [...new Set(live.filter((r) => !r.expectedReadyDate && r.inwardDate).map((r) => String(r.batchId)))];
-    const readyDays = new Map();
-    if (missing.length) {
-      const batches = await DispatchBatch.find({ _id: { $in: missing.map(oid) } }).select("secondaryPlantReadyDays").lean();
-      for (const b of batches) readyDays.set(String(b._id), Number(b.secondaryPlantReadyDays) || 0);
-    }
-    return live.map((r) => ({
-      slotId: String(r.slotId),
-      availableQuantity: r.availableQuantity,
-      inwardDate: r.inwardDate || null,
-      expectedReadyDate:
-        r.expectedReadyDate ||
-        (r.inwardDate ? moment(r.inwardDate).add(readyDays.get(String(r.batchId)) || 0, "days").toDate() : null),
-    }));
+    const batchIds = [...new Set(live.map((r) => String(r.batchId || "")).filter((id) => mongoose.isValidObjectId(id)))];
+    const batches = batchIds.length
+      ? await DispatchBatch.find({ _id: { $in: batchIds.map(oid) } }).select("batchNumber secondaryPlantReadyDays").lean()
+      : [];
+    const batchById = new Map(batches.map((b) => [String(b._id), b]));
+    const readyDays = new Map(batches.map((b) => [String(b._id), Number(b.secondaryPlantReadyDays) || 0]));
+    return live
+      .filter((r) => {
+        const batchNumber = batchById.get(String(r.batchId))?.batchNumber || "";
+        return !isOldLagwadStock(r) && !isOldBatchName(batchNumber);
+      })
+      .map((r) => ({
+        slotId: String(r.slotId),
+        batchNumber: batchById.get(String(r.batchId))?.batchNumber || "",
+        availableQuantity: r.availableQuantity,
+        inwardDate: r.inwardDate || null,
+        label: String(r.label || "").trim(),
+        remarks: String(r.remarks || "").trim(),
+        expectedReadyDate:
+          r.expectedReadyDate ||
+          (r.inwardDate ? moment(r.inwardDate).add(readyDays.get(String(r.batchId)) || 0, "days").toDate() : null),
+      }));
   });
 }
 
@@ -135,7 +143,12 @@ export async function loadSlotLagwadLines(slotIds) {
     ? await DispatchBatch.find({ _id: { $in: batchIds.map(oid) } }).select("batchNumber secondaryPlantReadyDays").lean()
     : [];
   const byId = new Map(batches.map((b) => [String(b._id), b]));
-  return liveRows.map((r) => {
+  return liveRows
+    .filter((r) => {
+      const batchNumber = byId.get(String(r.batchId))?.batchNumber || "";
+      return !isOldLagwadStock(r) && !isOldBatchName(batchNumber);
+    })
+    .map((r) => {
     const batch = byId.get(String(r.batchId));
     return {
       availableQuantity: r.availableQuantity,

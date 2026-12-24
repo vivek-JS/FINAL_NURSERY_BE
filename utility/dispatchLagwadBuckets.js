@@ -1,6 +1,7 @@
 import moment from "moment";
 import { IST_OFFSET, deliveryDateToIstMoment } from "./istSlotDate.js";
 import { splitLagwadQtyForSlot } from "./lagwadSlotPlantsSplit.js";
+import { isOldBatchName, isOldLagwadStock, isWasteStock } from "./wasteStock.js";
 
 export const DISPATCH_DUE_STATUSES = [
   "ACCEPTED",
@@ -133,18 +134,22 @@ export function fillUnbatchedAfter(windows, orders) {
 }
 
 /**
- * Plants shown on the dispatch board.
- * A live notebook count is plants already in hand, so no mortality.
- * Lagwad planted after that count still drops the 10% mortality.
- * Crops with no count day keep the 10% on every line.
+ * Sellable shed lagwad for dispatch / can-sell (same as Expected after mortality on the shed board).
+ * Waste and old / june stock stay out. Notebook count-day plants stay gross; newer inward is 90%.
  */
-export function lagwadBoardQty(line, liveCountAsOn) {
-  const avail = Math.max(0, Math.floor(Number(line?.availableQuantity) || 0));
+export function lagwadSellableQty(line, liveCountAsOn) {
+  if (!line || isWasteStock(line) || isOldLagwadStock(line) || isOldBatchName(line?.batchNumber)) return 0;
+  const avail = positive(line?.availableQuantity);
   if (!avail) return 0;
   const cut = typeof liveCountAsOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(liveCountAsOn) ? liveCountAsOn : null;
   const inward = line?.inwardDate ? deliveryDateToIstMoment(line.inwardDate)?.format(YMD) : null;
   if (cut && inward && inward <= cut) return avail;
   return splitLagwadQtyForSlot(avail).actualPlants;
+}
+
+/** @deprecated Use lagwadSellableQty — kept for older imports. */
+export function lagwadBoardQty(line, liveCountAsOn) {
+  return lagwadSellableQty(line, liveCountAsOn);
 }
 
 /** Lagwad on the board. Mortality applies only to planting after a live count day. */
