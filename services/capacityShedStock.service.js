@@ -10,7 +10,7 @@ import { isWasteStock } from "../utility/wasteStock.js";
 import { splitLagwadQtyForSlot } from "../utility/lagwadSlotPlantsSplit.js";
 import { lagwadExpectedFields, stockToday } from "../utility/stockExpected.js";
 import { refreshPlantOutwardExpected } from "./stockExpectedRefresh.service.js";
-import { startOfIstSunday } from "./secondaryHardeningDispatch/logic.js";
+import { startOfIstSunday } from "../utility/istSunday.js";
 
 /** Not-ready shed Expected is shown after this lagwad mortality. Ready stock is unchanged. */
 export const SHED_EXPECTED_MORTALITY_PCT = 10;
