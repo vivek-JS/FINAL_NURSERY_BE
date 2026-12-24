@@ -139,7 +139,6 @@ import {
   getSmartShedCapacity,
 } from "../controllers/capacitySheet.controller.js";
 import { getSafeZone, getSafeZoneOrders, getVirtualCover } from "../controllers/safeZone.controller.js";
-import { askCapacityAnalyst } from "../controllers/capacityAsk.controller.js";
 import {
   getDispatchActualStock,
   getDispatchLagwadBoard,
@@ -199,7 +198,6 @@ router.get("/dispatch-lagwad/crops", getDispatchLagwadCrops); // Ram Live: crop/
 router.get("/dispatch-lagwad/slot", getDispatchSlotLines); // Ram Live: orders and age-wise lagwad for one can-sell card
 router.get("/dispatch-lagwad", getDispatchLagwadBoard); // Ram Live: dispatch due vs lagwad by day windows
 router.post("/dispatch-lagwad/ask", askDispatchAnalyst); // Ram Live: booking insights; AI text includes the same span before and after
-router.post("/capacity-ask", askCapacityAnalyst);
 router.post("/sow-batch/destroy", postDestroySowBatch); // Destroy sown plants of a slot sowing batch
 router.post("/sow-batch/irrelevant", postSowBatchIrrelevant); // Super admin: exclude batch excess from stock
 router.post("/sow-batch/mortality-to-excess", postReleaseBatchMortality); // Super admin: move mortality hold-back into excess

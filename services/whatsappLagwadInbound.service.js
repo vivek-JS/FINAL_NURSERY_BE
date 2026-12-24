@@ -14,6 +14,7 @@ import {
   parseLagwadSlip,
 } from "./lagwadWhatsappSlipParser.service.js";
 import { alertAdmins } from "./whatsappAlertService.js";
+import { splitLagwadQtyForSlot } from "../utility/lagwadSlotPlantsSplit.js";
 
 const DEFAULT_CAVITY = 104;
 const seenMessageIds = new Set();
@@ -97,6 +98,17 @@ export async function buildLagwadPendingItems(parsed) {
     const r1 = Number(it.sizeSplit?.R1) || 0;
     const r2 = Number(it.sizeSplit?.R2) || 0;
     const r3 = Number(it.sizeSplit?.R3) || 0;
+    const expected = ["R1", "R2", "R3"].reduce(
+      (sum, code) => {
+        const qty = code === "R1" ? r1 : code === "R2" ? r2 : r3;
+        const split = splitLagwadQtyForSlot(qty, 10);
+        return {
+          expectedPlants: sum.expectedPlants + split.actualPlants,
+          expectedMortality: sum.expectedMortality + split.expectedMortality,
+        };
+      },
+      { expectedPlants: 0, expectedMortality: 0 }
+    );
 
     return {
       rawLine: it.rawLine || "",
@@ -112,6 +124,9 @@ export async function buildLagwadPendingItems(parsed) {
       defaultedToBananaG9,
       sizeSplit: { R1: r1, R2: r2, R3: r3 },
       totalPlants: r1 + r2 + r3,
+      expectedPlants: expected.expectedPlants,
+      expectedMortality: expected.expectedMortality,
+      mortalityPct: 10,
       cavity: DEFAULT_CAVITY,
       recorded: false,
       recordError: "",

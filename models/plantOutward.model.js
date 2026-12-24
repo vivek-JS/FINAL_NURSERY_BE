@@ -5,6 +5,7 @@ import {
   safeSubtractNonNegative,
   clampUintForDb,
 } from "../utility/safeMongooseNumber.js";
+import { applyLagwadExpected, updateTouchesOnlyExpected } from "../utility/stockExpected.js";
 
 const activityLogSchema = new Schema(
   {
@@ -445,6 +446,25 @@ const secondaryInwardSchema = new Schema({
   oldStock: {
     type: Boolean,
     default: false,
+  },
+  /** 90% of remaining while the ready date is still ahead. 0 once the line is ready. */
+  expectedPlants: {
+    type: Number,
+    default: 0,
+    min: 0,
+  },
+  /** 10% lagwad mortality reserve on the plants still remaining. */
+  expectedMortality: {
+    type: Number,
+    default: 0,
+    min: 0,
+  },
+  /** Mortality % used for expectedPlants. Lagwad uses 10. */
+  mortalityPct: {
+    type: Number,
+    default: 10,
+    min: 0,
+    max: 50,
   },
   /** e.g. READY_PLANTS — imported ready stock from another nursery. */
   importSource: {
@@ -1060,8 +1080,48 @@ plantOutwardSchema.pre("save", function (next) {
       secondaryOutwardSummary
     );
   }
+  if (Array.isArray(this.secondaryInward)) {
+    this.secondaryInward.forEach((entry) => applyLagwadExpected(entry));
+  }
   next();
 });
+
+async function refreshLagwadExpectedAfterWrite(query) {
+  if (query.getOptions()?.skipStockExpectedRefresh) return;
+  if (updateTouchesOnlyExpected(query.getUpdate())) return;
+  try {
+    const { refreshPlantOutwardExpected } = await import(
+      "../services/stockExpectedRefresh.service.js"
+    );
+    await refreshPlantOutwardExpected(query.getFilter(), {
+      session: query.getOptions()?.session || null,
+    });
+  } catch (err) {
+    console.warn("[stockExpected] lagwad refresh failed", err?.message || err);
+  }
+}
+
+plantOutwardSchema.post("save", async function () {
+  if (!Array.isArray(this.secondaryInward) || !this.secondaryInward.length) return;
+  try {
+    const { refreshPlantOutwardExpected } = await import(
+      "../services/stockExpectedRefresh.service.js"
+    );
+    await refreshPlantOutwardExpected(
+      { _id: this._id },
+      { session: this.$session?.() || null }
+    );
+  } catch (err) {
+    console.warn("[stockExpected] lagwad save refresh failed", err?.message || err);
+  }
+});
+
+plantOutwardSchema.post(
+  ["updateOne", "updateMany", "findOneAndUpdate", "replaceOne"],
+  async function () {
+    await refreshLagwadExpectedAfterWrite(this);
+  }
+);
 
 // Add the transaction support method back
 plantOutwardSchema.statics.updateWithTransaction = async function (

@@ -1,4 +1,5 @@
 import { Schema, model } from "mongoose";
+import { applySowingExpected, updateTouchesOnlyExpected } from "../utility/stockExpected.js";
 
 /**
  * One sowing entry. Variety is a field, not a separate collection.
@@ -92,6 +93,12 @@ const sowingEntrySchema = new Schema(
     ],
     /** Sellable plants still here. Out plants are already subtracted. Can go minus. */
     remainingPlants: { type: Number, default: 0 },
+    /** Sellable plants whose ready date is still ahead. Remaining is already after mortality. */
+    expectedPlants: { type: Number, default: 0, min: 0 },
+    /** CMS mortality plants held on this sowing. */
+    expectedMortality: { type: Number, default: 0, min: 0 },
+    /** Mortality % used for this sowing. */
+    mortalityPct: { type: Number, default: 0, min: 0, max: 50 },
     /** Plants destroyed after sowing. Taken off sellable and remaining. */
     destroyedPlants: { type: Number, default: 0, min: 0 },
     /** Leftover plants sent to a later sowing. */
@@ -135,5 +142,51 @@ sowingEntrySchema.index({ isIrrelevant: 1, plantId: 1, subtypeId: 1, sowDay: -1 
 sowingEntrySchema.index({ isIrrelevant: 1, remainingPlants: -1, sowDay: -1 });
 sowingEntrySchema.index({ linkedOrderIds: 1, sowDay: -1 });
 
+sowingEntrySchema.pre("save", function (next) {
+  applySowingExpected(this);
+  next();
+});
+
+async function refreshSowingExpectedAfterWrite(query) {
+  if (query.getOptions()?.skipStockExpectedRefresh) return;
+  if (updateTouchesOnlyExpected(query.getUpdate())) return;
+  try {
+    const { refreshSowingExpected } = await import(
+      "../services/stockExpectedRefresh.service.js"
+    );
+    await refreshSowingExpected(query.getFilter(), {
+      session: query.getOptions()?.session || null,
+    });
+  } catch (err) {
+    console.warn("[stockExpected] sowing refresh failed", err?.message || err);
+  }
+}
+
+sowingEntrySchema.post(
+  ["updateOne", "updateMany", "findOneAndUpdate", "replaceOne"],
+  async function () {
+    await refreshSowingExpectedAfterWrite(this);
+  }
+);
+
 const SowingEntry = model("SowingEntry", sowingEntrySchema);
+
+const rawSowingBulkWrite = SowingEntry.bulkWrite.bind(SowingEntry);
+SowingEntry.bulkWrite = async function bulkWriteWithExpected(ops, options = {}) {
+  const result = await rawSowingBulkWrite(ops, options);
+  if (options?.skipStockExpectedRefresh) return result;
+  try {
+    const { refreshSowingExpected, filtersFromBulkOps } = await import(
+      "../services/stockExpectedRefresh.service.js"
+    );
+    const filters = filtersFromBulkOps(ops);
+    for (const filter of filters) {
+      await refreshSowingExpected(filter, { session: options?.session || null });
+    }
+  } catch (err) {
+    console.warn("[stockExpected] sowing bulk refresh failed", err?.message || err);
+  }
+  return result;
+};
+
 export default SowingEntry;

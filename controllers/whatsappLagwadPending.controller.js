@@ -5,6 +5,21 @@ import WhatsAppLagwadPending from "../models/whatsappLagwadPending.model.js";
 import { secondaryDirectLagwad } from "./plantOutward.controller.js";
 import { parseLagwadSlip } from "../services/lagwadWhatsappSlipParser.service.js";
 import { buildLagwadPendingItems } from "../services/whatsappLagwadInbound.service.js";
+import { splitLagwadQtyForSlot } from "../utility/lagwadSlotPlantsSplit.js";
+import { refreshPlantOutwardExpected } from "../services/stockExpectedRefresh.service.js";
+
+function expectedOfSplit(sizeSplit) {
+  return ["R1", "R2", "R3"].reduce(
+    (sum, code) => {
+      const split = splitLagwadQtyForSlot(sizeSplit?.[code] || 0, 10);
+      return {
+        expectedPlants: sum.expectedPlants + split.actualPlants,
+        expectedMortality: sum.expectedMortality + split.expectedMortality,
+      };
+    },
+    { expectedPlants: 0, expectedMortality: 0 }
+  );
+}
 
 const DEFAULT_CAVITY = 104;
 
@@ -180,6 +195,8 @@ export async function approveWhatsAppPendingLagwad(req, res) {
         defaultedToBananaG9: Boolean(raw.defaultedToBananaG9),
         sizeSplit: { R1: r1, R2: r2, R3: r3 },
         totalPlants,
+        ...expectedOfSplit({ R1: r1, R2: r2, R3: r3 }),
+        mortalityPct: 10,
         cavity,
         recorded: Boolean(raw.recorded),
         recordError: "",
@@ -223,6 +240,13 @@ export async function approveWhatsAppPendingLagwad(req, res) {
     doc.laboursGents = gents;
     doc.items = updatedItems;
     doc.calculatedTotal = updatedItems.reduce((s, it) => s + (Number(it.totalPlants) || 0), 0);
+
+    const recordedBatchIds = [
+      ...new Set(updatedItems.filter((it) => it.recorded && it.batchId).map((it) => String(it.batchId))),
+    ];
+    for (const batchId of recordedBatchIds) {
+      await refreshPlantOutwardExpected({ batchId });
+    }
 
     if (errors.length > 0) {
       await doc.save();

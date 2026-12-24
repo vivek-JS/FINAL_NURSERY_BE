@@ -9,6 +9,7 @@ import {
   relocateSecondaryInwardSlotOnCalendarReady,
   secondaryInwardCalendarReady,
 } from "./secondaryShedSlotStock.service.js";
+import { refreshAllStockExpected } from "./stockExpectedRefresh.service.js";
 
 const BATCH_SELECT =
   "batchNumber dateAdded primaryPlantReadyDays secondaryPlantReadyDays plantCmsId plantSubtypeId";
@@ -67,7 +68,15 @@ export async function runCalendarReadySlotRelocate({ asOfDate = new Date() } = {
     }
   }
 
-  return { relocated, skipped, errors, asOf: today.format("YYYY-MM-DD") };
+  let expectedRefresh = null;
+  try {
+    expectedRefresh = await refreshAllStockExpected({ asOfDate });
+  } catch (err) {
+    errors += 1;
+    console.warn("[CalendarReadyRelocate] expected refresh", err?.message || err);
+  }
+
+  return { relocated, skipped, errors, expectedRefresh, asOf: today.format("YYYY-MM-DD") };
 }
 
 export function computeOverdueDays(expectedReadyDate, asOfDate = new Date()) {
