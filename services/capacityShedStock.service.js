@@ -6,7 +6,7 @@ import Dispatch from "../models/dispatch.model.js";
 import PlantCms from "../models/plantCms.model.js";
 import Order from "../models/order.model.js";
 import { safeNonNegativeInt } from "../utility/safeMongooseNumber.js";
-import { isWasteStock } from "../utility/wasteStock.js";
+import { isOldBatchName, isOldLagwadStock, isWasteStock } from "../utility/wasteStock.js";
 import { splitLagwadQtyForSlot } from "../utility/lagwadSlotPlantsSplit.js";
 import { lagwadExpectedFields, stockToday } from "../utility/stockExpected.js";
 import { refreshPlantOutwardExpected } from "./stockExpectedRefresh.service.js";
@@ -157,10 +157,10 @@ export function finalizeShedStockPayload(shedRows, today) {
         ? lines.reduce((acc, line) => acc + line.current, 0)
         : qty(batch.current ?? batch.readyRemaining);
       const expected = lines.length
-        ? lines.reduce((acc, line) => acc + line.expected, 0)
+        ? lines.reduce((acc, line) => acc + (line.oldStock ? 0 : line.expected), 0)
         : qty(batch.expected);
       const expectedMortality = lines.length
-        ? lines.reduce((acc, line) => acc + line.expectedMortality, 0)
+        ? lines.reduce((acc, line) => acc + (line.oldStock ? 0 : line.expectedMortality), 0)
         : qty(batch.expectedMortality);
       return {
         ...batch,
@@ -182,8 +182,8 @@ export function finalizeShedStockPayload(shedRows, today) {
       remaining: sumAll("remaining"),
       current: sumAll("current"),
       readyRemaining: sumAll("current"),
-      expected: sumAll("expected"),
-      expectedMortality: sumAll("expectedMortality"),
+      expected: sumStockBatches(batches, "expected"),
+      expectedMortality: sumStockBatches(batches, "expectedMortality"),
       waste: sumStockBatches(batches, "waste"),
       gone: sumStockBatches(batches, "gone"),
       destroyed: sumStockBatches(batches, "destroyed"),
@@ -315,15 +315,18 @@ export async function loadShedStockPayload({ plantId } = {}) {
       if (isReturn) bucket.returned += sowed;
       else bucket.sowed += sowed;
       const readyNow = waste ? 0 : readyNowOnLine(si, remaining, ready);
-      const expectedParts = expectedOnLine({
-        waste,
-        ready,
-        remaining,
-        readyNow,
-        si,
-        today,
-        secondaryDays,
-      });
+      const oldStock = isOldLagwadStock(si) || isOldBatchName(batch?.batchNumber);
+      const expectedParts = oldStock
+        ? { expected: 0, expectedMortality: 0 }
+        : expectedOnLine({
+            waste,
+            ready,
+            remaining,
+            readyNow,
+            si,
+            today,
+            secondaryDays,
+          });
       bucket.remaining += counted;
       bucket.waste += waste ? remaining : 0;
       bucket.destroyed += destroyed;
@@ -336,6 +339,7 @@ export async function loadShedStockPayload({ plantId } = {}) {
         cavity: Number(si.cavity) || 0,
         label: String(si.label || "").trim(),
         remarks: String(si.remarks || "").trim(),
+        oldStock,
         waste,
         lagwadDate: si.secondaryInwardDate || null,
         readyDate: readyDate || null,
@@ -512,8 +516,8 @@ export async function loadShedStockPayload({ plantId } = {}) {
       returned: sumStockBatches(batchRows, "returned"),
       remaining: sumAll("remaining"),
       readyRemaining: sumAll("readyRemaining"),
-      expected: sumAll("expected"),
-      expectedMortality: sumAll("expectedMortality"),
+      expected: sumStockBatches(batchRows, "expected"),
+      expectedMortality: sumStockBatches(batchRows, "expectedMortality"),
       waste: sumStockBatches(batchRows, "waste"),
       gone: sumStockBatches(batchRows, "gone"),
       destroyed: sumStockBatches(batchRows, "destroyed"),
