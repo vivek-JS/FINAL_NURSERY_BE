@@ -8,6 +8,7 @@
 import { devanagariToAsciiDigits } from "../utility/devanagariNumerals.js";
 import { looksLikeWorkOfMessage } from "./workOfWhatsappSlipParser.service.js";
 import {
+  isPapayaSowingQtyVarietyLine,
   mapPapayaVarietyLabel,
   parseSowDate,
   resolvePlantAndSubtype,
@@ -23,7 +24,7 @@ const VARIETY_QTY_RE = /^(.+?)\s+(\d[\d,]*)\s*$/;
 const DASHED_QTY_RE = /^.+\s*[-–—]\s*\d[\d,]*\s*$/;
 const NUMBERED_ITEM_RE = /^\s*\d+\s*[).:\-]\s*\S/;
 const COMPLETION_RE =
-  /(?:सोईंग|सोइंग|सॉइंग|पेरणी|लेड[ीि][जज़]\u093C?|gents|स्टार्ट\s*(?:टाइम|टाईम)|स्ट[ॉा][ॅ]?प\s*(?:टाइम|टाईम)|पाकिट|पाकीट|\bpkt\b|आज\s*टोटल)/i;
+  /(?:सोविंग|सोईंग|सोइंग|सॉइंग|\bsowing\b|पेरणी|लेड[ीि][जज़]\u093C?|gents|स्टार्ट\s*(?:टाइम|टाईम)|स्ट[ॉा][ॅ]?प\s*(?:टाइम|टाईम)|पाकिट|पाकीट|\bpkt\b|आज\s*टोटल)/i;
 const KOMB_RE = /(?:^|\s)(?:komb\b|कोंब|कोम्ब)/i;
 
 function asciiText(text) {
@@ -39,6 +40,7 @@ function looksLikeCompletionSlip(ascii) {
   const lines = ascii.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (lines.some((line) => NUMBERED_ITEM_RE.test(line))) return true;
   if (lines.some((line) => DASHED_QTY_RE.test(line))) return true;
+  if (lines.some((line) => isPapayaSowingQtyVarietyLine(line))) return true;
   return false;
 }
 

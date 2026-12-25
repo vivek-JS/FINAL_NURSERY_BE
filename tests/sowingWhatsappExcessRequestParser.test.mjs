@@ -7,7 +7,10 @@ import {
 } from "../services/sowingWhatsappExcessRequestParser.service.js";
 import { isSowingExcessRequestSource } from "../services/whatsappSowingExcessRequestInbound.service.js";
 import { parseKombWhatsappMessage } from "../services/kombWhatsappSlipParser.service.js";
-import { looksLikeSowingSlipMessage } from "../services/sowingWhatsappSlipParser.service.js";
+import {
+  looksLikeSowingSlipMessage,
+  parseSowingSlipWithCatalog,
+} from "../services/sowingWhatsappSlipParser.service.js";
 
 const PAPAYA = {
   _id: "p-pap",
@@ -72,6 +75,29 @@ test("English, mixed, and no-space variety names parse the same quantities", () 
   assert.equal(prefixed.items[0].plants, 15000);
   assert.equal(parseSowingExcessRequest("Excess: 23/12/26 W-46 15000").items[0].plants, 15000);
   assert.equal(parseSowingExcessRequest("एक्सेस 23/12/26 W-46 15000").items[0].rawVariety, "W-46");
+});
+
+test("papaya sowing slips with qty before Vikram 77 stay on the Enter-sow parser", async () => {
+  const text = `दिनाक - 24/12/26
+पपई सोविंग - 28,740 विक्रम 77`;
+  assert.equal(looksLikeSowingExcessRequestMessage(text), false);
+  assert.equal(parseSowingExcessRequest(text), null);
+  assert.equal(looksLikeSowingSlipMessage(text), true);
+
+  const resolved = parseSowingExcessRequestWithCatalog(text, [PAPAYA]);
+  assert.equal(resolved, null);
+
+  const slip = await parseSowingSlipWithCatalog(text, [PAPAYA], { useAiFallback: false });
+  assert.equal(slip.sowDate, "2026-12-24");
+  assert.equal(slip.items.length, 1);
+  assert.equal(slip.items[0].subtypeName, "Vikram 77");
+  assert.equal(slip.items[0].subtypeId, "s-vik");
+  assert.equal(slip.items[0].plantsSowed, 28740);
+
+  const withoutSowingWord = `दिनाक - 24/12/26
+पपई - 28,740 विक्रम 77`;
+  assert.equal(looksLikeSowingExcessRequestMessage(withoutSowingWord), false);
+  assert.equal(looksLikeSowingSlipMessage(withoutSowingWord), true);
 });
 
 test("dashed sowing slips and komb messages are not compact excess requests", () => {

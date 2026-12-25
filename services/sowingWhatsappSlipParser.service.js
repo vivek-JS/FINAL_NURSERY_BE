@@ -150,6 +150,11 @@ function parsePapayaCropQtyVarietyLine(trimmed) {
   return papayaItemFromQtyVariety(match[2], match[3], trimmed);
 }
 
+/** True for sowing-slip papaya lines whose qty sits before the variety. */
+export function isPapayaSowingQtyVarietyLine(trimmed) {
+  return Boolean(parseCropSowingQtyVarietyLine(trimmed) || parsePapayaCropQtyVarietyLine(trimmed));
+}
+
 function parseVarietyQtyLine(trimmed) {
   if (isMetaLine(trimmed)) return null;
   const match = String(trimmed || "").match(VARIETY_QTY_RE);

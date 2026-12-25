@@ -136,6 +136,24 @@ test("papaya sowing line with crop, qty, then 15 नंबर is a slip", async 
   assert.equal(resolved.items[0].plantsSowed, 60720);
 });
 
+test("papaya sowing line विक्रम 77 maps to Vikram 77", async () => {
+  const text = `दिनाक - 24/12/26
+पपई सोविंग - 28,740 विक्रम 77`;
+  assert.equal(looksLikeSowingSlipMessage(text), true);
+  const parsed = parseSowingSlipRegex(text);
+  assert.equal(parsed.sowDate, "2026-12-24");
+  assert.equal(parsed.items.length, 1);
+  assert.equal(parsed.items[0].rawCrop, "papaya");
+  assert.equal(parsed.items[0].rawVariety, "Vikram 77");
+  assert.equal(parsed.items[0].plantsSowed, 28740);
+
+  const resolved = await parseSowingSlipWithCatalog(text, [PAPAYA], { useAiFallback: false });
+  assert.equal(resolved.items[0].plantName, "Papaya");
+  assert.equal(resolved.items[0].subtypeName, "Vikram 77");
+  assert.equal(resolved.items[0].subtypeId, "s-vik");
+  assert.equal(resolved.items[0].plantsSowed, 28740);
+});
+
 test("papaya sowing line सुपरसन maps to Superson", async () => {
   const text = `दिनाक - 23/12/26
 पपई सोविंग - 17,100 सुपरसन`;
