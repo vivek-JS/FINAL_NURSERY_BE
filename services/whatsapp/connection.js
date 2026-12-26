@@ -51,7 +51,11 @@ export function isBookingOrderGroupSubject(subject = "") {
   return /\bbookings?\b/i.test(s);
 }
 
-/** Group JIDs whose messages we decrypt & route (sowing / load / Mission / Booking groups). */
+/** Group JIDs whose messages we decrypt & route (sowing / load / Mission / Booking / Hardening groups). */
+export function getAllowedGroupJids() {
+  return allowedGroupJids();
+}
+
 function allowedGroupJids() {
   return [
     ...new Set(
@@ -417,9 +421,10 @@ async function openSocket() {
       reconnectAttempt = 0;
       markLinked(socket);
       setStatus("connected");
-      setReady(true);
       console.log(`🟢 [WhatsApp] Connected as +${state.linkedPhone || "?"}`);
-      void refreshMissionVisitGroupAllowlist(socket);
+      void refreshMissionVisitGroupAllowlist(socket)
+        .catch((err) => console.warn("[WhatsApp] Group allowlist refresh failed:", err?.message || err))
+        .finally(() => setReady(true));
     } else if (connection === "close") {
       void onConnectionClosed(lastDisconnect);
     }
@@ -435,6 +440,9 @@ async function openSocket() {
     void import("../whatsappFarmerVisitInbound.service.js")
       .then(({ processFarmerVisitHistoryMessages }) => processFarmerVisitHistoryMessages(batch))
       .catch((err) => console.error("[WhatsApp] Farmer visit history failed:", err?.message || err));
+    void import("../whatsappHardeningDailyStatsInbound.service.js")
+      .then(({ processHardeningDailyStatsHistoryMessages }) => processHardeningDailyStatsHistoryMessages(batch))
+      .catch((err) => console.error("[WhatsApp] Hardening stats history failed:", err?.message || err));
   });
 
   socket.ev.on("messages.upsert", ({ messages, type }) => {

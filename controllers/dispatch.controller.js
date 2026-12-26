@@ -1896,7 +1896,7 @@ const updateDispatch = catchAsync(async (req, res, next) => {
     if (plantGapRows.length) {
       try {
         const { scheduleDispatchPlantGapAlerts } = await import(
-          "../services/dispatchPlantGap.service.js"
+          "../services/secondaryHardeningDispatch/plantGap.js"
         );
         scheduleDispatchPlantGapAlerts(updated._id, plantGapRows);
       } catch (e) {
@@ -2551,7 +2551,7 @@ const addOrderToDispatch = catchAsync(async (req, res, next) => {
     if (quickAddHasShedLoad) {
       try {
         const { scheduleDispatchPlantGapAlerts } = await import(
-          "../services/dispatchPlantGap.service.js"
+          "../services/secondaryHardeningDispatch/plantGap.js"
         );
         scheduleDispatchPlantGapAlerts(dispatchOid, [{ orderId, delta: qty }]);
       } catch (e) {

@@ -8,7 +8,7 @@ import Order from "../models/order.model.js";
 import { safeNonNegativeInt } from "../utility/safeMongooseNumber.js";
 import { isOldBatchName, isOldLagwadStock, isWasteStock } from "../utility/wasteStock.js";
 import { splitLagwadQtyForSlot } from "../utility/lagwadSlotPlantsSplit.js";
-import { lagwadExpectedFields, stockToday } from "../utility/stockExpected.js";
+import { lagwadExpectedFields, lagwadLineReady, stockToday } from "../utility/stockExpected.js";
 import { refreshPlantOutwardExpected } from "./stockExpectedRefresh.service.js";
 import { startOfIstSunday } from "../utility/istSunday.js";
 
@@ -39,16 +39,17 @@ function remainingOnLine(si) {
  */
 function readyNowOnLine(si, remaining, ready) {
   if (!ready || remaining < 1) return 0;
+  const sellable = splitLagwadQtyForSlot(remaining, SHED_EXPECTED_MORTALITY_PCT).actualPlants;
   const linked = Boolean(si?.linkedBookingSlotId);
   const syncedRaw = si?.slotStockSyncedPlants;
-  if (!linked && syncedRaw == null) return remaining;
+  if (!linked && syncedRaw == null) return sellable;
   const synced = qty(syncedRaw);
-  return Math.min(remaining, synced);
+  return Math.min(sellable, synced);
 }
 
 /**
- * Expected plants still to become ready.
- * Not ready: stored 90% of remaining. Ready board still shows remainder not counted as Current.
+ * Expected on shed board — from lagwadExpectedFields (stored on the line).
+ * Not ready: 90% sellable. Ready: physical remaining in shed.
  */
 /** WhatsApp / shed Gone counts only loads on or after this IST Sunday. */
 export function goneLoadIsCurrentWeek(loadedAt, weekStart) {
@@ -56,14 +57,25 @@ export function goneLoadIsCurrentWeek(loadedAt, weekStart) {
   return new Date(loadedAt).getTime() >= weekStart.getTime();
 }
 
+/** WhatsApp loads linked to one lagwad inward (or whole batch when inwardId empty). */
+export function goneToOrdersFromLoads(loads, inwardId, goneWeekStart) {
+  let toOrders = 0;
+  for (const row of loads || []) {
+    if (inwardId && idStr(row.inwardId) !== idStr(inwardId)) continue;
+    if (row.isOldGone) continue;
+    toOrders += qty(row.plants);
+  }
+  return toOrders;
+}
+
 export function expectedOnLine({ waste, ready, remaining, readyNow, si, today, secondaryDays }) {
   if (waste) return { expected: 0, expectedMortality: 0 };
   const rem = qty(remaining);
-  if (ready) {
-    const waiting = Math.max(0, rem - qty(readyNow));
-    if (waiting < 1) return { expected: 0, expectedMortality: 0 };
-    const split = splitLagwadQtyForSlot(waiting, SHED_EXPECTED_MORTALITY_PCT);
-    return { expected: split.actualPlants, expectedMortality: split.expectedMortality };
+  const todayDay = today || stockToday();
+  const isReady = ready || lagwadLineReady({ ...(si || {}), availableQuantity: rem }, todayDay, secondaryDays);
+  if (isReady) {
+    const split = splitLagwadQtyForSlot(rem, SHED_EXPECTED_MORTALITY_PCT);
+    return { expected: 0, expectedMortality: split.expectedMortality };
   }
   if (si && si.expectedPlants != null && si.expectedMortality != null && si.mortalityPct != null) {
     let expected = qty(si.expectedPlants);
@@ -135,13 +147,12 @@ function lineReadiness(si, secondaryDays, today) {
   if (!readyDate && si?.secondaryInwardDate) {
     readyDate = moment(si.secondaryInwardDate).add(secondaryDays, "days").toDate();
   }
-  const ready = readyDate ? moment(readyDate).startOf("day").isSameOrBefore(today) : false;
+  const ready = lagwadLineReady(si, today, secondaryDays);
   return { ready, readyDate };
 }
 
 /**
- * Current is ready-now stock. Expected is the API figure after mortality.
- * Totals are the sum of shed rows so every surface reads one count.
+ * Current = sellable ready now. Expected = not-ready sellable (90%). Ready → expected 0, mortality separate.
  */
 export function finalizeShedStockPayload(shedRows, today) {
   const day = today || moment().format("YYYY-MM-DD");
@@ -149,8 +160,8 @@ export function finalizeShedStockPayload(shedRows, today) {
     const batches = (shed.batches || []).map((batch) => {
       const lines = (batch.lines || []).map((line) => ({
         ...line,
-        current: qty(line.readyNow),
-        expected: qty(line.expected),
+        current: qty(line.current ?? line.readyNow),
+        expected: line.ready ? 0 : qty(line.expected),
         expectedMortality: qty(line.expectedMortality),
       }));
       const current = lines.length
@@ -475,11 +486,23 @@ export async function loadShedStockPayload({ plantId } = {}) {
           };
         })
         .sort((a, c) => new Date(c.loadedAt || 0) - new Date(a.loadedAt || 0));
-      const toOrders = loads
-        .filter((row) => !row.isOldGone)
-        .reduce((acc, row) => acc + qty(row.plants), 0);
-      const gone = gonePhysical;
+      const toOrders = goneToOrdersFromLoads(loads, "", goneWeekStart);
+      /** Board Gone = out this IST week (+ destroyed). Physical gap stays in otherGone / gonePhysical. */
+      const gone = toOrders + b.destroyed;
       const otherGone = Math.max(0, gonePhysical - toOrders - b.destroyed);
+      const lines = b.lines
+        .sort((a, c) => new Date(a.lagwadDate || 0) - new Date(c.lagwadDate || 0))
+        .map((line) => {
+          const lineToOrders = goneToOrdersFromLoads(loads, line.inwardId, goneWeekStart);
+          const lineDestroyed = qty(line.destroyed);
+          const linePhysicalGone = Math.max(0, qty(line.sowed) - qty(line.remaining));
+          return {
+            ...line,
+            toOrders: lineToOrders,
+            gone: lineToOrders + lineDestroyed,
+            otherGone: Math.max(0, linePhysicalGone - lineToOrders - lineDestroyed),
+          };
+        });
       return {
         batchId: b.batchId,
         batchNumber: b.batchNumber,
@@ -496,10 +519,11 @@ export async function loadShedStockPayload({ plantId } = {}) {
         expectedMortality: b.expectedMortality,
         waste: b.waste,
         gone,
+        gonePhysical,
         destroyed: b.destroyed,
         toOrders,
         otherGone,
-        lines: b.lines.sort((a, c) => new Date(a.lagwadDate || 0) - new Date(c.lagwadDate || 0)),
+        lines,
         orders,
         loads,
       };

@@ -29,6 +29,7 @@ import {
   formatSowingChangeLine,
   formatStockSowingLine,
   slipChoiceFooter,
+  SOWING_PICK_HEADING,
 } from "./whatsappSlipChoiceText.js";
 import Dispatch from "../models/dispatch.model.js";
 import DispatchBatch from "../models/dispatchBatch.model.js";
@@ -1771,7 +1772,7 @@ export function formatGapBatchPick({ transportId, qty, choices }) {
   return [
     `TID ${transportId}`,
     `कमी करा *${fmt(qty)}*`,
-    "सोइंग बदला",
+    SOWING_PICK_HEADING,
     "",
     ...(choices || []).map((row, index) => `${index + 1}) ${row.label} —> *${fmt(row.plants)}*`),
     "",
@@ -1868,7 +1869,7 @@ export function formatGapAddPick({ transportId, qty, choices }) {
   return [
     `TID ${transportId}`,
     `वाढवा *${fmt(qty)}*`,
-    "सोइंग बदला",
+    SOWING_PICK_HEADING,
     "",
     ...(choices || []).map((row, index) => `${index + 1}) ${row.label} —> *${fmt(row.plants)}*`),
     "",

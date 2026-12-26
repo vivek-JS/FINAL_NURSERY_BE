@@ -109,6 +109,8 @@ export async function createUnlinkedShedLoadFromWhatsapp({
   return doc;
 }
 
+export { formatUnlinkedShedLoadSaveReply } from "./secondaryHardeningDispatch/unlinkedLoad.js";
+
 export async function listUnlinkedShedLoads({
   status = "unlinked",
   plant = "",

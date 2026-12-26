@@ -166,6 +166,30 @@ export async function handleHardeningDailyStatsInboundMessage(msg) {
   return { handled: true, reason: "daily_stats_saved", stats: saved.stats };
 }
 
+/** Backfill from Baileys messaging-history.set (WHATSAPP_SYNC_HISTORY). */
+export async function processHardeningDailyStatsHistoryMessages(messages = []) {
+  const { getActiveSocket } = await import("./whatsapp/connection.js");
+  const { toInboundMessage } = await import("./whatsapp/messageAdapter.js");
+  const { sendWhatsAppText } = await import("./whatsapp/transport.js");
+  const socket = getActiveSocket();
+  let scanned = 0;
+  let saved = 0;
+  for (const raw of messages || []) {
+    scanned += 1;
+    try {
+      const msg = await toInboundMessage(raw, { socket, sendText: sendWhatsAppText });
+      const result = await handleHardeningDailyStatsInboundMessage(msg);
+      if (result?.handled && result?.reason === "daily_stats_saved") saved += 1;
+    } catch (err) {
+      console.warn("[HardeningDailyStats] history row skip:", err?.message || err);
+    }
+  }
+  if (saved) {
+    console.log(`[HardeningDailyStats] History sync saved ${saved} / scanned ${scanned}`);
+  }
+  return { scanned, saved };
+}
+
 export async function handleHardeningDailyStatsMessageEdit({
   messageId,
   chatJid,

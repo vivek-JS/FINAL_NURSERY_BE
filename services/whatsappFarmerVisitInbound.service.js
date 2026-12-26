@@ -371,24 +371,27 @@ export async function handleFarmerVisitInboundMessage(msg) {
 
     const today = await getTodayFarmerVisits({ visitDate, employeePhone10: phone10 });
     const summary = formatTodayFarmerVisitSummary(today.visits);
-    const village = parsedList[0]?.villageName || "";
-    const taluka = parsedList[0]?.talukaName || "";
-    const reply = [
-      created
-        ? `✅ Visit saved: ${names.join(" & ")}`
-        : `↩️ Already counted: ${names.join(" & ")}`,
-      village ? `📍 ${village}${taluka ? `, ( ${taluka})` : ""}` : null,
-      `Unique today: *${summary.uniqueFarmers}*`,
-      "",
-      summary.text,
-    ]
-      .filter((line) => line != null)
-      .join("\n");
 
-    try {
-      await msg.reply?.(reply);
-    } catch (err) {
-      console.warn("[FarmerVisitInbound] reply failed:", err?.message || err);
+    // Mission 100% Booking: record only — no bot message in the group (unless explicitly enabled).
+    if (process.env.WHATSAPP_FARMER_VISIT_GROUP_REPLY === "true") {
+      const village = parsedList[0]?.villageName || "";
+      const taluka = parsedList[0]?.talukaName || "";
+      const reply = [
+        created
+          ? `✅ Visit saved: ${names.join(" & ")}`
+          : `↩️ Already counted: ${names.join(" & ")}`,
+        village ? `📍 ${village}${taluka ? `, ( ${taluka})` : ""}` : null,
+        `Unique today: *${summary.uniqueFarmers}*`,
+        "",
+        summary.text,
+      ]
+        .filter((line) => line != null)
+        .join("\n");
+      try {
+        await msg.reply?.(reply);
+      } catch (err) {
+        console.warn("[FarmerVisitInbound] reply failed:", err?.message || err);
+      }
     }
 
     console.log(

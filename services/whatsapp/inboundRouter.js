@@ -19,6 +19,18 @@ async function routeInbound(raw) {
   }
   if (msg.fromMe || msg.isStatus) return;
 
+  try {
+    const { handleRamAgriWhatsappInbound } = await import(
+      "../../modules/ram-agri-input/channels/whatsapp/handler.js"
+    );
+    const rai = await handleRamAgriWhatsappInbound(msg).catch(logError("Ram Agri input inbound"));
+    if (rai?.handled) return;
+  } catch (err) {
+    if (!/Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(err?.message || err))) {
+      logError("Ram Agri input inbound")(err);
+    }
+  }
+
   // stock WM / stock P from any number, before the load handlers.
   const { handleExcessStockInboundMessage } = await import("../whatsappExcessStockInbound.service.js");
   const excessStock = await handleExcessStockInboundMessage(msg).catch(logError("Excess stock inbound"));
@@ -53,7 +65,7 @@ async function routeInbound(raw) {
       { handleBookingOrderInboundMessage },
       { handleFarmerVisitInboundMessage },
     ] = await Promise.all([
-      import("../whatsappHardeningLoadInbound.service.js"),
+      import("../secondaryHardeningDispatch/inbound.js"),
       import("../whatsappPrimaryInbound.service.js"),
       import("../whatsappLagwadInbound.service.js"),
       import("../whatsappWorkOfInbound.service.js"),
@@ -64,12 +76,12 @@ async function routeInbound(raw) {
     ]);
     const primary = await handlePrimaryWhatsappInboundMessage(msg).catch(logError("Primary slip inbound"));
     if (primary?.handled) return;
+    const lagwad = await handleLagwadSlipInboundMessage(msg).catch(logError("Lagwad slip inbound"));
+    if (lagwad?.handled) return;
     const hardening = await handleHardeningLoadInboundMessage(msg).catch(
       logError("Hardening load/return inbound")
     );
     if (hardening?.handled) return;
-    const lagwad = await handleLagwadSlipInboundMessage(msg).catch(logError("Lagwad slip inbound"));
-    if (lagwad?.handled) return;
     const workOf = await handleWorkOfInboundMessage(msg).catch(logError("Work-of inbound"));
     if (workOf?.handled) return;
     const att = await handleVillageAttendanceInboundMessage(msg).catch(logError("Village attendance inbound"));
@@ -113,7 +125,7 @@ async function routeInbound(raw) {
   ] = await Promise.all([
     import("../whatsappCampaignBridge.service.js"),
     import("../whatsappSowingInbound.service.js"),
-    import("../whatsappHardeningLoadInbound.service.js"),
+    import("../secondaryHardeningDispatch/inbound.js"),
     import("../whatsappOrderWebInbound.js"),
     import("../folioExpenseInbound.service.js"),
   ]);
@@ -138,6 +150,9 @@ async function routeInbound(raw) {
   const { handlePrimaryWhatsappInboundMessage } = await import("../whatsappPrimaryInbound.service.js");
   const primaryDm = await handlePrimaryWhatsappInboundMessage(msg).catch(logError("Primary slip inbound"));
   if (primaryDm?.handled) return;
+  const { handleLagwadSlipInboundMessage } = await import("../whatsappLagwadInbound.service.js");
+  const lagwadDm = await handleLagwadSlipInboundMessage(msg).catch(logError("Lagwad slip inbound"));
+  if (lagwadDm?.handled) return;
   const hardening = await handleHardeningLoadInboundMessage(msg).catch(
     logError("Hardening load/return inbound")
   );

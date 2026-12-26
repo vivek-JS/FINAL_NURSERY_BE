@@ -9,10 +9,10 @@ test("not-ready expected subtracts 10 percent mortality", () => {
   });
 });
 
-test("ready leftover keeps 10 percent mortality on the non-current portion", () => {
+test("ready line expected is 0; mortality reserve on full remaining", () => {
   assert.deepEqual(expectedOnLine({ waste: false, ready: true, remaining: 3840, readyNow: 3456 }), {
-    expected: 345,
-    expectedMortality: 39,
+    expected: 0,
+    expectedMortality: 384,
   });
 });
 

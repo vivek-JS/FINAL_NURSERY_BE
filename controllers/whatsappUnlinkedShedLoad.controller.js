@@ -5,7 +5,7 @@ import {
   getUnlinkedShedLoadById,
   linkUnlinkedLoadToInstantOrder,
   listUnlinkedShedLoads,
-} from "../services/whatsappUnlinkedShedLoad.service.js";
+} from "../services/secondaryHardeningDispatch/unlinkedLoad.js";
 
 export const getWhatsAppUnlinkedShedLoads = catchAsync(async (req, res) => {
   const { status, plant, limit, skip } = req.query || {};

@@ -105,6 +105,54 @@ const merchantSchema = new mongoose.Schema(
       ref: 'User',
       required: true,
     },
+    /** Ram Agri Input party (modules/ram-agri-input) */
+    isRamAgriInputParty: { type: Boolean, default: false, index: true },
+    partyRoles: {
+      type: [{ type: String, enum: ['BUYER', 'SUPPLIER'] }],
+      default: undefined,
+    },
+    partyType: {
+      type: String,
+      enum: ['MERCHANT', 'FARMER', 'COMPANY'],
+      default: 'MERCHANT',
+    },
+    firm: { type: String, trim: true },
+    village: { type: String, trim: true, index: true },
+    taluka: { type: String, trim: true },
+    district: { type: String, trim: true },
+    partyMobiles: [
+      {
+        number: { type: String, trim: true },
+        verified: { type: Boolean, default: false },
+      },
+    ],
+    partyAliases: { type: [String], default: undefined },
+    licences: [
+      {
+        kind: { type: String, enum: ['SEED', 'FERTILIZER'] },
+        no: { type: String, trim: true },
+        validTill: { type: Date },
+      },
+    ],
+    raiCredit: {
+      requested: { type: mongoose.Schema.Types.Decimal128 },
+      approved: { type: mongoose.Schema.Types.Decimal128 },
+      days: { type: Number, min: 0 },
+    },
+    raiBank: {
+      enc: { type: String, default: '' },
+      last4: { type: String, default: '' },
+      hash: { type: String, default: '' },
+      ifsc: { type: String, trim: true, default: '' },
+      verified: { type: Boolean, default: false },
+    },
+    partyStatus: {
+      type: String,
+      enum: ['PENDING', 'ACTIVE', 'BLOCKED', 'REJECTED'],
+      default: 'PENDING',
+      index: true,
+    },
+    partyRejectReason: { type: String, trim: true, default: '' },
   },
   {
     timestamps: true,
@@ -116,6 +164,9 @@ merchantSchema.index({ code: 1 });
 merchantSchema.index({ name: 1 });
 merchantSchema.index({ isActive: 1 });
 merchantSchema.index({ phone: 1 });
+merchantSchema.index({ 'partyMobiles.number': 1 });
+merchantSchema.index({ village: 1, name: 1 });
+merchantSchema.index({ partyAliases: 1 });
 
 // Static method to generate merchant code
 merchantSchema.statics.generateCode = async function () {

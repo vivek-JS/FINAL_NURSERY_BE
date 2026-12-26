@@ -6,7 +6,10 @@ import {
   summarizeVarietyCrates,
 } from "./hardeningWhatsappLoadParser.service.js";
 
-export const SLIP_SOWING_CHOICE_FOOTER = "1 वरील sowing ने गाडी भरा\n2 sowing बदला\n3 copy paste";
+export const SOWING_PICK_HEADING = "सोइंग निवडा";
+
+export const SLIP_SOWING_CHOICE_FOOTER =
+  "1 वरील sowing ने गाडी भरा\n2 sowing निवडा\n3 copy paste";
 export const SLIP_EMPTY_VEHICLE_LINE = "4 गाडी खाली करणे";
 
 export function slipChoiceFooter({ canEmpty = false } = {}) {
@@ -118,7 +121,7 @@ export function formatStockSowingLine(index, { name = "", date = "", available =
 export function formatSowingChangeList(transportId, items) {
   return [
     `TID ${transportId}`,
-    "सोइंग बदला",
+    SOWING_PICK_HEADING,
     ...(items || []).map((item, index) =>
       formatSowingChangeLine(item.index || index + 1, item)
     ),
@@ -140,7 +143,7 @@ export function formatCavitySowingList(transportId, candidates, { bananaQty = 0,
   }
   const lines = [`TID ${transportId}`];
   if (String(needLine || "").trim()) lines.push(String(needLine).trim());
-  lines.push("सोइंग बदला");
+  lines.push(SOWING_PICK_HEADING);
   let firstVariety = true;
   for (const [cavity, varieties] of cavities) {
     for (const [crop, labels] of varieties) {

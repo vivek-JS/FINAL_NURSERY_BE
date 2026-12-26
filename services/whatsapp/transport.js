@@ -3,7 +3,7 @@
  * Targets accepted: 10-digit / 91-prefixed numbers, "…@c.us" (legacy), "…@s.whatsapp.net", "…@lid".
  */
 import { isLidUser } from "baileys";
-import { getActiveSocket, isWhatsAppReady, rememberSentMessage } from "./connection.js";
+import { getActiveSocket, getAllowedGroupJids, isWhatsAppReady, rememberSentMessage } from "./connection.js";
 
 const JID_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const JID_CACHE_MAX = 2000;
@@ -61,17 +61,9 @@ function buildMediaContent({ buffer, mimetype, fileName, caption }) {
   return { document: buffer, mimetype: mime, fileName: fileName || "file", caption };
 }
 
-/** Group JIDs the ERP may post into (allowed, sowing, and primary). Everything else is blocked. */
+/** Group JIDs the ERP may post into — same decrypt allowlist as inbound (incl. discovered Hardening groups). */
 export function allowedGroupJids() {
-  const combined = [
-    process.env.WHATSAPP_ALLOWED_GROUP_JIDS || "",
-    process.env.WHATSAPP_SOWING_GROUP_JID || "",
-    process.env.WHATSAPP_PRIMARY_GROUP_JID || "",
-  ].join(",");
-  return combined
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  return getAllowedGroupJids();
 }
 
 async function send(target, content, options) {

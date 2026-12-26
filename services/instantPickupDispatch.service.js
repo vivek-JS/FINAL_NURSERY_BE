@@ -4,7 +4,7 @@ import Tray from "../models/tray.model.js";
 import PlantCms from "../models/plantCms.model.js";
 import Order from "../models/order.model.js";
 import { packFromOrder, traysPerCrate } from "../utility/packCratesFromOrder.js";
-import { piecesFromCrates } from "./hardeningWhatsappLoadParser.service.js";
+import { piecesFromCrates } from "./secondaryHardeningDispatch/parser.js";
 
 export const INSTANT_PICKUP_DRIVER = "शेतकरी स्वतः";
 export const INSTANT_PICKUP_VEHICLE = "Farmer pickup";

@@ -7,13 +7,17 @@ import {
   formatVarietyCratesReply,
   piecesFromCrates,
   splitDispatchPlantLabel,
-} from "../services/hardeningWhatsappLoadParser.service.js";
-import { SLIP_SOWING_CHOICE_FOOTER, slipChoiceVarieties } from "../services/whatsappSlipChoiceText.js";
+} from "../services/secondaryHardeningDispatch/parser.js";
+import { SLIP_SOWING_CHOICE_FOOTER, slipChoiceVarieties } from "../services/secondaryHardeningDispatch/slipText.js";
 import { cratePiecesForSlip, trayMapForCrateRows } from "../services/instantPickupDispatch.service.js";
 import {
   getAdminNumbersFromEnv,
   sendWhatsAppMessage,
 } from "../services/whatsappAlertService.js";
+import {
+  dispatchManagerDmTargets,
+  vehicleSlipDmTargets,
+} from "./whatsappSlipRouting.js";
 import { sendWhatsAppMedia, sendWhatsAppText } from "../services/whatsapp/transport.js";
 import {
   isWhatsAppReady,
@@ -117,7 +121,21 @@ export function buildLoadSlipMessage(
   const places = [...new Set(villages.map((v) => String(v || "").trim()).filter(Boolean))];
   const loadLine = parsed.lines.join("\n------\n");
   const left = String(remaining || "").trim();
-  const heading = left ? "अजून भरायचे बाकी" : parsed.updated || updated ? "अपडेटेड गाडी" : "गाडी भरली";
+  if (left) {
+    return [
+      "या गाडीत भरायचे बाकी",
+      "------",
+      line("टोकन", dispatch?.transportId),
+      line("गाडी", dispatch?.vehicleNumber),
+      "------",
+      left,
+      "------",
+      SLIP_SOWING_CHOICE_FOOTER,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+  const heading = parsed.updated || updated ? "अपडेटेड गाडी" : "गाडी भरली";
   return [
     heading,
     line("टोकन", dispatch?.transportId),
@@ -126,9 +144,6 @@ export function buildLoadSlipMessage(
     places.length ? `गाव: ${places.join(", ")}` : "",
     loadLine,
     qty > 0 ? `एकूण ${qty} रोपे` : "",
-    left ? "------" : "",
-    left,
-    left ? `\n${SLIP_SOWING_CHOICE_FOOTER}` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -226,7 +241,7 @@ export async function remainingVarietyCrates(dispatch) {
   };
 }
 
-async function villagesOf(dispatch) {
+export async function villagesOfForDispatch(dispatch) {
   const ids = [
     ...(dispatch?.orderIds || []),
     ...(dispatch?.orderDispatchDetails || []).map((row) => row?.orderId),
@@ -410,20 +425,12 @@ export function buildAdminDispatchMessage(dispatch, { cancelled = false, sowings
     .join("\n");
 }
 
-const EXTRA_DISPATCH_FLOW_NUMBERS = ["9595996452", "9637672556", "8668776894"];
-
-function adminNumberTargets() {
-  const seen = new Set();
-  const list = [];
-  for (const raw of [...getAdminNumbersFromEnv(), ...EXTRA_DISPATCH_FLOW_NUMBERS]) {
-    const target = String(raw || "").trim();
-    if (!target || isGroupJid(target)) continue;
-    const key = target.replace(/\D/g, "").slice(-10) || target;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    list.push(target);
+function slipTargetsForBody(body) {
+  const text = String(body || "").trim();
+  if (text.startsWith("या गाडीत भरायचे बाकी")) {
+    return { kind: "partial", targetsPromise: dispatchManagerDmTargets() };
   }
-  return list;
+  return { kind: "vehicle", targets: vehicleSlipDmTargets() };
 }
 
 /** Instant farmer-pickup rows — no गाडी भरा / गाडी भरली admin slips. */
@@ -434,7 +441,7 @@ function isInstantDispatch(dispatch) {
 
 /** After create or cancel, tell the admin numbers. Never throws. */
 export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = {}) {
-  const targets = adminNumberTargets();
+  const targets = vehicleSlipDmTargets();
   if (!targets.length || !dispatch) return;
   if (isInstantDispatch(dispatch)) return;
   setImmediate(() => {
@@ -464,7 +471,7 @@ export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = 
         const varieties = slipChoiceVarieties(dispatch?.plantsDetails, sowingsByKey);
         if (varieties.length) {
           body = `${body}\n\n${SLIP_SOWING_CHOICE_FOOTER}`;
-          const { rememberSlipChoice } = await import("../services/whatsappHardeningLoadInbound.service.js");
+          const { rememberSlipChoice } = await import("../services/secondaryHardeningDispatch/inbound.js");
           rememberSlipChoice(targets, {
             type: "hardening_slip_choice",
             transportId: String(dispatch.transportId || ""),
@@ -481,8 +488,6 @@ export function scheduleAdminDispatchWhatsApp(dispatch, { cancelled = false } = 
   });
 }
 
-/** Personal load slips. The group gets only गाडी भरली, and only with the photo. */
-const LOAD_SLIP_TEST_NUMBERS = ["7588686453", "9595996452", "9637672556", "8668776894"];
 const recentLoadSlips = new Map();
 
 function loadGroupJids() {
@@ -490,6 +495,11 @@ function loadGroupJids() {
     .split(",")
     .map((s) => s.trim())
     .filter((jid) => jid.endsWith("@g.us"));
+}
+
+/** Set WHATSAPP_LOAD_COMPLETE_GROUP=true to send गाडी भरली back to the load group. */
+function loadCompleteGroupEnabled() {
+  return String(process.env.WHATSAPP_LOAD_COMPLETE_GROUP || "").trim().toLowerCase() === "true";
 }
 
 function slipAlreadySent(key) {
@@ -501,13 +511,12 @@ function slipAlreadySent(key) {
   return false;
 }
 
-/** Load slip to the test admin numbers. Never the group. Never throws. */
+/** Load slip to the test admin numbers. Group गाडी भरली stays off unless WHATSAPP_LOAD_COMPLETE_GROUP=true. Never throws. */
 export function scheduleAdminLoadWhatsApp(
   dispatch,
   { plants = 0, detail = "", photos = [] } = {}
 ) {
-  const targets = LOAD_SLIP_TEST_NUMBERS;
-  if (!targets.length || !dispatch) return;
+  if (!dispatch) return;
   if (isInstantDispatch(dispatch)) return;
   const images = photos.map(imageOf).filter(Boolean);
   setImmediate(() => {
@@ -519,7 +528,7 @@ export function scheduleAdminLoadWhatsApp(
       try {
         const fresh = dispatch?._id ? await Dispatch.findById(dispatch._id).lean() : null;
         if (fresh) source = fresh;
-        villages = await villagesOf(source);
+        villages = await villagesOfForDispatch(source);
         const left = await remainingVarietyCrates(source);
         remaining = left?.text || "";
         varieties = left?.varieties || [];
@@ -528,14 +537,19 @@ export function scheduleAdminLoadWhatsApp(
       }
       const body = buildLoadSlipMessage(source, { plants, detail, villages, remaining });
       const filled = body.startsWith("गाडी भरली");
-      if (filled && !images.length) return;
-      const targets = [...LOAD_SLIP_TEST_NUMBERS];
-      if (filled) targets.push(...loadGroupJids());
+      const route = slipTargetsForBody(body);
+      let targets =
+        route.kind === "partial"
+          ? await route.targetsPromise
+          : [...(route.targets || vehicleSlipDmTargets())];
+      if (filled && loadCompleteGroupEnabled() && route.kind !== "partial") {
+        targets.push(...loadGroupJids());
+      }
       const slipKey = `${source?.transportId || ""}|${filled ? "full" : "part"}|${images.length ? "photo" : "text"}|${plants}|${String(detail).slice(0, 80)}`;
       if (slipAlreadySent(slipKey)) return;
       if (remaining && varieties.length) {
-        const { rememberSlipChoice } = await import("../services/whatsappHardeningLoadInbound.service.js");
-        rememberSlipChoice(LOAD_SLIP_TEST_NUMBERS, {
+        const { rememberSlipChoice } = await import("../services/secondaryHardeningDispatch/inbound.js");
+        rememberSlipChoice(targets, {
           type: "hardening_slip_choice",
           transportId: String(source?.transportId || ""),
           dispatchId: String(source?._id || ""),
@@ -543,6 +557,7 @@ export function scheduleAdminLoadWhatsApp(
         });
       }
       const unique = [...new Set(targets.map((target) => String(target).trim()).filter(Boolean))];
+      if (!unique.length) return;
       await Promise.all(unique.map((target) => sendSlip(target, body, images)));
     })().catch((err) => {
       reportWhatsAppTransportFailure(err, "admin-load");

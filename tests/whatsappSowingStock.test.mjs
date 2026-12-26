@@ -12,7 +12,7 @@ import {
   parseSowingStockCommand,
   sowingCountIsLow,
   sowingNamesMatch,
-} from "../services/whatsappSowingStock.service.js";
+} from "../services/secondaryHardeningDispatch/sowingStock.js";
 
 test("sowing names match Marathi and Latin", () => {
   assert.equal(sowingNamesMatch("kadha", "कढा"), true);

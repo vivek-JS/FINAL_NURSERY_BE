@@ -27,7 +27,7 @@ import {
   isCupSowingName,
   splitPlantVariety,
   parseSpokenReturnMessage,
-} from "../services/hardeningWhatsappLoadParser.service.js";
+} from "../services/secondaryHardeningDispatch/parser.js";
 
 const LOAD_SAMPLE = `LOAD
 TID: TRN-2026-0042
@@ -322,6 +322,71 @@ test("shed plant variety date or qty loads one or two varieties", () => {
   assert.equal(stacked.lines[1].picks[0].qty, 1250);
 });
 
+test("any stock label between the batch and the quantity still reads the shed load", () => {
+  const cases = [
+    ["सिंहगड 1811गटुटू   1800", "गटुटू"],
+    ["सिंहगड 1811 गटुटू 1800", "गटुटू"],
+    ["सिंहगड RB 1811 10 cav gattu 1800", "10 cav gattu"],
+    ["शिवनेरी 1811 जुने Fresh 2000", "जुने Fresh"],
+    ["सिंहगड 1811 खुप जुने 500", "खुप जुने"],
+  ];
+  for (const [text, stockLabel] of cases) {
+    const line = parseCrateFollowMessage(text).lines[0];
+    assert.equal(line.shed, text.startsWith("शिवनेरी") ? "शिवनेरी" : "सिंहगड", text);
+    assert.equal(line.batchNumber, "RB 1811", text);
+    assert.equal(line.qty, text.includes("2000") ? 2000 : text.includes("500") ? 500 : 1800, text);
+    assert.equal(line.stockLabel, stockLabel, text);
+  }
+  const follow = parseCrateFollowMessage("सिंहगड 1601 100\n1811 cocopeat 1800");
+  assert.equal(follow.lines[1].shed, "सिंहगड");
+  assert.equal(follow.lines[1].batchNumber, "RB 1811");
+  assert.equal(follow.lines[1].stockLabel, "cocopeat");
+  assert.equal(follow.lines[1].qty, 1800);
+  assert.equal(parseCrateFollowMessage("राजगड SB जुने 3800").lines[0].batchNumber, "SB Old");
+  assert.equal(parseCrateFollowMessage("सिंहगड 1811 1800").lines[0].stockLabel, "");
+});
+
+test("mix batch word and a total line still read both sheds", () => {
+  const parsed = parseCrateFollowMessage(`पुरंदर मिक्स batch   1656
+शिवनेरी 1811    2344
+  टोटल   =4000`);
+  assert.deepEqual(
+    parsed.lines.map((line) => [line.shed, line.batchNumber, line.qty]),
+    [
+      ["पुरंदर", "RB Mix", 1656],
+      ["शिवनेरी", "RB 1811", 2344],
+    ]
+  );
+});
+
+test("follow-up batch lines keep the shed named on the first line", () => {
+  const parsed = parseCrateFollowMessage(`पुरंदर 1601  10572
+           312    3504
+        मिक्स     624`);
+  assert.equal(parsed.lines.length, 3);
+  assert.deepEqual(
+    parsed.lines.map((line) => [line.shed, line.batchNumber, line.qty]),
+    [
+      ["पुरंदर", "RB 1601", 10572],
+      ["पुरंदर", "RB 312", 3504],
+      ["पुरंदर", "RB Mix", 624],
+    ]
+  );
+  const direct = parseDirectDispatchLoad(`D 1482
+पुरंदर 1601  10572
+312    3504
+मिक्स     624`);
+  assert.equal(direct.kind, "load");
+  assert.deepEqual(
+    direct.lines.map((line) => [line.shed, line.batchNumber, line.qty]),
+    [
+      ["पुरंदर", "RB 1601", 10572],
+      ["पुरंदर", "RB 312", 3504],
+      ["पुरंदर", "RB Mix", 624],
+    ]
+  );
+});
+
 test("variety-wise crates reply groups full and partial crates", () => {
   const text = formatVarietyCratesReply("1215", [
     {
@@ -431,7 +496,9 @@ test("loaded vehicle slip and menu choices", () => {
   assert.match(text, /1\) रोप कमी करणे/);
   assert.match(text, /2\) रोप वाढवणे/);
   assert.match(text, /3\) पूर्ण गाडी खाली करणे/);
-  assert.match(formatLoadedVehicleReply({ transportId: "1215", mode: "photo", total: 100, groups: [] }), /फोटो सेव्ह झाला/);
+  const photoSlip = formatLoadedVehicleReply({ transportId: "1215", mode: "photo", total: 100, groups: [] });
+  assert.match(photoSlip, /फोटो सेव्ह झाला/);
+  assert.doesNotMatch(photoSlip, /1\) रोप कमी करणे/);
   assert.equal(withPhotoSaved("TID 1524\n✅ W-46 — 1,270\nफोटो पाठवा"), "TID 1524\n✅ W-46 — 1,270\nफोटो सेव्ह झाला");
   assert.equal(parseLoadedMenuChoice("2"), 2);
   assert.equal(parseLoadedMenuChoice("1 500"), null);
@@ -452,8 +519,8 @@ test("bare SB on a shed line stays the prefix for a batch pick list", async () =
   const numbered = parseCrateFollowMessage("राजगड SB 128 3800").lines[0];
   assert.equal(numbered.qty, 3800);
   assert.equal(batchNumbersMatch(numbered.batchNumber, "SB 128"), true);
-  const apply = await import("../services/whatsappHardeningLoadApply.service.js");
-  const { isBareBatchPrefix } = await import("../services/hardeningWhatsappLoadParser.service.js");
+  const apply = await import("../services/secondaryHardeningDispatch/logic.js");
+  const { isBareBatchPrefix } = await import("../services/secondaryHardeningDispatch/parser.js");
   assert.equal(isBareBatchPrefix("SB"), true);
   assert.equal(isBareBatchPrefix("SB Mix"), false);
   const choices = [
@@ -601,10 +668,13 @@ test("partial load names what is still left", async () => {
     { transportId: "1485", vehicleNumber: "MH19CX2721" },
     { plants: 3300, detail: "Banana · G9 · Purandar (पुरंदर) (6)/RB 1811:3300", remaining: "*Watermelon · Navkiran*\n*19 crates*" }
   );
-  assert.match(partial, /^अजून भरायचे बाकी/);
-  assert.match(partial, /एकूण 3300 रोपे/);
+  assert.match(partial, /^या गाडीत भरायचे बाकी/);
+  assert.match(partial, /टोकन: 1485/);
+  assert.match(partial, /गाडी: MH19CX2721/);
   assert.match(partial, /------\n\*Watermelon · Navkiran\*/);
-  assert.match(partial, /1 वरील sowing ने गाडी भरा\n2 sowing बदला\n3 copy paste/);
+  assert.match(partial, /1 वरील sowing ने गाडी भरा\n2 sowing निवडा\n3 copy paste/);
+  assert.doesNotMatch(partial, /एकूण 3300 रोपे/);
+  assert.doesNotMatch(partial, /RB 1811/);
   assert.doesNotMatch(partial, /गाडी भरली/);
   const full = buildLoadSlipMessage(
     { transportId: "1485" },

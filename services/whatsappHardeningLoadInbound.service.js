@@ -92,6 +92,7 @@ import { sendWhatsAppText } from "./whatsapp/transport.js";
 import { normalizePhoneForWhitelist } from "../utils/agriLoadLinkSigner.js";
 import {
   createUnlinkedShedLoadFromWhatsapp,
+  formatUnlinkedShedLoadSaveReply,
   validateBatchAndShedStock,
 } from "./whatsappUnlinkedShedLoad.service.js";
 
@@ -193,7 +194,7 @@ function pinQuotedSlip(msg) {
   const quoted = String(msg?.quotedBody || "");
   const transportId = transportIdFromCrateSlip(quoted);
   if (!transportId) return;
-  const sowingList = /सोइंग बदला/.test(quoted);
+  const sowingList = /सोइंग (?:बदला|निवडा)/.test(quoted);
   setSession(chatKeyOf(msg), {
     type: sowingList
       ? "hardening_sowing_menu"
@@ -458,6 +459,8 @@ export async function handleHardeningLoadInboundMessage(msg) {
   if (looksLikeSowingSlipMessage(text) || looksLikeSowingExcessRequestMessage(text)) {
     return { handled: false, reason: "sowing_slip" };
   }
+  const { looksLikeLagwadSlipMessage } = await import("./lagwadWhatsappSlipParser.service.js");
+  if (looksLikeLagwadSlipMessage(text)) return { handled: false, reason: "lagwad_slip" };
   const chatJid = chatKeyOf(msg);
   const isGroup = chatJid.endsWith("@g.us");
   const isReturnGroup = await isRopeReturnGroupMsg(msg);
@@ -2567,20 +2570,13 @@ async function handleUnlinkedShedLoadMessage(msg, text, senderPhone) {
       saved.push(doc);
       photoBuffer = null; // attach photo only to first line
     }
-    const first = saved[0];
-    const label = [first.shed, first.batchNumber || first.sowingDate, first.plant, first.variety]
-      .filter(Boolean)
-      .join(" ");
-    await replyChat(
-      msg,
-      [
-        "✅ Saved (not on a vehicle)",
-        label || body,
-        `${fmt(first.qty)} plants`,
-        "Office can link on Instant Add Order",
-      ].join("\n")
-    );
-    return { handled: true, reason: "unlinked_shed_load", id: String(first._id) };
+    await replyChat(msg, formatUnlinkedShedLoadSaveReply(saved, { fallbackText: body }));
+    const firstSaved = saved[0];
+    return {
+      handled: true,
+      reason: "unlinked_shed_load",
+      id: firstSaved?._id ? String(firstSaved._id) : "",
+    };
   } catch (err) {
     await replyChat(msg, `❌ ${err?.message || err}`);
     return { handled: true, reason: "unlinked_shed_load_error" };

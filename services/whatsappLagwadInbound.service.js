@@ -10,10 +10,12 @@ import Shade from "../models/shadeSchema.model.js";
 import WhatsAppLagwadPending from "../models/whatsappLagwadPending.model.js";
 import {
   batchNumbersMatch,
+  formatLagwadSaveReply,
   looksLikeLagwadSlipMessage,
   parseLagwadSlip,
 } from "./lagwadWhatsappSlipParser.service.js";
 import { alertAdmins } from "./whatsappAlertService.js";
+import { sendWhatsAppText } from "./whatsapp/transport.js";
 import { splitLagwadQtyForSlot } from "../utility/lagwadSlotPlantsSplit.js";
 
 const DEFAULT_CAVITY = 104;
@@ -28,12 +30,41 @@ function markSeen(id) {
   }
 }
 
-function allowedGroupJids() {
-  return [process.env.WHATSAPP_ALLOWED_GROUP_JIDS, process.env.WHATSAPP_SOWING_GROUP_JID]
+function jidListFromEnv(...parts) {
+  return parts
     .join(",")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+function allowedLagwadGroupJids() {
+  return [
+    ...new Set(
+      jidListFromEnv(
+        process.env.WHATSAPP_ALLOWED_GROUP_JIDS,
+        process.env.WHATSAPP_SOWING_GROUP_JID,
+        process.env.WHATSAPP_HARDENING_GROUP_JIDS,
+        process.env.WHATSAPP_LOAD_GROUP_JIDS
+      )
+    ),
+  ];
+}
+
+async function isAllowedLagwadSource(chatJid) {
+  const jid = String(chatJid || "").trim();
+  if (!jid) return false;
+  if (!jid.endsWith("@g.us")) {
+    return String(process.env.WHATSAPP_LAGWAD_DM_ALLOWED || "true").toLowerCase() !== "false";
+  }
+  const allowed = new Set(allowedLagwadGroupJids());
+  try {
+    const { getAllowedGroupJids } = await import("./whatsapp/connection.js");
+    for (const j of getAllowedGroupJids() || []) allowed.add(j);
+  } catch (_) {
+    // connection not ready during tests
+  }
+  return allowed.has(jid);
 }
 
 function matchShadeName(rawShed, shades) {
@@ -44,6 +75,22 @@ function matchShadeName(rawShed, shades) {
   const partial = shades.find((s) => String(s.name || "").toLowerCase().includes(q));
   if (partial) return partial.name;
   return rawShed;
+}
+
+async function replyChat(msg, text) {
+  const jid = msg.chatJid || msg.from;
+  const body = String(text || "").trim();
+  if (!body || !jid) return null;
+  try {
+    if (typeof msg.reply === "function") {
+      const r = await msg.reply(body);
+      if (r?.ok !== false) return r?.messageId || r?.key?.id || "sent";
+    }
+  } catch {
+    /* fall through */
+  }
+  const r = await sendWhatsAppText(jid, body);
+  return r?.messageId || null;
 }
 
 async function loadBananaG9Default() {
@@ -137,10 +184,10 @@ export async function buildLagwadPendingItems(parsed) {
 export async function handleLagwadSlipInboundMessage(msg) {
   const from = String(msg?.chatJid || msg?.from || "").trim();
   if (!msg || msg.fromMe || msg.isStatus) return { handled: false, reason: "ignored" };
-  if (!allowedGroupJids().includes(from)) return { handled: false, reason: "source_not_allowed" };
 
   const text = String(msg.body || "").trim();
   if (!looksLikeLagwadSlipMessage(text)) return { handled: false, reason: "not_lagwad_slip" };
+  if (!(await isAllowedLagwadSource(from))) return { handled: false, reason: "source_not_allowed" };
 
   const msgId = String(msg.id?._serialized || msg.id?.id || msg.id || "").trim();
   if (msgId && seenMessageIds.has(msgId)) return { handled: true, reason: "duplicate" };
@@ -185,6 +232,7 @@ export async function handleLagwadSlipInboundMessage(msg) {
     `Open ERP Plant Pipeline to review & approve.`,
   ];
   await alertAdmins(lines.join("\n"), { tag: "whatsapp-lagwad-pending" }).catch(() => {});
+  await replyChat(msg, formatLagwadSaveReply(parsed, items)).catch(() => {});
 
   return { handled: true, pendingId: doc._id };
 }

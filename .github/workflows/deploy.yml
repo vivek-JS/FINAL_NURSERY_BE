@@ -23,6 +23,8 @@ jobs:
           mkdir -p /var/www/erp-whatsapp/.wwebjs_auth
           grep -q '^NODE_ENV=' .env || echo 'NODE_ENV=production' >> .env
           grep -q '^WHATSAPP_SESSION_PATH=' .env || echo 'WHATSAPP_SESSION_PATH=/var/www/erp-whatsapp/.wwebjs_auth' >> .env
+          grep -q '^RAM_AGRI_INPUT_ENABLED=' .env || echo 'RAM_AGRI_INPUT_ENABLED=true' >> .env
+          sed -i 's/^RAM_AGRI_INPUT_ENABLED=.*/RAM_AGRI_INPUT_ENABLED=true/' .env 2>/dev/null || true
           npm install --production
           pm2 reload ecosystem.config.cjs --only erp-backend --update-env || pm2 start ecosystem.config.cjs --only erp-backend --update-env
           pm2 save

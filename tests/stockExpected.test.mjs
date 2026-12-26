@@ -34,7 +34,7 @@ test("plants out reduce stored expected from remaining", () => {
   );
 });
 
-test("ready lagwad stores expected plants as 0", () => {
+test("ready lagwad stores expected plants as 0 like sow", () => {
   assert.equal(
     lagwadExpectedFields(
       {
@@ -61,9 +61,22 @@ test("shed board reads stored not-ready expected", () => {
   );
 });
 
-test("ready leftover keeps mortality on the shed board", () => {
+test("ready shed line expected is 0; mortality on remaining", () => {
   assert.deepEqual(expectedOnLine({ waste: false, ready: true, remaining: 3840, readyNow: 3456 }), {
-    expected: 345,
-    expectedMortality: 39,
+    expected: 0,
+    expectedMortality: 384,
   });
+});
+
+test("ready expected stays 0 when stored expectedPlants is stale", () => {
+  assert.deepEqual(
+    expectedOnLine({
+      waste: false,
+      ready: true,
+      remaining: 3840,
+      readyNow: 3456,
+      si: { expectedPlants: 3840, expectedMortality: 384, mortalityPct: 10, expectedReadyDate: "2026-12-19" },
+    }),
+    { expected: 0, expectedMortality: 384 }
+  );
 });

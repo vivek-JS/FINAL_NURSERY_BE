@@ -8,7 +8,7 @@ import {
   openPlantGap,
   parsePlantGapNotice,
   pendingDeltasOnDispatch,
-} from "../services/dispatchPlantGap.service.js";
+} from "../services/secondaryHardeningDispatch/plantGap.js";
 import {
   batchChoicesFromLoadedLines,
   billedQtyFromOrderRow,
@@ -16,7 +16,7 @@ import {
   formatGapBatchPick,
   incompleteVarietyLoadError,
   selectGapUnloadLines,
-} from "../services/whatsappHardeningLoadApply.service.js";
+} from "../services/secondaryHardeningDispatch/logic.js";
 
 test("order gap message tells both ways to apply the difference", () => {
   const text = formatPlantGapMessage({
@@ -59,7 +59,7 @@ Banana
   assert.equal(choices[0].label, "देवगिरी 1600");
   const ask = formatGapBatchPick({ transportId: "1530", qty: 30, choices });
   assert.match(ask, /कमी करा \*30\*/);
-  assert.match(ask, /सोइंग बदला/);
+  assert.match(ask, /सोइंग निवडा/);
   assert.match(ask, /1\) देवगिरी 1600 —> \*100\*/);
   assert.match(ask, /2\) पुरंदर 1601 —> \*20\*/);
   assert.match(ask, /\n------$/);
@@ -67,7 +67,7 @@ Banana
   assert.deepEqual(up, { transportId: "1530", gap: 30 });
   const add = formatGapAddPick({ transportId: "1530", qty: 30, choices });
   assert.match(add, /वाढवा \*30\*/);
-  assert.match(add, /सोइंग बदला/);
+  assert.match(add, /सोइंग निवडा/);
   assert.match(add, /1\) देवगिरी 1600 —> \*100\*/);
 });
 

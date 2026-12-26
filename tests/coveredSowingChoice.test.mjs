@@ -15,7 +15,7 @@ import {
   varietyQtyMatchesVehicle,
   loadedByRowFromDispatch,
   varietyLooseMatch,
-} from "../services/whatsappHardeningLoadApply.service.js";
+} from "../services/secondaryHardeningDispatch/logic.js";
 
 const covered = [
   { batchId: "b-order", sowingDate: "2026-11-12", availablePlants: 20000 },
@@ -190,6 +190,30 @@ test("multi order lines on one plant row sum shed-loaded for remaining", () => {
     ],
   });
   assert.equal(map.get(0), 800);
+});
+
+test("banana order lines stay off the papaya row when plantRowIndex is missing", () => {
+  const plantOf = new Map([
+    ["b1", { plantId: "banana", subTypeId: "g9" }],
+    ["b2", { plantId: "banana", subTypeId: "g9" }],
+    ["p1", { plantId: "papaya", subTypeId: "pandurang" }],
+  ]);
+  const map = loadedByRowFromDispatch(
+    {
+      plantsDetails: [
+        { plantId: "banana", subTypeId: "g9", quantity: 14700 },
+        { plantId: "papaya", subTypeId: "pandurang", quantity: 1750 },
+      ],
+      orderDispatchDetails: [
+        { orderId: "b1", shedLoadedQuantity: 2500 },
+        { orderId: "b2", shedLoadedQuantity: 1500 },
+        { orderId: "p1", shedLoadedQuantity: 0 },
+      ],
+    },
+    plantOf
+  );
+  assert.equal(map.get(0), 4000);
+  assert.equal(map.get(1) || 0, 0);
 });
 
 test("a hyphen quantity that misses the variety is a Marathi error", () => {

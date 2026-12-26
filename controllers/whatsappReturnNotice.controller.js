@@ -1,7 +1,7 @@
 import {
   dismissReturnNotice,
   listActiveReturnNotices,
-} from "../services/whatsappReturnNotice.service.js";
+} from "../services/secondaryHardeningDispatch/returnNotice.js";
 
 export async function getActiveWhatsAppReturnNotices(req, res) {
   try {

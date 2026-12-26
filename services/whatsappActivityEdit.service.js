@@ -1,5 +1,5 @@
 import AppError from "../utility/appError.js";
-import { changeSowingActivity } from "./whatsappSowingStock.service.js";
+import { changeSowingActivity } from "./secondaryHardeningDispatch/sowingStock.js";
 import {
   collectLoadedOutwardLinesForDispatch,
   executeSecondaryVehicleUnload,
@@ -7,7 +7,7 @@ import {
 import {
   applyCrateFollowLoad,
   selectGapUnloadLines,
-} from "./whatsappHardeningLoadApply.service.js";
+} from "./secondaryHardeningDispatch/logic.js";
 import { changePrimaryActivityQty } from "./whatsappPrimaryLedger.service.js";
 function effects(action, qty) {
   if (action === "mortality") return { stockChange: -qty, excessChange: 0 };

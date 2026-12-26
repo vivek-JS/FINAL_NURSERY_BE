@@ -50,8 +50,8 @@ function lagwadRemaining(si) {
 
 /**
  * Lagwad line expected stock.
- * Remaining is the gross plants in the shed. Expected is 90% until the ready date.
- * On the ready date expected becomes 0. Mortality stays the 10% reserve.
+ * Not ready: expected is 90% sellable; mortality is the 10% reserve.
+ * Ready: expected is 0 (like sow); sellable is current + mortality reserve on the line.
  */
 export function lagwadExpectedFields(si, today = stockToday(), secondaryDays = 0) {
   const mortalityPct = LAGWAD_EXPECTED_MORTALITY_PCT;
@@ -61,8 +61,9 @@ export function lagwadExpectedFields(si, today = stockToday(), secondaryDays = 0
   const remaining = lagwadRemaining(si);
   if (remaining < 1) return { expectedPlants: 0, expectedMortality: 0, mortalityPct };
   const split = splitLagwadQtyForSlot(remaining, mortalityPct);
+  const ready = lagwadLineReady(si, today, secondaryDays);
   return {
-    expectedPlants: lagwadLineReady(si, today, secondaryDays) ? 0 : split.actualPlants,
+    expectedPlants: ready ? 0 : split.actualPlants,
     expectedMortality: split.expectedMortality,
     mortalityPct,
   };

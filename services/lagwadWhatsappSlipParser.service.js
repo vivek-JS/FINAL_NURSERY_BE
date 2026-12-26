@@ -252,3 +252,17 @@ export function parseLagwadSlip(text) {
     items,
   };
 }
+
+/** Short WhatsApp ack after आजची लागवड pending save. */
+export function formatLagwadSaveReply(parsed, pendingItems = []) {
+  const total = Math.max(
+    0,
+    Math.floor(Number(parsed?.calculatedTotal ?? parsed?.reportedTotal) || 0)
+  );
+  const rows = pendingItems.length ? pendingItems : parsed?.items || [];
+  const names = [...new Set(rows.map((it) => String(it.pollyhouse || it.rawShed || "").trim()).filter(Boolean))];
+  const lines = ["✅ लागवड नोंद सेव्ह झाली"];
+  if (names.length) lines.push(names.join(", "));
+  if (total > 0) lines.push(`${total.toLocaleString("en-IN")} रोपे`);
+  return lines.join("\n");
+}

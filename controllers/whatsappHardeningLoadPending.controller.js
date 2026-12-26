@@ -1,12 +1,12 @@
 import WhatsAppHardeningLoadPending from "../models/whatsappHardeningLoadPending.model.js";
-import { parseHardeningWhatsappMessage } from "../services/hardeningWhatsappLoadParser.service.js";
+import { parseHardeningWhatsappMessage } from "../services/secondaryHardeningDispatch/parser.js";
 import {
   applyLoadLinePicks,
   processHardeningParsed,
-} from "../services/whatsappHardeningLoadApply.service.js";
+} from "../services/secondaryHardeningDispatch/logic.js";
 import { findDispatchActiveByIdOrTransport } from "../services/secondaryVehicleLoad.service.js";
 import { returnPlantsFromVehicle } from "../services/secondaryVehicleReturn.service.js";
-import { recordAppliedReturnNotices } from "../services/whatsappReturnNotice.service.js";
+import { recordAppliedReturnNotices } from "../services/secondaryHardeningDispatch/returnNotice.js";
 
 /**
  * GET /api/v1/laboutward/whatsapp-hardening-pending

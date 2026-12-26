@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseDirectDispatchLoad, splitSowingMenuReply } from "../services/hardeningWhatsappLoadParser.service.js";
-import { formatActiveSowingsStockReply } from "../services/whatsappHardeningLoadApply.service.js";
+import { parseDirectDispatchLoad, splitSowingMenuReply } from "../services/secondaryHardeningDispatch/parser.js";
+import { formatActiveSowingsStockReply } from "../services/secondaryHardeningDispatch/logic.js";
 import {
   formatCavitySowingList,
   formatGhSowingTitle,
@@ -14,7 +14,7 @@ import {
   slipChoiceVarieties,
   slipChoiceFooter,
   SLIP_SOWING_CHOICE_FOOTER,
-} from "../services/whatsappSlipChoiceText.js";
+} from "../services/secondaryHardeningDispatch/slipText.js";
 
 test("sowing change list highlights the date and the quantity", () => {
   const text = formatSowingChangeList("1520", [
@@ -26,7 +26,7 @@ test("sowing change list highlights the date and the quantity", () => {
     text,
     [
       "TID 1520",
-      "सोइंग बदला",
+      "सोइंग निवडा",
       "1) *19/11* —> *64,000*",
       "2) *Old as on 09/12* —> *21,500*",
       "3) *Fresh as on 10/12* —> *11,000*",
@@ -48,7 +48,7 @@ test("two varieties are asked before the sowing list", () => {
   assert.match(text, /2\) Watermelon · SImbha/);
   assert.equal(
     SLIP_SOWING_CHOICE_FOOTER,
-    "1 वरील sowing ने गाडी भरा\n2 sowing बदला\n3 copy paste"
+    "1 वरील sowing ने गाडी भरा\n2 sowing निवडा\n3 copy paste"
   );
   assert.match(slipChoiceFooter({ canEmpty: true }), /4 गाडी खाली करणे/);
 });
@@ -79,7 +79,7 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
     text,
     [
       "TID 1524",
-      "सोइंग बदला",
+      "सोइंग निवडा",
       "",
       "*45 Cavity*",
       "Papaya · W-46",
@@ -207,7 +207,7 @@ test("sowing list is cavity-wise, numbered, and a single banana format sits at t
     [{ cavity: "60 Cavity", crop: "Papaya · Pandurang", label: "1) *3/11* —> *34,416*" }],
     { needLine: "Papaya · Pandurang — *4,300*" }
   );
-  assert.match(withNeed, /^TID 1536\nPapaya · Pandurang — \*4,300\*\nसोइंग बदला/);
+  assert.match(withNeed, /^TID 1536\nPapaya · Pandurang — \*4,300\*\nसोइंग निवडा/);
 });
 
 test("number reply and the banana line fill together", () => {

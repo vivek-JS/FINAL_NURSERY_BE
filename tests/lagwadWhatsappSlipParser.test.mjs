@@ -2,9 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   batchNumbersMatch,
+  formatLagwadSaveReply,
   looksLikeLagwadSlipMessage,
   parseLagwadSlip,
 } from "../services/lagwadWhatsappSlipParser.service.js";
+import { parseCrateFollowMessage } from "../services/secondaryHardeningDispatch/parser.js";
 
 const SAMPLE = `आजची लागवड-29/11/26
 Batch Number- RB_1601 
@@ -23,6 +25,36 @@ Ladies-28
 test("detects आजची लागवड slip", () => {
   assert.equal(looksLikeLagwadSlipMessage(SAMPLE), true);
   assert.equal(looksLikeLagwadSlipMessage("hello good morning"), false);
+});
+
+const HARDENING_TRAP = `आजची लागवड-25/12/26
+Batch Number- RB_272
+1) तोरणागड
+         R1- 10880
+         R3- 6464
+         Total- 17344
+2)   देवगिरी batch 1601RB
+          R1=5312
+          R3=3760
+          Total= 9072
+Gents-0
+Ladies-11
+Total =26416`;
+
+test("आजची लागवड is lagwad not hardening dispatch auto-match", () => {
+  assert.equal(looksLikeLagwadSlipMessage(HARDENING_TRAP), true);
+  assert.equal(parseCrateFollowMessage(HARDENING_TRAP)?.kind, "load");
+});
+
+test("formatLagwadSaveReply is short Marathi ack with sheds and total", () => {
+  const parsed = parseLagwadSlip(HARDENING_TRAP);
+  const body = formatLagwadSaveReply(parsed, [
+    { pollyhouse: "तोरणागड", totalPlants: 17344 },
+    { pollyhouse: "देवगिरी", totalPlants: 9072 },
+  ]);
+  assert.match(body, /^✅ लागवड नोंद सेव्ह झाली/);
+  assert.match(body, /तोरणागड/);
+  assert.match(body, /26,416 रोपे/);
 });
 
 test("parses multi-shed lagwad slip with R1/R3, batch override, and labours", () => {

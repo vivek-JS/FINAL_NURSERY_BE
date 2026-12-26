@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   qualifiesForReturnNotice,
   returnNoticeFromLine,
-} from "../services/whatsappReturnNotice.service.js";
+} from "../services/secondaryHardeningDispatch/returnNotice.js";
 
 test("a return notice starts at 2000 plants", () => {
   assert.equal(qualifiesForReturnNotice(1999), false);

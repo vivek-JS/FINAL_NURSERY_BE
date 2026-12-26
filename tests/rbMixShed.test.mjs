@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   allocateShedInwardQty,
   rbMixUsesKondhanaBucket,
-} from "../services/whatsappHardeningLoadApply.service.js";
+} from "../services/secondaryHardeningDispatch/logic.js";
 
 test("a named shed is not rewritten onto Kondhana", () => {
   assert.equal(rbMixUsesKondhanaBucket("RB Mix", "पुरंदर"), false);

@@ -311,6 +311,7 @@ import exotelRoute from "./routes/exotel.route.js";
 import orderRoute from "./routes/order.route.js";
 import orderEventsRoute from "./modules/orderEvents/routes/orderEvents.route.js";
 import financeRoute from "./modules/finance/routes/finance.route.js";
+import ramAgriInputRoute from "./modules/ram-agri-input/routes/index.js";
 import {
   handleQRPaymentCallback,
   getFarmerOrdersDashboardTabCounts,
@@ -979,6 +980,7 @@ server.use("/api/v1/plant-product-mappings", plantProductMappingRoute); // Plant
 server.use("/api/v1/purchase", authenticateToken, purchaseRoute);
 
 server.use("/api/v1/finance", authenticateToken, financeRoute);
+server.use("/api/v1/ram-agri-input", authenticateToken, ramAgriInputRoute);
 
 // WhatsApp internal alert routes (test endpoint + status check)
 server.use("/api/v1/whatsapp-alert", authenticateToken, whatsappAlertRoute);

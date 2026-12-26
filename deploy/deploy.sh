@@ -29,6 +29,12 @@ if ! grep -q '^WHATSAPP_SESSION_ID=' .env 2>/dev/null; then
   echo "WHATSAPP_SESSION_ID=erp-prod" >> .env
 fi
 
+if ! grep -q '^RAM_AGRI_INPUT_ENABLED=' .env 2>/dev/null; then
+  echo "RAM_AGRI_INPUT_ENABLED=true" >> .env
+else
+  sed -i 's/^RAM_AGRI_INPUT_ENABLED=.*/RAM_AGRI_INPUT_ENABLED=true/' .env
+fi
+
 export PUPPETEER_SKIP_DOWNLOAD=true
 npm install
 

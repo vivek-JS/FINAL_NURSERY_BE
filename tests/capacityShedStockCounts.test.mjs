@@ -39,3 +39,39 @@ test("shed stock totals are the sum of line current and expected", () => {
   assert.equal(payload.totals.remaining, 1500);
   assert.equal(payload.totals.gone, 500);
 });
+
+test("finalize clears expected on ready lines and keeps mortality", () => {
+  const payload = finalizeShedStockPayload(
+    [
+      {
+        shed: "Purandar",
+        batches: [
+          {
+            batchNumber: "RB_12",
+            sowed: 3840,
+            remaining: 3840,
+            gone: 0,
+            toOrders: 0,
+            otherGone: 0,
+            lines: [
+              {
+                ready: true,
+                readyNow: 3456,
+                current: 3456,
+                expected: 3840,
+                expectedMortality: 384,
+                remaining: 3840,
+                oldStock: false,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    "2026-12-24"
+  );
+  const line = payload.sheds[0].batches[0].lines[0];
+  assert.equal(line.expected, 0);
+  assert.equal(line.current, 3456);
+  assert.equal(line.expectedMortality, 384);
+});

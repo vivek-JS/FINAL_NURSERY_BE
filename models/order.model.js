@@ -2109,7 +2109,7 @@ function queuePlantQtyGap(gap) {
   setImmediate(async () => {
     try {
       const { notifyOpenDispatchesOfPlantGap } = await import(
-        "../services/dispatchPlantGap.service.js"
+        "../services/secondaryHardeningDispatch/plantGap.js"
       );
       await notifyOpenDispatchesOfPlantGap(gap);
     } catch (error) {
