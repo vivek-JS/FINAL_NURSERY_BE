@@ -33,11 +33,15 @@ jobs:
           pm2 reload ecosystem.config.cjs --only erp-backend --update-env || pm2 start ecosystem.config.cjs --only erp-backend --update-env
           pm2 save
           TRIGGER=$(grep '^HEALTH_CHALLENGE_TRIGGER_KEY=' .env | cut -d= -f2-)
-          sleep 25
-          curl -sf -X POST "http://127.0.0.1:8000/api/v1/internal/health-challenge-launch" \
-            -H "X-Health-Challenge-Trigger: ${TRIGGER}" \
-            -H "Content-Type: application/json" \
-            -d '{"force":true}' \
-            && echo "Health challenge launch trigger OK" \
-            || echo "Health challenge launch trigger failed (check pm2 logs erp-backend)"
+          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            sleep 10
+            if curl -sf -X POST "http://127.0.0.1:8000/api/v1/internal/health-challenge-launch" \
+              -H "X-Health-Challenge-Trigger: ${TRIGGER}" \
+              -H "Content-Type: application/json" \
+              -d '{"force":true}'; then
+              echo "Health challenge launch trigger OK (attempt ${attempt})"
+              break
+            fi
+            echo "Health challenge launch attempt ${attempt} failed — retrying..."
+          done
 
