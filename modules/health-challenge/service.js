@@ -20,6 +20,7 @@ const {
   initDataFromConfig,
   launchMessage,
   confirmLaunchDelivered,
+  migrateStuckLaunchMarks,
 } = core;
 
 const launchTextBody = launchMessage();
@@ -43,6 +44,7 @@ function ensureDataLoaded() {
     existing = null;
   }
   data = initDataFromConfig(cfg, existing);
+  migrateStuckLaunchMarks(data, clock);
   saveData(filePath, data);
   return data;
 }
