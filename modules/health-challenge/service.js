@@ -1,10 +1,11 @@
 import { createRequire } from "module";
 import { isWhatsAppReady, waEvents } from "../../services/whatsapp/connection.js";
-import { resolveWhatsAppJid, sendWhatsAppText, toUserJid } from "../../services/whatsapp/transport.js";
+import { sendWhatsAppText, toUserJid } from "../../services/whatsapp/transport.js";
 import {
   getHealthChallengeConfig,
   getHealthChallengeDataPath,
   isHealthChallengeEnabled,
+  isPlaceholderChallengeUser,
 } from "./config.js";
 
 const require = createRequire(import.meta.url);
@@ -21,6 +22,9 @@ const {
   launchMessage,
   confirmLaunchDelivered,
   migrateStuckLaunchMarks,
+  getChallengeDay,
+  wasTaskSent,
+  TASK_TYPES,
 } = core;
 
 const launchTextBody = launchMessage();
@@ -63,9 +67,7 @@ function phoneFromInbound(msg) {
 function resolveOutboundTarget(phone) {
   const key = normalizePhone(phone);
   if (replyJidByPhone.has(key)) return replyJidByPhone.get(key);
-  const digits = key.replace(/\D/g, "");
-  if (digits.length === 12 && digits.startsWith("91")) return digits.slice(-10);
-  return digits.length === 10 ? digits : key;
+  return key;
 }
 
 async function sendToUser(phone, text) {
@@ -74,14 +76,9 @@ async function sendToUser(phone, text) {
     return { ok: false, reason: "not_ready" };
   }
   const target = resolveOutboundTarget(phone);
-  const { jid, exists } = await resolveWhatsAppJid(target);
-  if (exists === false) {
-    console.warn("[HealthChallenge] skip send — not on WhatsApp", phone, jid);
-    return { ok: false, reason: "not_on_whatsapp", jid };
-  }
-  const result = await sendWhatsAppText(jid || target, text);
+  const result = await sendWhatsAppText(target, text);
   if (!result?.ok) {
-    console.warn("[HealthChallenge] send failed", phone, result?.reason, "jid=", jid || toUserJid(target));
+    console.warn("[HealthChallenge] send failed", phone, result?.reason, "jid=", toUserJid(target));
   } else {
     console.log("[HealthChallenge] sent to", phone, "jid=", result.jid);
   }
@@ -95,6 +92,7 @@ async function schedulerTick() {
   const cfg = getHealthChallengeConfig();
   const sends = [];
   for (const u of cfg.users) {
+    if (isPlaceholderChallengeUser(u.phone)) continue;
     const phone = normalizePhone(u.phone);
     const user = data.users[phone];
     if (!user) continue;
@@ -131,8 +129,51 @@ function onWhatsAppReadyForHealth() {
   void schedulerTick();
 }
 
+export function getHealthChallengeDebugStatus() {
+  if (!isHealthChallengeEnabled()) {
+    return {
+      enabled: false,
+      envEnabled: process.env.HEALTH_CHALLENGE_ENABLED ?? null,
+    };
+  }
+  ensureDataLoaded();
+  const today = clock.istDateString();
+  const cfg = getHealthChallengeConfig();
+  const dayIndex = getChallengeDay(data, clock);
+  const users = cfg.users.map((u) => {
+    const phone = normalizePhone(u.phone);
+    const user = data.users[phone];
+    const rec = user?.days?.[today];
+    return {
+      name: u.name,
+      phone,
+      skippedPlaceholder: isPlaceholderChallengeUser(u.phone),
+      hasUserRow: Boolean(user),
+      launchMarked: rec ? wasTaskSent(rec, today, TASK_TYPES.LAUNCH) : false,
+      launchDelivered: Boolean(rec?.launchDelivered),
+      launchAttemptAt: rec?.launchAttemptAt ?? null,
+      safetyHold: Boolean(user?.safetyHold),
+      paused: Boolean(user?.paused),
+    };
+  });
+  return {
+    enabled: true,
+    schedulerStarted,
+    whatsappReady: isWhatsAppReady,
+    today,
+    launchDate: data.launchDate,
+    challengeStartDate: data.challengeStartDate,
+    dayIndex,
+    isLaunchDay: today === data.launchDate,
+    users,
+  };
+}
+
 export function startHealthChallengeScheduler() {
-  if (!isHealthChallengeEnabled()) return;
+  if (!isHealthChallengeEnabled()) {
+    console.log("[HealthChallenge] Not started — HEALTH_CHALLENGE_ENABLED is not true");
+    return;
+  }
   if (schedulerStarted) return;
   schedulerStarted = true;
   ensureDataLoaded();
@@ -161,6 +202,8 @@ function clearLaunchMarksForRetry() {
     const key = `${today}:launch`;
     if (user.days[today].tasksSent[key]) {
       delete user.days[today].tasksSent[key];
+      delete user.days[today].launchDelivered;
+      user.days[today].launchAttemptAt = null;
       if (user.days[today].pending?.type === "launch") {
         user.days[today].pending = null;
       }
@@ -181,9 +224,10 @@ export async function sendHealthChallengeLaunchNow({ force = false } = {}) {
     return { ok: false, reason: "whatsapp_not_ready" };
   }
   const reset = force ? clearLaunchMarksForRetry() : { cleared: false };
+  const debug = getHealthChallengeDebugStatus();
   const results = await schedulerTick();
   const sent = results.filter((r) => r?.ok).length;
-  return { ok: sent > 0, sent, reset, results };
+  return { ok: sent > 0, sent, reset, debug, results };
 }
 
 export function stopHealthChallengeScheduler() {

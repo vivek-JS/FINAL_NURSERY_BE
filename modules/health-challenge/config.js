@@ -13,17 +13,20 @@ import { fileURLToPath } from "url";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
+const PLACEHOLDER_WIFE_PHONE = "919876543211";
+
 export function isHealthChallengeEnabled() {
   return String(process.env.HEALTH_CHALLENGE_ENABLED || "").toLowerCase() === "true";
+}
+
+export function isPlaceholderChallengeUser(phone) {
+  return String(phone || "").replace(/\D/g, "") === PLACEHOLDER_WIFE_PHONE;
 }
 
 function parseUsers(raw) {
   const s = String(raw || "").trim();
   if (!s) {
-    return [
-      { name: "Vivek", phone: "917588686453" },
-      { name: "Wife", phone: "919876543211" },
-    ];
+    return [{ name: "Vivek", phone: "917588686453" }];
   }
   return s
     .split(",")
@@ -35,7 +38,8 @@ function parseUsers(raw) {
       const name = part.slice(0, idx).trim();
       const phone = part.slice(idx + 1).replace(/\D/g, "");
       return { name: name || "Friend", phone };
-    });
+    })
+    .filter((u) => u.phone && !isPlaceholderChallengeUser(u.phone));
 }
 
 export function getHealthChallengeConfig() {

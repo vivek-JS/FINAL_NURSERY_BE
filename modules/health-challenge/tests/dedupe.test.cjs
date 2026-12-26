@@ -16,6 +16,20 @@ describe("health challenge core", () => {
     assert.match(launchMessage(), /90-Day Streak/);
   });
 
+  it("launch sends on launch date even if start date equals today", () => {
+    const data = initDataFromConfig({
+      challengeStartDate: "2026-12-26",
+      launchDate: "2026-12-26",
+      users: DEFAULT_CONFIG.users,
+    });
+    const phone = normalizePhone(DEFAULT_CONFIG.users[0].phone);
+    const user = data.users[phone];
+    const clock = createClock(new Date("2026-12-26T10:00:00+05:30"));
+    const out = tickUserSchedules({ data, user, phone, clock });
+    assert.equal(out.length, 1);
+    assert.match(out[0].text, /90-Day Streak/);
+  });
+
   it("launch dedupe per user", () => {
     const data = initDataFromConfig({ ...DEFAULT_CONFIG });
     const phone = normalizePhone(DEFAULT_CONFIG.users[0].phone);

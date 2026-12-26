@@ -30,6 +30,7 @@ module.exports = {
       env_file: path.join(__dirname, ".env"),
       env: {
         NODE_ENV: "production",
+        HEALTH_CHALLENGE_ENABLED: "true",
       },
     },
     {

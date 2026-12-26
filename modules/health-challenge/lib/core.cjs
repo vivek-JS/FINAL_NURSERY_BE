@@ -586,12 +586,10 @@ function tickUserSchedules(ctx) {
     return processNudges(ctx, outbox);
   }
 
-  if (dayIndex === 0 && today === data.launchDate) {
-    if (!wasTaskSent(rec, today, "launch")) {
-      const now = clock.now().getTime();
-      if (rec.launchAttemptAt && now - rec.launchAttemptAt < LAUNCH_SEND_RETRY_MS) {
-        return processNudges(ctx, outbox);
-      }
+  if (today === data.launchDate && !wasTaskSent(rec, today, TASK_TYPES.LAUNCH)) {
+    const now = clock.now().getTime();
+    const throttled = rec.launchAttemptAt && now - rec.launchAttemptAt < LAUNCH_SEND_RETRY_MS;
+    if (!throttled) {
       rec.launchAttemptAt = now;
       if (!rec.pending || rec.pending.type !== TASK_TYPES.LAUNCH) {
         setPending(rec, {
