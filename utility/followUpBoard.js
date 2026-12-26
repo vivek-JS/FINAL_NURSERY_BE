@@ -87,6 +87,8 @@ export function followUpOriginalYmd(order) {
     if (laterAuto?.prevYmd) return laterAuto.prevYmd;
     return istYmd(order?.deliveryDate) || manual.nextYmd || "";
   }
+  const autoPrevs = events.filter((event) => event.auto && event.prevYmd).map((event) => event.prevYmd);
+  if (autoPrevs.length) return autoPrevs.sort()[0];
   return istYmd(order?.oldDeliveryDate) || istYmd(order?.deliveryDate) || "";
 }
 
@@ -96,9 +98,11 @@ export function daysLate(originalYmd, todayYmd) {
   return Number.isFinite(days) ? days : null;
 }
 
-export function followUpBucketKey(originalYmd, todayYmd) {
-  const late = daysLate(originalYmd, todayYmd);
-  if (late == null || late < 10) return null;
+export function followUpBucketKey(originalYmd, todayYmd, deliveryYmd) {
+  const lateOriginal = daysLate(originalYmd, todayYmd);
+  const lateDelivery = daysLate(deliveryYmd, todayYmd);
+  const late = Math.max(lateOriginal ?? -1, lateDelivery ?? -1);
+  if (late < 10) return null;
   if (late >= 90) return "90";
   if (late >= 30) return "30";
   if (late >= 20) return "20";
@@ -163,7 +167,7 @@ export function buildFollowUpBoard(orders, todayYmd) {
     if (!isFollowUpOpen(order)) continue;
     const row = order.originalYmd ? order : viewFollowUpOrder(order, order.names);
     if (!row.plants) continue;
-    const key = followUpBucketKey(row.originalYmd, todayYmd);
+    const key = followUpBucketKey(row.originalYmd, todayYmd, row.deliveryYmd);
     const bucket = key ? byKey.get(key) : null;
     if (!bucket) continue;
     addOrder(bucket, row);

@@ -9,6 +9,21 @@ import {
 
 const today = "2026-12-20";
 
+test("auto-rolled without oldDeliveryDate still keeps booked date from deliveryChanges", () => {
+  const ymd = followUpOriginalYmd({
+    deliveryDate: "2026-12-31T06:30:00.000Z",
+    deliveryChanges: [
+      {
+        reasonForChange: "Past due slot rollover",
+        createdAt: "2026-12-12T00:00:00.000Z",
+        previousDeliveryDate: { startDay: "05-12-2026" },
+        newDeliveryDate: { startDay: "31-12-2026" },
+      },
+    ],
+  });
+  assert.equal(ymd, "2026-12-05");
+});
+
 test("booked 5 Dec then auto-rolled to 31 Dec keeps 5 Dec as original", () => {
   const ymd = followUpOriginalYmd({
     deliveryDate: "2026-12-31T06:30:00.000Z",
@@ -108,6 +123,11 @@ test("buckets use original date age and skip orders under 10 days", () => {
   assert.equal(followUpBucketKey("2026-11-28", today), "20");
   assert.equal(followUpBucketKey("2026-12-08", today), "10");
   assert.equal(followUpBucketKey("2026-12-15", today), null);
+});
+
+test("bucket uses current delivery when it is more overdue than the original date", () => {
+  assert.equal(followUpBucketKey("2026-12-15", today, "2026-11-25"), "20");
+  assert.equal(followUpBucketKey("2026-12-20", today, "2026-12-31"), null);
 });
 
 test("board counts total, advance, and no-advance for open orders only", () => {
