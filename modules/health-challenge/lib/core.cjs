@@ -156,6 +156,27 @@ function confirmLaunchDelivered(data, user, dateStr) {
   markTaskSent(rec, dateStr, TASK_TYPES.LAUNCH);
   data.launchSent = true;
   rec.launchAttemptAt = null;
+  rec.launchDelivered = true;
+}
+
+/** Launch used to be marked before WhatsApp send; clear so delivery can retry. */
+function migrateStuckLaunchMarks(data, clock) {
+  const today = clock.istDateString();
+  if (today !== data.launchDate) return;
+  let changed = false;
+  for (const key of Object.keys(data.users || {})) {
+    const user = data.users[key];
+    const rec = user?.days?.[today];
+    if (!rec?.tasksSent) continue;
+    const launchKey = taskKey(today, TASK_TYPES.LAUNCH);
+    if (!rec.tasksSent[launchKey] || rec.launchDelivered) continue;
+    delete rec.tasksSent[launchKey];
+    if (rec.pending?.type === TASK_TYPES.LAUNCH) rec.pending = null;
+    rec.launchAttemptAt = null;
+    changed = true;
+  }
+  if (changed) data.launchSent = false;
+  return changed;
 }
 
 function parseYesNo(text) {
@@ -719,5 +740,6 @@ module.exports = {
   wasTaskSent,
   markTaskSent,
   confirmLaunchDelivered,
+  migrateStuckLaunchMarks,
   SAFETY_CRISIS,
 };

@@ -43,7 +43,7 @@ server.post("/api/v1/internal/health-challenge-launch", async (req, res) => {
   }
   const force = Boolean(req.body?.force ?? true);
   const outcome = await sendHealthChallengeLaunchNow({ force });
-  const code = outcome.ok ? 200 : outcome.reason === "whatsapp_not_ready" ? 503 : 502;
+  const code = outcome.reason === "whatsapp_not_ready" ? 503 : 200;
   return res.status(code).json({ status: outcome.ok ? "Success" : "Fail", data: outcome });
 });
 
