@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allocateVirtualCover, applyVirtualOut, excessDisplayCards, remainingCards } from "../utility/virtualCover.js";
+import {
+  allocateVirtualCover,
+  applyVirtualOut,
+  excessDisplayCards,
+  excessDisplayCardsAfterVirtual,
+  remainingCards,
+} from "../utility/virtualCover.js";
 
 test("Fresh is deducted first even when order is covered from another sowing", () => {
   const sowings = [
@@ -283,4 +289,49 @@ test("book cards use excess, so cover comes off and an own-bed out does not come
   assert.equal(cards[0].remaining, 114348);
   assert.equal(cards[1].key, "2026-12-17");
   assert.equal(cards[1].remaining, 91531);
+});
+
+test("virtual-cover cards cap bookable excess by the virtual pool left on each sowing", () => {
+  const rows = [
+    {
+      batchId: "ready",
+      requestNumber: "SR-Ready",
+      plantReadyDate: "2026-12-20",
+      plantsSowed: 10000,
+      orderCoveredPlants: 6150,
+      sowingBufferPct: 10,
+      remaining: 3850,
+    },
+    {
+      batchId: "short",
+      requestNumber: "SR-Short",
+      plantReadyDate: "2027-01-27",
+      plantsSowed: 8000,
+      orderCoveredPlants: 9000,
+      sowingBufferPct: 10,
+      remaining: 500,
+    },
+    {
+      batchId: "later",
+      requestNumber: "SR-Later",
+      plantReadyDate: "2027-02-16",
+      plantsSowed: 20000,
+      orderCoveredPlants: 5000,
+      sowingBufferPct: 10,
+      remaining: 11424,
+    },
+  ];
+  const perSowing = [
+    { batchId: "ready", requestNumber: "SR-Ready", virtualExcess: 0 },
+    { batchId: "short", requestNumber: "SR-Short", virtualExcess: 0 },
+    { batchId: "later", requestNumber: "SR-Later", virtualExcess: 1429 },
+  ];
+  const raw = excessDisplayCards(rows, "2026-12-26", new Map(), { daysBefore: 5, daysAfter: 15 });
+  const capped = excessDisplayCardsAfterVirtual(rows, perSowing, "2026-12-26", new Map(), { daysBefore: 5, daysAfter: 15 });
+  assert.ok((raw.find((card) => card.isReady)?.remaining || 0) > 0, "raw ready excess is non-zero");
+  assert.equal(capped.reduce((sum, card) => sum + (card.remaining || 0), 0), 1429);
+  assert.deepEqual(
+    capped.map((card) => [card.key, card.remaining]),
+    [["2027-02-16", 1429]]
+  );
 });

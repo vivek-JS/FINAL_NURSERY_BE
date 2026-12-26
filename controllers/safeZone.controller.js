@@ -6,7 +6,7 @@ import Order from "../models/order.model.js";
 import { IST_OFFSET, deliveryDateToIstMoment } from "../utility/istSlotDate.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import { attachExcess, attachSowingRemaining, buildSafeZone, orderCoverSowings, orderSafeCover, parseSafeZoneTill, readyOnDay, safeZoneDeliveryMatch, safeZoneOrders, sowingDayFigures, sowingEntryRemaining } from "../utility/safeZone.js";
-import { coverYmd, excessDisplayCards } from "../utility/virtualCover.js";
+import { coverYmd, excessDisplayCardsAfterVirtual } from "../utility/virtualCover.js";
 import { excessWindowForPlant, isGreenhouseSubtype, loadBedExcessAdjustments, pairPandurangRows } from "../utility/bedExcessSplit.js";
 import { computeVirtualForVariety, dispatchedOrdersByVariety } from "../modules/sowingEntries/virtualSowingState.service.js";
 import { storedShownExcess } from "../utility/sowingBatchExcessStamp.js";
@@ -382,8 +382,9 @@ export const getVirtualCover = async (req, res) => {
           virtualOut: afterOut.totalOut,
           left: allocated.left,
           balance: allocated.balance,
-          cards: excessDisplayCards(
+          cards: excessDisplayCardsAfterVirtual(
             sowingRows,
+            allocated.perSowing,
             today,
             adjustByBatch,
             excessWindowForPlant(row.plantName)
