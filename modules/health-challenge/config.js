@@ -19,6 +19,11 @@ export function isHealthChallengeEnabled() {
   return String(process.env.HEALTH_CHALLENGE_ENABLED || "").toLowerCase() === "true";
 }
 
+/** Repeat "waiting / are you ready" reminders — off by default. */
+export function isHealthChallengeNudgesEnabled() {
+  return String(process.env.HEALTH_CHALLENGE_NUDGES_ENABLED || "").toLowerCase() === "true";
+}
+
 export function isPlaceholderChallengeUser(phone) {
   return String(phone || "").replace(/\D/g, "") === PLACEHOLDER_WIFE_PHONE;
 }
@@ -50,6 +55,7 @@ export function getHealthChallengeConfig() {
     launchNudgeIntervalMs: Number(process.env.HEALTH_CHALLENGE_LAUNCH_NUDGE_MS || 60_000),
     callNudgesEnabled: String(process.env.HEALTH_CHALLENGE_CALL_ENABLED || "").toLowerCase() === "true",
     callEveryNNudges: Math.max(1, Number(process.env.HEALTH_CHALLENGE_CALL_EVERY_NUDGES || 2)),
+    nudgesEnabled: isHealthChallengeNudgesEnabled(),
   };
 }
 

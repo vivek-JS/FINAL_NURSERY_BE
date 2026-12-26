@@ -137,7 +137,8 @@ async function schedulerTick() {
   const sends = [];
   const tickCtxBase = {
     launchNudgeIntervalMs: cfg.launchNudgeIntervalMs,
-    hooks: scheduleHooks(cfg),
+    nudgesEnabled: cfg.nudgesEnabled,
+    hooks: cfg.nudgesEnabled ? scheduleHooks(cfg) : undefined,
   };
   for (const u of cfg.users) {
     if (isPlaceholderChallengeUser(u.phone)) continue;
@@ -214,6 +215,7 @@ export function getHealthChallengeDebugStatus() {
     challengeStartDate: data.challengeStartDate,
     dayIndex,
     isLaunchDay: today === data.launchDate,
+    nudgesEnabled: cfg.nudgesEnabled,
     users,
   };
 }

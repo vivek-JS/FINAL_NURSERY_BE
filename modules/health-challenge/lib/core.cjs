@@ -536,6 +536,7 @@ function nudgeMessage(pending, nudgeCount) {
 
 function processNudges(ctx, outbox) {
   const { user, clock, phone, send } = ctx;
+  if (ctx.nudgesEnabled === false) return outbox;
   const rec = ctx.rec || getDayRecord(user, clock.istDateString());
   const pending = rec.pending;
   if (!pending || user.paused || user.safetyHold || user.restDay) return outbox;

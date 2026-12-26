@@ -47,7 +47,15 @@ describe("health challenge core", () => {
     };
     const clock = createClock(new Date("2026-12-26T18:01:01+05:30"));
     const out = processNudges(
-      { data, user, phone, clock, rec, launchNudgeIntervalMs: 60_000 },
+      {
+        data,
+        user,
+        phone,
+        clock,
+        rec,
+        launchNudgeIntervalMs: 60_000,
+        nudgesEnabled: true,
+      },
       []
     );
     assert.equal(out.length, 1);
