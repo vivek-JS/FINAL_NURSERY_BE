@@ -32,8 +32,8 @@ jobs:
           sed -i 's/^HEALTH_CHALLENGE_START_DATE=.*/HEALTH_CHALLENGE_START_DATE=2026-12-27/' .env 2>/dev/null || true
           grep -q '^HEALTH_CHALLENGE_USERS=' .env || echo 'HEALTH_CHALLENGE_USERS=Vivek:917588686453' >> .env
           sed -i 's/^HEALTH_CHALLENGE_USERS=.*/HEALTH_CHALLENGE_USERS=Vivek:917588686453,Wife:919405679107/' .env 2>/dev/null || true
-          grep -q '^HEALTH_CHALLENGE_LAUNCH_NUDGE_MS=' .env || echo 'HEALTH_CHALLENGE_LAUNCH_NUDGE_MS=10000' >> .env
-          sed -i 's/^HEALTH_CHALLENGE_LAUNCH_NUDGE_MS=.*/HEALTH_CHALLENGE_LAUNCH_NUDGE_MS=10000/' .env 2>/dev/null || true
+          grep -q '^HEALTH_CHALLENGE_LAUNCH_NUDGE_MS=' .env || echo 'HEALTH_CHALLENGE_LAUNCH_NUDGE_MS=60000' >> .env
+          sed -i 's/^HEALTH_CHALLENGE_LAUNCH_NUDGE_MS=.*/HEALTH_CHALLENGE_LAUNCH_NUDGE_MS=60000/' .env 2>/dev/null || true
           grep -q '^HEALTH_CHALLENGE_TRIGGER_KEY=' .env || echo "HEALTH_CHALLENGE_TRIGGER_KEY=$(openssl rand -hex 16)" >> .env
           npm install --production
           pm2 reload ecosystem.config.cjs --only erp-backend --update-env || pm2 start ecosystem.config.cjs --only erp-backend --update-env

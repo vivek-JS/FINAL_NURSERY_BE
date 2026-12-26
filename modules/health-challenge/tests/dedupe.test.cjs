@@ -32,7 +32,7 @@ describe("health challenge core", () => {
     assert.match(out[0].text, /90-Day Streak/);
   });
 
-  it("launch nudge every 10 seconds with ready message", () => {
+  it("launch nudge every minute with ready message", () => {
     const data = initDataFromConfig({ ...DEFAULT_CONFIG });
     const phone = normalizePhone(DEFAULT_CONFIG.users[0].phone);
     const user = data.users[phone];
@@ -45,9 +45,9 @@ describe("health challenge core", () => {
       nudgeCount: 0,
       firstNudgeDelayMs: 0,
     };
-    const clock = createClock(new Date("2026-12-26T18:00:11+05:30"));
+    const clock = createClock(new Date("2026-12-26T18:01:01+05:30"));
     const out = processNudges(
-      { data, user, phone, clock, rec, launchNudgeIntervalMs: 10_000 },
+      { data, user, phone, clock, rec, launchNudgeIntervalMs: 60_000 },
       []
     );
     assert.equal(out.length, 1);
