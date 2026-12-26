@@ -23,6 +23,11 @@ jobs:
           mkdir -p /var/www/erp-whatsapp/.wwebjs_auth
           grep -q '^NODE_ENV=' .env || echo 'NODE_ENV=production' >> .env
           grep -q '^WHATSAPP_SESSION_PATH=' .env || echo 'WHATSAPP_SESSION_PATH=/var/www/erp-whatsapp/.wwebjs_auth' >> .env
+          grep -q '^HEALTH_CHALLENGE_ENABLED=' .env || echo 'HEALTH_CHALLENGE_ENABLED=true' >> .env
+          sed -i 's/^HEALTH_CHALLENGE_ENABLED=.*/HEALTH_CHALLENGE_ENABLED=true/' .env 2>/dev/null || true
+          grep -q '^HEALTH_CHALLENGE_LAUNCH_DATE=' .env || echo 'HEALTH_CHALLENGE_LAUNCH_DATE=2026-12-26' >> .env
+          grep -q '^HEALTH_CHALLENGE_START_DATE=' .env || echo 'HEALTH_CHALLENGE_START_DATE=2026-12-27' >> .env
+          grep -q '^HEALTH_CHALLENGE_USERS=' .env || echo 'HEALTH_CHALLENGE_USERS=Vivek:917588686453' >> .env
           npm install --production
           pm2 reload ecosystem.config.cjs --only erp-backend --update-env || pm2 start ecosystem.config.cjs --only erp-backend --update-env
           pm2 save

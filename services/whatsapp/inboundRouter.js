@@ -16,6 +16,18 @@ async function routeInbound(raw) {
   const msg = await toInboundMessage(raw, { socket: getActiveSocket(), sendText: sendWhatsAppText });
   if (msg.fromMe || msg.isStatus) return;
 
+  try {
+    const { handleHealthChallengeInbound } = await import(
+      "../../modules/health-challenge/inbound.js"
+    );
+    const hc = await handleHealthChallengeInbound(msg).catch(logError("Health challenge inbound"));
+    if (hc?.handled) return;
+  } catch (err) {
+    if (!/Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(err?.message || err))) {
+      logError("Health challenge inbound")(err);
+    }
+  }
+
   const [
     { handleCampaignInboundMessage },
     { handleSowingSlipInboundMessage },
@@ -53,5 +65,10 @@ export function attachWhatsAppRouters() {
   attached = true;
   waEvents.on("message", (raw) => void routeInbound(raw).catch(logError("Inbound")));
   waEvents.on("ack", (id, status) => void routeAck(id, status).catch(logError("Ack")));
-  waEvents.on("ready", () => void flushQueuedAlerts().catch(logError("Alert flush")));
+  waEvents.on("ready", () => {
+    void flushQueuedAlerts().catch(logError("Alert flush"));
+    import("../../modules/health-challenge/inbound.js")
+      .then(({ startHealthChallengeScheduler }) => startHealthChallengeScheduler())
+      .catch(logError("Health challenge scheduler"));
+  });
 }
