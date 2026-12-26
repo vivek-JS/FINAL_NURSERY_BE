@@ -47,7 +47,7 @@ export function getHealthChallengeConfig() {
     launchDate: process.env.HEALTH_CHALLENGE_LAUNCH_DATE || "2026-12-26",
     challengeStartDate: process.env.HEALTH_CHALLENGE_START_DATE || "2026-12-27",
     users: parseUsers(process.env.HEALTH_CHALLENGE_USERS),
-    launchNudgeIntervalMs: Number(process.env.HEALTH_CHALLENGE_LAUNCH_NUDGE_MS || 10_000),
+    launchNudgeIntervalMs: Number(process.env.HEALTH_CHALLENGE_LAUNCH_NUDGE_MS || 60_000),
     callNudgesEnabled: String(process.env.HEALTH_CHALLENGE_CALL_ENABLED || "").toLowerCase() === "true",
     callEveryNNudges: Math.max(1, Number(process.env.HEALTH_CHALLENGE_CALL_EVERY_NUDGES || 2)),
   };
