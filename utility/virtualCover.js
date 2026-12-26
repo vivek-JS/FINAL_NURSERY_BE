@@ -439,7 +439,13 @@ function preparedExcessRows(rows, adjustByBatch) {
   return (rows || []).map((row, index) => {
     const adjust = adjustByBatch?.get?.(String(row.batchId || "")) || {};
     const bookedLeft = nurseryBookingLeft(row);
-    const excess = bookedLeft != null ? bookedLeft : batchBookableExcess(
+    const fromEntry = row.bookableExcess;
+    const excess =
+      fromEntry != null && fromEntry !== ""
+        ? intQty(fromEntry)
+        : bookedLeft != null
+          ? bookedLeft
+          : batchBookableExcess(
       {
         plantsSowed: row.plantsSowed,
         destroyedPlants: row.destroyedPlants,
@@ -455,7 +461,7 @@ function preparedExcessRows(rows, adjustByBatch) {
         otherOrderOutFromThisBed: adjust.otherOrderOutFromThisBed || 0,
       },
       row.sowingBufferPct || 0
-    );
+          );
     return {
       ...row,
       id: row.batchId || row.requestNumber || String(index),
@@ -465,47 +471,10 @@ function preparedExcessRows(rows, adjustByBatch) {
   });
 }
 
-function virtualExcessBySowing(perSowing) {
-  const map = new Map();
-  for (const row of perSowing || []) {
-    const left = intQty(row.virtualExcess);
-    const batchId = String(row.batchId || "");
-    const requestNumber = String(row.requestNumber || "");
-    if (batchId) map.set(batchId, left);
-    if (requestNumber) map.set(requestNumber, left);
-  }
-  return map;
-}
-
-function capExcessAfterVirtual(rows, perSowing) {
-  const leftBy = virtualExcessBySowing(perSowing);
-  if (!leftBy.size) return rows;
-  return rows.map((row) => {
-    const batchId = String(row.batchId || "");
-    const requestNumber = String(row.requestNumber || "");
-    const virtualLeft =
-      (batchId && leftBy.has(batchId) ? leftBy.get(batchId) : undefined) ??
-      (requestNumber && leftBy.has(requestNumber) ? leftBy.get(requestNumber) : undefined);
-    if (virtualLeft === undefined) return { ...row, excess: 0 };
-    const bookable = Math.max(0, intQty(row.excess));
-    return { ...row, excess: Math.min(bookable, virtualLeft) };
-  });
-}
-
 export function excessDisplayCards(rows, today, adjustByBatch, window) {
   const borrowed = coverNegativeExcess(preparedExcessRows(rows, adjustByBatch), window || null);
   return remainingCards(
     borrowed.map((row) => ({ ...row, remaining: row.excess })),
-    today
-  );
-}
-
-/** Book excess grouped by ready date, capped by each sowing's virtual pool left after open orders. */
-export function excessDisplayCardsAfterVirtual(rows, perSowing, today, adjustByBatch, window) {
-  const borrowed = coverNegativeExcess(preparedExcessRows(rows, adjustByBatch), window || null);
-  const capped = capExcessAfterVirtual(borrowed, perSowing);
-  return remainingCards(
-    capped.map((row) => ({ ...row, remaining: row.excess })),
     today
   );
 }

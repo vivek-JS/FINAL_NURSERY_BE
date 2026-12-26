@@ -6,7 +6,8 @@ import Order from "../models/order.model.js";
 import { IST_OFFSET, deliveryDateToIstMoment } from "../utility/istSlotDate.js";
 import SowingEntry from "../models/sowingEntry.model.js";
 import { attachExcess, attachSowingRemaining, buildSafeZone, orderCoverSowings, orderSafeCover, parseSafeZoneTill, readyOnDay, safeZoneDeliveryMatch, safeZoneOrders, sowingDayFigures, sowingEntryRemaining } from "../utility/safeZone.js";
-import { coverYmd, excessDisplayCardsAfterVirtual } from "../utility/virtualCover.js";
+import { bookableExcess } from "../modules/sowingEntries/collectionExcess.js";
+import { coverYmd, excessDisplayCards } from "../utility/virtualCover.js";
 import { excessWindowForPlant, isGreenhouseSubtype, loadBedExcessAdjustments, pairPandurangRows } from "../utility/bedExcessSplit.js";
 import { computeVirtualForVariety, dispatchedOrdersByVariety } from "../modules/sowingEntries/virtualSowingState.service.js";
 import { storedShownExcess } from "../utility/sowingBatchExcessStamp.js";
@@ -297,6 +298,7 @@ async function remainingSowingRows(plantIds, subtypeId) {
       mortalityMovedToExcess: doc.mortalityMovedToExcess || 0,
       excessMovedToMortality: doc.excessMovedToMortality || 0,
       plantsMarkedSellable: doc.plantsMarkedSellable || 0,
+      bookableExcess: bookableExcess(doc),
     });
     grouped.set(key, rows);
   }
@@ -382,9 +384,8 @@ export const getVirtualCover = async (req, res) => {
           virtualOut: afterOut.totalOut,
           left: allocated.left,
           balance: allocated.balance,
-          cards: excessDisplayCardsAfterVirtual(
+          cards: excessDisplayCards(
             sowingRows,
-            allocated.perSowing,
             today,
             adjustByBatch,
             excessWindowForPlant(row.plantName)
