@@ -5,7 +5,7 @@ import { encryptAccountNumber } from "../shared/encrypt.js";
 import { toDecimal128, decToNumber } from "../shared/money.js";
 import { writeAudit } from "../shared/audit.model.js";
 import { HIGH_CREDIT_STAFF_THRESHOLD } from "../shared/config.js";
-import { canApproveRamAgriParty, isRamAgriStaff } from "../shared/roles.js";
+import { canApproveRamAgriParty, isRamAgriStaff, isSuperAdmin } from "../shared/roles.js";
 import { RamAgriError } from "../shared/errors.js";
 import RamAgriIdempotency from "../shared/idempotency.model.js";
 import {
@@ -167,9 +167,13 @@ export async function savePartyFromDraft(parsed, { user, idempotencyKey, staffEn
     const days = Number(p.creditDays) || 0;
     raiCredit = { requested, approved: toDecimal128("0"), days };
     const reqN = decToNumber(requested);
-    if (reqN > HIGH_CREDIT_STAFF_THRESHOLD || staffEnteredCredit) {
+    const approver = canApproveRamAgriParty(user);
+    if (approver && isSuperAdmin(user)) {
+      raiCredit.approved = requested;
+      partyStatus = "ACTIVE";
+    } else if (reqN > HIGH_CREDIT_STAFF_THRESHOLD || staffEnteredCredit) {
       partyStatus = "PENDING";
-    } else if (canApproveRamAgriParty(user)) {
+    } else if (approver) {
       raiCredit.approved = requested;
     } else {
       partyStatus = "PENDING";
