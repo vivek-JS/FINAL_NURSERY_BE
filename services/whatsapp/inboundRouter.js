@@ -31,6 +31,18 @@ async function routeInbound(raw) {
     }
   }
 
+  try {
+    const { handleHealthChallengeInbound } = await import(
+      "../../modules/health-challenge/inbound.js"
+    );
+    const hc = await handleHealthChallengeInbound(msg).catch(logError("Health challenge inbound"));
+    if (hc?.handled) return;
+  } catch (err) {
+    if (!/Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(err?.message || err))) {
+      logError("Health challenge inbound")(err);
+    }
+  }
+
   // stock WM / stock P from any number, before the load handlers.
   const { handleExcessStockInboundMessage } = await import("../whatsappExcessStockInbound.service.js");
   const excessStock = await handleExcessStockInboundMessage(msg).catch(logError("Excess stock inbound"));
@@ -235,5 +247,10 @@ export function attachWhatsAppRouters() {
   waEvents.on("message", (raw) => void routeInbound(raw).catch(logError("Inbound")));
   waEvents.on("messageEdit", (payload) => void routeMessageEdit(payload).catch(logError("Message edit")));
   waEvents.on("ack", (id, status) => void routeAck(id, status).catch(logError("Ack")));
-  waEvents.on("ready", () => void flushQueuedAlerts().catch(logError("Alert flush")));
+  waEvents.on("ready", () => {
+    void flushQueuedAlerts().catch(logError("Alert flush"));
+    import("../../modules/health-challenge/inbound.js")
+      .then(({ startHealthChallengeScheduler }) => startHealthChallengeScheduler())
+      .catch(logError("Health challenge scheduler"));
+  });
 }
