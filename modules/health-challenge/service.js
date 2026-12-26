@@ -2,6 +2,10 @@ import { createRequire } from "module";
 import { isWhatsAppReady, waEvents } from "../../services/whatsapp/connection.js";
 import { sendWhatsAppText, toUserJid } from "../../services/whatsapp/transport.js";
 import {
+  connectOutboundCall,
+  isExotelVoiceConfigured,
+} from "../../services/voiceFeedback/exotelVoice.service.js";
+import {
   getHealthChallengeConfig,
   getHealthChallengeDataPath,
   isHealthChallengeEnabled,
@@ -36,6 +40,9 @@ let data = null;
 let clock = createClock();
 let schedulerStarted = false;
 let tickTimer = null;
+/** phone91 -> timestamp — avoid back-to-back Exotel dials */
+const lastLaunchCallAt = new Map();
+const LAUNCH_CALL_COOLDOWN_MS = 30 * 60 * 1000;
 
 function ensureDataLoaded() {
   if (data) return data;
@@ -85,12 +92,53 @@ async function sendToUser(phone, text) {
   return result;
 }
 
+async function maybeLaunchReminderCall(phone, pending, nudgeCount) {
+  const cfg = getHealthChallengeConfig();
+  if (!cfg.callNudgesEnabled || pending?.type !== TASK_TYPES.LAUNCH) return;
+  if (nudgeCount % cfg.callEveryNNudges !== 0) return;
+
+  const key = normalizePhone(phone);
+  const now = Date.now();
+  const last = lastLaunchCallAt.get(key) || 0;
+  if (now - last < LAUNCH_CALL_COOLDOWN_MS) return;
+
+  if (!isExotelVoiceConfigured()) {
+    console.warn("[HealthChallenge] Call nudge skipped — Exotel voice not configured on server");
+    return;
+  }
+
+  lastLaunchCallAt.set(key, now);
+  const to = resolveOutboundTarget(phone);
+  try {
+    await connectOutboundCall({
+      to,
+      record: false,
+      customField: JSON.stringify({ source: "health-challenge-launch", nudge: nudgeCount }),
+    });
+    console.log("[HealthChallenge] Exotel reminder call placed to", to, "nudge", nudgeCount);
+  } catch (err) {
+    console.warn("[HealthChallenge] Exotel call failed", to, err?.message || err);
+  }
+}
+
+function scheduleHooks(cfg) {
+  return {
+    afterNudge: (phone, pending, nudgeCount) => {
+      void maybeLaunchReminderCall(phone, pending, nudgeCount);
+    },
+  };
+}
+
 async function schedulerTick() {
   if (!isHealthChallengeEnabled()) return [];
   if (!isWhatsAppReady) return [];
   ensureDataLoaded();
   const cfg = getHealthChallengeConfig();
   const sends = [];
+  const tickCtxBase = {
+    launchNudgeIntervalMs: cfg.launchNudgeIntervalMs,
+    hooks: scheduleHooks(cfg),
+  };
   for (const u of cfg.users) {
     if (isPlaceholderChallengeUser(u.phone)) continue;
     const phone = normalizePhone(u.phone);
@@ -101,6 +149,7 @@ async function schedulerTick() {
       user,
       phone,
       clock,
+      ...tickCtxBase,
       send: (p, text) => {
         sends.push(
           (async () => {

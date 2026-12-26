@@ -514,7 +514,24 @@ function reminderText(pending) {
   if (pending.type === TASK_TYPES.RUN) {
     return "🏃 Gentle reminder: 3 km walk/run + screenshot when you can.";
   }
+  if (pending.type === TASK_TYPES.LAUNCH) {
+    return "📣 Are you ready? Reply YES or NO.";
+  }
   return "⏰ Friendly reminder—reply YES or NO when you can.";
+}
+
+function nudgeIntervalMs(pending, ctx) {
+  if (pending.type === TASK_TYPES.LAUNCH) {
+    return Number(ctx.launchNudgeIntervalMs) > 0 ? Number(ctx.launchNudgeIntervalMs) : 120_000;
+  }
+  return 60_000;
+}
+
+function nudgeMessage(pending, nudgeCount) {
+  if (pending.type === TASK_TYPES.LAUNCH) {
+    return `📣 Are you ready? Reply YES or NO. (${nudgeCount}/10)`;
+  }
+  return `❓❓❓ Waiting for your reply (${nudgeCount}/10)`;
 }
 
 function processNudges(ctx, outbox) {
@@ -526,6 +543,7 @@ function processNudges(ctx, outbox) {
   const now = clock.now().getTime();
   const elapsed = now - pending.sentAt;
   const firstNudgeAt = pending.firstNudgeDelayMs || 0;
+  const interval = nudgeIntervalMs(pending, ctx);
 
   if (pending.laterRemindAt && now >= pending.laterRemindAt) {
     pending.laterRemindAt = null;
@@ -543,17 +561,24 @@ function processNudges(ctx, outbox) {
   const sinceFirstNudge = elapsed - firstNudgeAt;
   const shouldSendAnother =
     pending.nudgeCount === 0 ||
-    (pending.lastNudgeAt != null && now - pending.lastNudgeAt >= 60000);
+    (pending.lastNudgeAt != null && now - pending.lastNudgeAt >= interval);
 
   if (pending.nudgeCount < 10 && shouldSendAnother) {
-    if (pending.nudgeCount === 0 && sinceFirstNudge < 60000) {
+    if (pending.nudgeCount === 0 && sinceFirstNudge < interval) {
       return outbox;
     }
     pending.nudgeCount += 1;
     pending.lastNudgeAt = now;
-    const text = `❓❓❓ Waiting for your reply (${pending.nudgeCount}/10)`;
+    const text = nudgeMessage(pending, pending.nudgeCount);
     outbox.push({ phone, text });
     if (send) send(phone, text);
+    if (ctx.hooks?.afterNudge) {
+      try {
+        ctx.hooks.afterNudge(phone, pending, pending.nudgeCount);
+      } catch {
+        /* non-fatal */
+      }
+    }
   }
 
   if (pending.nudgeCount >= 10 && rec.pending === pending) {
@@ -726,6 +751,8 @@ module.exports = {
   dayCountsAsSuccess,
   handleInboundMessage,
   tickUserSchedules,
+  processNudges,
+  nudgeMessage,
   finalizeDayStreak,
   launchMessage,
   detectSafety,

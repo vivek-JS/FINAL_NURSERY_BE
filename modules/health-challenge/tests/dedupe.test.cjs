@@ -9,6 +9,8 @@ const {
   markTaskSent,
   getDayRecord,
   launchMessage,
+  processNudges,
+  TASK_TYPES,
 } = require("../lib/core.cjs");
 
 describe("health challenge core", () => {
@@ -28,6 +30,28 @@ describe("health challenge core", () => {
     const out = tickUserSchedules({ data, user, phone, clock });
     assert.equal(out.length, 1);
     assert.match(out[0].text, /90-Day Streak/);
+  });
+
+  it("launch nudge every 2 minutes with ready message", () => {
+    const data = initDataFromConfig({ ...DEFAULT_CONFIG });
+    const phone = normalizePhone(DEFAULT_CONFIG.users[0].phone);
+    const user = data.users[phone];
+    const today = "2026-12-26";
+    const rec = getDayRecord(user, today);
+    const sentAt = new Date("2026-12-26T18:00:00+05:30").getTime();
+    rec.pending = {
+      type: TASK_TYPES.LAUNCH,
+      sentAt,
+      nudgeCount: 0,
+      firstNudgeDelayMs: 0,
+    };
+    const clock = createClock(new Date("2026-12-26T18:02:01+05:30"));
+    const out = processNudges(
+      { data, user, phone, clock, rec, launchNudgeIntervalMs: 120_000 },
+      []
+    );
+    assert.equal(out.length, 1);
+    assert.match(out[0].text, /Are you ready\? Reply YES or NO/);
   });
 
   it("launch dedupe per user", () => {
