@@ -23,6 +23,7 @@ import {
 } from "../services/whatsappAlertService.js";
 import { sendHealthChallengeLaunchNow } from "../modules/health-challenge/inbound.js";
 import { isHealthChallengeEnabled } from "../modules/health-challenge/config.js";
+import { getHealthChallengeDebugStatus } from "../modules/health-challenge/inbound.js";
 
 const router = express.Router();
 
@@ -32,6 +33,7 @@ const buildStatus = () => ({
   orderFlowEnabled: process.env.WHATSAPP_ORDER_FLOW_ENABLED === "true",
   adminNumberCount: getAdminNumbersFromEnv().length,
   pendingAlertCount: getPendingWhatsAppAlertCount(),
+  healthChallenge: getHealthChallengeDebugStatus(),
 });
 
 const fail = (res, code, message) => res.status(code).json({ status: "Fail", message });
