@@ -363,6 +363,9 @@ function cardSowing(row) {
     sowingDate: coverYmd(row.sowingDate || row.sowDay),
     plantReadyDate: coverYmd(row.plantReadyDate),
     shedName: row.shedName || "",
+    ...(String(row.nurseryCode || "").trim()
+      ? { nurseryCode: String(row.nurseryCode || "").trim().toUpperCase() }
+      : {}),
     expectedReady: intQty(row.expectedReady),
     dispatchedPlants: intQty(row.dispatchedPlants),
     out: intQty(row.dispatchedPlants),
