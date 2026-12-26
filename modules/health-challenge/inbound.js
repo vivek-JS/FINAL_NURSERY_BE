@@ -3,4 +3,5 @@ export {
   startHealthChallengeScheduler,
   sendHealthChallengeLaunchNow,
   getHealthChallengeDebugStatus,
+  healthChallengeCore,
 } from "./service.js";

@@ -23,9 +23,12 @@ import {
   getAdminNumbersFromEnv,
   getPendingWhatsAppAlertCount,
 } from "../services/whatsappAlertService.js";
-import { sendHealthChallengeLaunchNow } from "../modules/health-challenge/inbound.js";
+import {
+  sendHealthChallengeLaunchNow,
+  getHealthChallengeDebugStatus,
+  healthChallengeCore,
+} from "../modules/health-challenge/inbound.js";
 import { isHealthChallengeEnabled } from "../modules/health-challenge/config.js";
-import { getHealthChallengeDebugStatus } from "../modules/health-challenge/inbound.js";
 
 const router = express.Router();
 
@@ -71,6 +74,19 @@ router.post("/pairing-code", async (req, res) => {
   } catch (err) {
     return fail(res, 400, err?.message || "Could not create pairing code");
   }
+});
+
+router.post("/health-challenge/test-send", async (req, res) => {
+  if (!isWhatsAppReady) return fail(res, 409, "WhatsApp is not connected");
+  const to = String(req.body?.to || "917588686453").trim();
+  const message =
+    String(req.body?.message || "").trim() || healthChallengeCore.launchMessage();
+  const result = await sendWhatsAppText(to, message);
+  return res.status(result.ok ? 200 : 502).json({
+    status: result.ok ? "Success" : "Fail",
+    message: result.ok ? "Test message sent" : result.reason || "Send failed",
+    data: { to, result },
+  });
 });
 
 router.post("/health-challenge/send-launch", async (req, res) => {
