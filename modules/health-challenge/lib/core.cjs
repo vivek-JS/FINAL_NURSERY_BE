@@ -14,6 +14,8 @@ const DEFAULT_CONFIG = {
 };
 
 const WATER_HOURS = [7, 9, 11, 13, 15, 17, 19];
+/** Throttle failed launch sends so the 1s scheduler does not spam. */
+const LAUNCH_SEND_RETRY_MS = 30_000;
 
 const TASK_TYPES = {
   LAUNCH: "launch",
@@ -147,6 +149,13 @@ function markTaskSent(dayRec, dateStr, slot) {
 
 function wasTaskSent(dayRec, dateStr, slot) {
   return !!dayRec.tasksSent[taskKey(dateStr, slot)];
+}
+
+function confirmLaunchDelivered(data, user, dateStr) {
+  const rec = getDayRecord(user, dateStr);
+  markTaskSent(rec, dateStr, TASK_TYPES.LAUNCH);
+  data.launchSent = true;
+  rec.launchAttemptAt = null;
 }
 
 function parseYesNo(text) {
@@ -558,14 +567,19 @@ function tickUserSchedules(ctx) {
 
   if (dayIndex === 0 && today === data.launchDate) {
     if (!wasTaskSent(rec, today, "launch")) {
-      data.launchSent = true;
-      markTaskSent(rec, today, "launch");
-      setPending(rec, {
-        type: TASK_TYPES.LAUNCH,
-        sentAt: clock.now().getTime(),
-        nudgeCount: 0,
-        firstNudgeDelayMs: 0,
-      });
+      const now = clock.now().getTime();
+      if (rec.launchAttemptAt && now - rec.launchAttemptAt < LAUNCH_SEND_RETRY_MS) {
+        return processNudges(ctx, outbox);
+      }
+      rec.launchAttemptAt = now;
+      if (!rec.pending || rec.pending.type !== TASK_TYPES.LAUNCH) {
+        setPending(rec, {
+          type: TASK_TYPES.LAUNCH,
+          sentAt: now,
+          nudgeCount: 0,
+          firstNudgeDelayMs: 0,
+        });
+      }
       pushSend(launchMessage());
     }
   }
@@ -704,5 +718,6 @@ module.exports = {
   daysBetween,
   wasTaskSent,
   markTaskSent,
+  confirmLaunchDelivered,
   SAFETY_CRISIS,
 };

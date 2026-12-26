@@ -10,8 +10,19 @@ import {
 const require = createRequire(import.meta.url);
 const core = require("./lib/core.cjs");
 
-const { normalizePhone, createClock, handleInboundMessage, tickUserSchedules, loadData, saveData, initDataFromConfig } =
-  core;
+const {
+  normalizePhone,
+  createClock,
+  handleInboundMessage,
+  tickUserSchedules,
+  loadData,
+  saveData,
+  initDataFromConfig,
+  launchMessage,
+  confirmLaunchDelivered,
+} = core;
+
+const launchTextBody = launchMessage();
 
 /** last10 or full91 -> WhatsApp reply JID from last inbound */
 const replyJidByPhone = new Map();
@@ -91,7 +102,20 @@ async function schedulerTick() {
       phone,
       clock,
       send: (p, text) => {
-        sends.push(sendToUser(p, text));
+        sends.push(
+          (async () => {
+            const result = await sendToUser(p, text);
+            if (result?.ok && text === launchTextBody) {
+              const key = normalizePhone(p);
+              const u = data.users[key];
+              if (u) {
+                confirmLaunchDelivered(data, u, clock.istDateString());
+                persist();
+              }
+            }
+            return result;
+          })()
+        );
       },
     });
   }
