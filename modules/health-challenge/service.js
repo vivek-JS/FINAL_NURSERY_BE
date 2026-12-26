@@ -308,14 +308,19 @@ export async function handleHealthChallengeInbound(msg) {
 
   const hasImage = msg.type === "image" || (msg.hasMedia && msg.type === "image");
 
+  const body = String(msg.body || "");
   const result = handleInboundMessage({
     data,
     user,
     clock,
     phone,
-    body: String(msg.body || ""),
+    body,
     hasImage,
   });
+
+  if (!result.engaged) {
+    return { handled: false, reason: "not_health_intent" };
+  }
 
   if (result.mutations) persist();
 

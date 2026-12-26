@@ -11,6 +11,7 @@ const {
   launchMessage,
   processNudges,
   TASK_TYPES,
+  handleInboundMessage,
 } = require("../lib/core.cjs");
 
 describe("health challenge core", () => {
@@ -60,6 +61,32 @@ describe("health challenge core", () => {
     );
     assert.equal(out.length, 1);
     assert.match(out[0].text, /Are you ready\? Reply YES or NO/);
+  });
+
+  it("does not engage on ONBOARD or punctuation", () => {
+    const data = initDataFromConfig({ ...DEFAULT_CONFIG });
+    const phone = normalizePhone(DEFAULT_CONFIG.users[0].phone);
+    const user = data.users[phone];
+    const clock = createClock(new Date("2026-12-26T20:00:00+05:30"));
+    const onboard = handleInboundMessage({
+      data,
+      user,
+      clock,
+      phone,
+      body: "ONBOARD\nRole: buyer\nMobile: 9876543210",
+      hasImage: false,
+    });
+    assert.equal(onboard.engaged, false);
+    assert.equal(onboard.replies.length, 0);
+    const dots = handleInboundMessage({
+      data,
+      user,
+      clock,
+      phone,
+      body: "..",
+      hasImage: false,
+    });
+    assert.equal(dots.engaged, false);
   });
 
   it("launch dedupe per user", () => {
