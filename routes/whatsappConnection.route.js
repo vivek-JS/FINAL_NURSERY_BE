@@ -23,6 +23,8 @@ import {
   getAdminNumbersFromEnv,
   getPendingWhatsAppAlertCount,
 } from "../services/whatsappAlertService.js";
+import { sendHealthChallengeLaunchNow } from "../modules/health-challenge/inbound.js";
+import { isHealthChallengeEnabled } from "../modules/health-challenge/config.js";
 
 const router = express.Router();
 
@@ -67,6 +69,22 @@ router.post("/pairing-code", async (req, res) => {
   } catch (err) {
     return fail(res, 400, err?.message || "Could not create pairing code");
   }
+});
+
+router.post("/health-challenge/send-launch", async (req, res) => {
+  if (!isHealthChallengeEnabled()) {
+    return fail(res, 400, "HEALTH_CHALLENGE_ENABLED is not true");
+  }
+  const force = Boolean(req.body?.force);
+  const outcome = await sendHealthChallengeLaunchNow({ force });
+  if (!outcome.ok && outcome.reason === "whatsapp_not_ready") {
+    return fail(res, 409, "WhatsApp is not connected");
+  }
+  return res.status(outcome.ok ? 200 : 502).json({
+    status: outcome.ok ? "Success" : "Fail",
+    message: outcome.ok ? `Launch sent (${outcome.sent} message(s))` : "No messages sent — check logs",
+    data: outcome,
+  });
 });
 
 router.post("/test", async (req, res) => {
