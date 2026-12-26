@@ -16,30 +16,45 @@ export function toDecimal128(v) {
   return Decimal128.fromString(toDecimalString(v));
 }
 
-/** @param {import("mongoose").Types.Decimal128|string|number} a @param {import("mongoose").Types.Decimal128|string|number} b */
+function toPaise(v) {
+  let s = toDecimalString(v).trim();
+  const neg = s.startsWith("-");
+  if (neg) s = s.slice(1);
+  const [whole = "0", fracRaw = ""] = s.split(".");
+  const frac = `${fracRaw}00`.slice(0, 2);
+  const paise = BigInt(whole) * 100n + BigInt(frac);
+  return neg ? -paise : paise;
+}
+
+function paiseToDecimal128(paise) {
+  const neg = paise < 0n;
+  const abs = neg ? -paise : paise;
+  const whole = abs / 100n;
+  const frac = abs % 100n;
+  return Decimal128.fromString(`${neg ? "-" : ""}${whole}.${String(frac).padStart(2, "0")}`);
+}
+
 export function decAdd(a, b) {
-  const x = parseFloat(toDecimalString(a));
-  const y = parseFloat(toDecimalString(b));
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return toDecimal128("0");
-  return toDecimal128(String(Math.round((x + y) * 100) / 100));
+  return paiseToDecimal128(toPaise(a) + toPaise(b));
 }
 
-/** @param {import("mongoose").Types.Decimal128|string|number} a @param {import("mongoose").Types.Decimal128|string|number} b */
 export function decMul(a, b) {
-  const x = parseFloat(toDecimalString(a));
-  const y = parseFloat(toDecimalString(b));
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return toDecimal128("0");
-  return toDecimal128(String(Math.round(x * y * 100) / 100));
+  return paiseToDecimal128((toPaise(a) * toPaise(b)) / 100n);
 }
 
-/** @param {import("mongoose").Types.Decimal128|string|number} v */
 export function decToNumber(v) {
-  const n = parseFloat(toDecimalString(v));
-  return Number.isFinite(n) ? n : 0;
+  return Number(toPaise(v)) / 100;
 }
 
-/** Format INR for replies (no float math on stored values). */
 export function formatInr(v) {
   const n = decToNumber(v);
   return n.toLocaleString("en-IN", { maximumFractionDigits: 2, minimumFractionDigits: 0 });
+}
+
+export function decCmp(a, b) {
+  const pa = toPaise(a);
+  const pb = toPaise(b);
+  if (pa < pb) return -1;
+  if (pa > pb) return 1;
+  return 0;
 }

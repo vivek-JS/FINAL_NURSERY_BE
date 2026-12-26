@@ -5,7 +5,7 @@ import { encryptAccountNumber } from "../shared/encrypt.js";
 import { toDecimal128, decToNumber } from "../shared/money.js";
 import { writeAudit } from "../shared/audit.model.js";
 import { HIGH_CREDIT_STAFF_THRESHOLD } from "../shared/config.js";
-import { canApproveRamAgriParty } from "../shared/roles.js";
+import { canApproveRamAgriParty, isRamAgriStaff } from "../shared/roles.js";
 import { RamAgriError } from "../shared/errors.js";
 import RamAgriIdempotency from "../shared/idempotency.model.js";
 import {
@@ -32,22 +32,37 @@ export async function findPartyByMobile(mobile10) {
 }
 
 export async function searchParties(q, { role } = {}) {
-  const text = String(q || "").trim();
-  if (!text) return [];
-  const m = normalizeMobile(text);
+  const { rows } = await listParties({ q, role, limit: 10, page: 1 });
+  return rows;
+}
+
+export async function listParties({ q, role, status, village, page = 1, limit = 50 } = {}) {
   const filter = { isRamAgriInputParty: true };
-  if (role === "BUYER") filter.partyRoles = "BUYER";
-  if (role === "SUPPLIER") filter.partyRoles = "SUPPLIER";
-  if (m.length === 10) {
-    return Merchant.find({ ...filter, $or: [{ phone: m }, { "partyMobiles.number": m }] }).limit(10).lean();
+  if (role === "BUYER" || role === "SUPPLIER") filter.partyRoles = role;
+  if (status) filter.partyStatus = status;
+  if (village) filter.village = new RegExp(escapeRegex(String(village).trim()), "i");
+  const text = String(q || "").trim();
+  if (text) {
+    const m = normalizeMobile(text);
+    if (m.length === 10) filter.$or = [{ phone: m }, { "partyMobiles.number": m }];
+    else {
+      const rx = new RegExp(escapeRegex(text), "i");
+      filter.$or = [{ name: rx }, { firm: rx }, { village: rx }, { partyAliases: rx }, { code: rx }];
+    }
   }
-  const rx = new RegExp(escapeRegex(text), "i");
-  return Merchant.find({
-    ...filter,
-    $or: [{ name: rx }, { firm: rx }, { village: rx }, { partyAliases: rx }],
-  })
-    .limit(10)
-    .lean();
+  const lim = Math.min(Math.max(Number(limit) || 50, 1), 100);
+  const pg = Math.max(Number(page) || 1, 1);
+  const [rows, total] = await Promise.all([
+    Merchant.find(filter).sort({ name: 1 }).skip((pg - 1) * lim).limit(lim).lean(),
+    Merchant.countDocuments(filter),
+  ]);
+  return { rows, total, page: pg, limit: lim };
+}
+
+export async function getPartyById(id) {
+  const m = await Merchant.findOne({ _id: id, isRamAgriInputParty: true }).lean();
+  if (!m) throw new RamAgriError("not_found", "Party not found", 404);
+  return m;
 }
 
 /** O03 similar name+village */
@@ -198,15 +213,76 @@ export async function savePartyFromDraft(parsed, { user, idempotencyKey, staffEn
   return { party: doc.toObject(), created: true, partyStatus };
 }
 
-export async function approveParty(partyId, user) {
+export async function approveParty(partyId, user, { approvedLimit, creditDays } = {}) {
   if (!canApproveRamAgriParty(user)) throw new RamAgriError("auth", "Not allowed", 403);
   const m = await Merchant.findOne({ _id: partyId, isRamAgriInputParty: true });
   if (!m) throw new RamAgriError("not_found", "Party not found", 404);
   if (m.raiCredit?.requested) {
-    m.raiCredit.approved = m.raiCredit.requested;
+    m.raiCredit.approved = approvedLimit != null ? toDecimal128(approvedLimit) : m.raiCredit.requested;
+    if (creditDays != null) m.raiCredit.days = Number(creditDays);
   }
   m.partyStatus = "ACTIVE";
+  m.partyRejectReason = "";
   m.isActive = true;
+  await m.save();
+  await writeAudit({ who: user?._id, action: "party.approve", refType: "Merchant", refId: m._id });
+  return m.toObject();
+}
+
+export async function rejectParty(partyId, user, reason) {
+  if (!canApproveRamAgriParty(user)) throw new RamAgriError("auth", "Not allowed", 403);
+  if (!String(reason || "").trim()) throw new RamAgriError("O05", "Reason required", 400);
+  const m = await Merchant.findOne({ _id: partyId, isRamAgriInputParty: true });
+  if (!m) throw new RamAgriError("not_found", "Party not found", 404);
+  m.partyStatus = "REJECTED";
+  m.partyRejectReason = String(reason).trim();
+  m.isActive = false;
+  await m.save();
+  await writeAudit({ who: user?._id, action: "party.reject", refType: "Merchant", refId: m._id });
+  return m.toObject();
+}
+
+export async function blockParty(partyId, user, reason) {
+  if (!canApproveRamAgriParty(user)) throw new RamAgriError("auth", "Not allowed", 403);
+  const m = await Merchant.findOne({ _id: partyId, isRamAgriInputParty: true });
+  if (!m) throw new RamAgriError("not_found", "Party not found", 404);
+  m.partyStatus = "BLOCKED";
+  m.partyRejectReason = String(reason || "").trim() || "Blocked";
+  m.isActive = false;
+  await m.save();
+  await writeAudit({ who: user?._id, action: "party.block", refType: "Merchant", refId: m._id });
+  return m.toObject();
+}
+
+export async function addPartyRoles(partyId, roles, user) {
+  if (!canApproveRamAgriParty(user) && !isRamAgriStaff(user)) {
+    throw new RamAgriError("auth", "Not allowed", 403);
+  }
+  const want = (roles || []).map((r) => String(r).toUpperCase()).filter((r) => r === "BUYER" || r === "SUPPLIER");
+  if (!want.length) throw new RamAgriError("O05", "roles required", 400);
+  const m = await Merchant.findOne({ _id: partyId, isRamAgriInputParty: true });
+  if (!m) throw new RamAgriError("not_found", "Party not found", 404);
+  if (m.partyStatus === "BLOCKED") throw new RamAgriError("O12", "Party blocked", 403);
+  const merged = [...new Set([...(m.partyRoles || []), ...want])];
+  m.partyRoles = merged;
+  if (merged.includes("SUPPLIER") && merged.includes("BUYER")) m.category = "both";
+  else if (merged.includes("SUPPLIER")) m.category = "supplier";
+  else m.category = "buyer";
+  await m.save();
+  return m.toObject();
+}
+
+export async function patchParty(partyId, user, body) {
+  const m = await Merchant.findOne({ _id: partyId, isRamAgriInputParty: true });
+  if (!m) throw new RamAgriError("not_found", "Party not found", 404);
+  if (m.partyStatus === "BLOCKED") throw new RamAgriError("O12", "Party blocked", 403);
+  for (const k of ["firm", "taluka", "district", "village", "gstin", "licences"]) {
+    if (body[k] !== undefined) m[k] = body[k];
+  }
+  if (body.gstin) {
+    const gstErr = validateGstin(body.gstin);
+    if (gstErr) throw new RamAgriError("O05", "Invalid GSTIN", 400);
+  }
   await m.save();
   return m.toObject();
 }

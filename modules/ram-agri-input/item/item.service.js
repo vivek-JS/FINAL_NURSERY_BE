@@ -5,6 +5,31 @@ import RamAgriBatch from "./batch.model.js";
 import { decToNumber } from "../shared/money.js";
 import { normalizePackToken } from "../shared/units.js";
 
+export async function listItems({ q, category, page = 1, limit = 50 } = {}) {
+  const filter = { isActive: true };
+  if (category) filter.category = category;
+  const text = String(q || "").trim();
+  if (text) {
+    const rx = new RegExp(escapeRegex(text), "i");
+    filter.$or = [{ name: rx }, { code: rx }, { aliases: rx }];
+  }
+  const lim = Math.min(Math.max(Number(limit) || 50, 1), 100);
+  const pg = Math.max(Number(page) || 1, 1);
+  const [rows, total] = await Promise.all([
+    RamAgriItem.find(filter)
+      .sort({ name: 1 })
+      .skip((pg - 1) * lim)
+      .limit(lim)
+      .lean(),
+    RamAgriItem.countDocuments(filter),
+  ]);
+  return { rows, total, page: pg, limit: lim };
+}
+
+export async function listPricesForItem(itemId, channel = "DEFAULT") {
+  return RamAgriPriceList.find({ itemId, channel }).sort({ validFrom: -1 }).limit(20).lean();
+}
+
 /** @param {string} q */
 export async function findItemsByName(q) {
   const text = String(q || "").trim();

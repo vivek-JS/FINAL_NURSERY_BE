@@ -11,9 +11,16 @@ export class RamAgriError extends Error {
   }
 }
 
+import { apiErrorFamily } from "./apiCodes.js";
+
 export function toApiError(err) {
   if (err instanceof RamAgriError) {
-    return { success: false, message: err.message, code: err.code };
+    return {
+      success: false,
+      message: err.message,
+      code: apiErrorFamily(err.code),
+      field: err.code,
+    };
   }
-  return { success: false, message: err?.message || "Internal error" };
+  return { success: false, message: err?.message || "Internal error", code: "VALIDATION" };
 }
