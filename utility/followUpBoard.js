@@ -74,6 +74,20 @@ export function followUpDateEvents(order) {
  * Booked 5 Dec, auto-rolled to 31 Dec → 5 Dec.
  * Manually moved after that → the manual date.
  */
+export function lastManualDeliveryYmd(order) {
+  const events = followUpDateEvents(order);
+  let lastManual = -1;
+  events.forEach((event, index) => {
+    if (!event.auto) lastManual = index;
+  });
+  if (lastManual < 0) return "";
+  const manual = events[lastManual];
+  if (manual.fromHistory && manual.nextYmd) return manual.nextYmd;
+  const laterAuto = events.slice(lastManual + 1).find((event) => event.auto && event.fromHistory && event.prevYmd);
+  if (laterAuto?.prevYmd) return laterAuto.prevYmd;
+  return istYmd(order?.deliveryDate) || manual.nextYmd || "";
+}
+
 export function followUpOriginalYmd(order) {
   const events = followUpDateEvents(order);
   let lastManual = -1;

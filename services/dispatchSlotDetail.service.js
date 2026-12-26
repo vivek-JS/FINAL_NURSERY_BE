@@ -10,6 +10,7 @@ import { DISPATCH_DUE_STATUSES, istDay, lagwadBoardQty, orderDueQty } from "../u
 import { lagwadInSlot, orderInSlot } from "../utility/dispatchSlotWindow.js";
 import { sowDayFrom } from "../modules/sowingEntries/mapSowingEntry.js";
 import { physicalCountAsOn } from "./actualStock.service.js";
+import { lastManualDeliveryYmd } from "../utility/followUpBoard.js";
 import { loadSlotIdSet, loadSlotLagwadLines, resolveCropContext } from "./dispatchLagwadSources.js";
 
 const YMD = "YYYY-MM-DD";
@@ -74,7 +75,7 @@ export async function getDispatchSlotDetail({ plantId, subtypeId, from, to, incl
   const [orderRows, lineRows, sowingRows] = await Promise.all([
     Order.find(filter)
       .select(
-        "orderId farmer orderFor deliveryDate oldDeliveryDate orderBookingDate createdAt orderStatus numberOfPlants additionalPlants remainingPlants quotaSource vehicleLoaded vehicleLoadedQuantity"
+        "orderId farmer orderFor deliveryDate oldDeliveryDate orderBookingDate createdAt orderStatus numberOfPlants additionalPlants remainingPlants quotaSource vehicleLoaded vehicleLoadedQuantity orderEditHistory.field orderEditHistory.previousValue orderEditHistory.newValue orderEditHistory.changedBy orderEditHistory.notes orderEditHistory.createdAt deliveryChanges"
       )
       .populate("farmer", "name village taluka talukaName district districtName")
       .lean(),
@@ -106,6 +107,7 @@ export async function getDispatchSlotDetail({ plantId, subtypeId, from, to, incl
     if (!orderInSlot(deliveryDate, window)) continue;
     const bookingDate = ymdOf(order.orderBookingDate) || ymdOf(order.createdAt);
     const originalDeliveryDate = ymdOf(order.oldDeliveryDate) || deliveryDate;
+    const manualDeliveryDate = lastManualDeliveryYmd(order);
     orders.push({
       orderId: order.orderId,
       farmerName: farmerName(order),
@@ -113,6 +115,7 @@ export async function getDispatchSlotDetail({ plantId, subtypeId, from, to, incl
       bookingDate,
       deliveryDate,
       originalDeliveryDate,
+      manualDeliveryDate: manualDeliveryDate || undefined,
       plants,
       pastDue: Boolean(deliveryDate && deliveryDate < today),
     });

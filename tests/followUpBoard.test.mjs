@@ -4,6 +4,7 @@ import {
   buildFollowUpBoard,
   followUpBucketKey,
   followUpOriginalYmd,
+  lastManualDeliveryYmd,
   viewFollowUpOrder,
 } from "../utility/followUpBoard.js";
 
@@ -90,6 +91,24 @@ test("manual date stays original even when a later auto-roll moves delivery", ()
     ],
   });
   assert.equal(ymd, "2026-11-25");
+});
+
+test("last manual delivery date for dispatch slot display", () => {
+  const order = {
+    deliveryDate: "2026-12-24T06:30:00.000Z",
+    oldDeliveryDate: "2026-10-30T06:30:00.000Z",
+    orderEditHistory: [
+      {
+        field: "deliveryDate",
+        previousValue: "2026-12-19T06:30:00.000Z",
+        newValue: "2026-12-29T06:30:00.000Z",
+        changedBy: "user1",
+        createdAt: "2026-12-20T00:00:00.000Z",
+      },
+    ],
+  };
+  assert.equal(followUpOriginalYmd(order), "2026-12-29");
+  assert.equal(lastManualDeliveryYmd(order), "2026-12-29");
 });
 
 test("manual change after auto-roll uses the manual date", () => {
