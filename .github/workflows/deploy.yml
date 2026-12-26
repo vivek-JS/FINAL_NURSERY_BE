@@ -28,9 +28,16 @@ jobs:
           grep -q '^HEALTH_CHALLENGE_LAUNCH_DATE=' .env || echo 'HEALTH_CHALLENGE_LAUNCH_DATE=2026-12-26' >> .env
           grep -q '^HEALTH_CHALLENGE_START_DATE=' .env || echo 'HEALTH_CHALLENGE_START_DATE=2026-12-27' >> .env
           grep -q '^HEALTH_CHALLENGE_USERS=' .env || echo 'HEALTH_CHALLENGE_USERS=Vivek:917588686453' >> .env
+          grep -q '^HEALTH_CHALLENGE_TRIGGER_KEY=' .env || echo "HEALTH_CHALLENGE_TRIGGER_KEY=$(openssl rand -hex 16)" >> .env
           npm install --production
           pm2 reload ecosystem.config.cjs --only erp-backend --update-env || pm2 start ecosystem.config.cjs --only erp-backend --update-env
           pm2 save
-          sleep 15
-          NODE_ENV=production node scripts/health-challenge-send-launch.mjs || true
+          TRIGGER=$(grep '^HEALTH_CHALLENGE_TRIGGER_KEY=' .env | cut -d= -f2-)
+          sleep 25
+          curl -sf -X POST "http://127.0.0.1:8000/api/v1/internal/health-challenge-launch" \
+            -H "X-Health-Challenge-Trigger: ${TRIGGER}" \
+            -H "Content-Type: application/json" \
+            -d '{"force":true}' \
+            && echo "Health challenge launch trigger OK" \
+            || echo "Health challenge launch trigger failed (check pm2 logs erp-backend)"
 

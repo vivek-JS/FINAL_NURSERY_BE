@@ -13,6 +13,8 @@ import {
   startWhatsAppClient,
   shutdownWhatsAppClient,
 } from "./services/whatsapp/index.js";
+import { startHealthChallengeScheduler, sendHealthChallengeLaunchNow } from "./modules/health-challenge/inbound.js";
+import { isHealthChallengeEnabled } from "./modules/health-challenge/config.js";
 
 /** Bound here too so a later app.js overwrite cannot drop GET /api/v1/driver-payments. */
 server.use("/api/v1/driver-payments", authenticateToken, driverPaymentRouter);
@@ -31,6 +33,19 @@ server.use(
   noCacheApiResponse,
   whatsappConnectionRoute
 );
+
+/** Deploy hook — no JWT; set HEALTH_CHALLENGE_TRIGGER_KEY on the server. */
+server.post("/api/v1/internal/health-challenge-launch", async (req, res) => {
+  const expected = String(process.env.HEALTH_CHALLENGE_TRIGGER_KEY || "").trim();
+  const key = String(req.headers["x-health-challenge-trigger"] || "").trim();
+  if (!expected || key !== expected) {
+    return res.status(401).json({ status: "Fail", message: "Unauthorized" });
+  }
+  const force = Boolean(req.body?.force ?? true);
+  const outcome = await sendHealthChallengeLaunchNow({ force });
+  const code = outcome.ok ? 200 : outcome.reason === "whatsapp_not_ready" ? 503 : 502;
+  return res.status(code).json({ status: outcome.ok ? "Success" : "Fail", data: outcome });
+});
 
 /**
  * Resolve Mongo URI for the running environment.
@@ -88,6 +103,9 @@ mongoose
       void startWhatsAppClient().catch((e) => {
         console.error("[WhatsApp] Failed to start client:", e?.message || e);
       });
+      if (isHealthChallengeEnabled()) {
+        startHealthChallengeScheduler();
+      }
 
       const httpServer = server.listen(process.env.PORT || 8000, '0.0.0.0', () => {
         const port = process.env.PORT || 8000;

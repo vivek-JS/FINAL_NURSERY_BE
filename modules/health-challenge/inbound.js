@@ -1,1 +1,5 @@
-export { handleHealthChallengeInbound, startHealthChallengeScheduler } from "./service.js";
+export {
+  handleHealthChallengeInbound,
+  startHealthChallengeScheduler,
+  sendHealthChallengeLaunchNow,
+} from "./service.js";
