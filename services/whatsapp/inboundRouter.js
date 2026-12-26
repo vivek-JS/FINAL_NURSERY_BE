@@ -31,18 +31,6 @@ async function routeInbound(raw) {
     }
   }
 
-  try {
-    const { handleHealthChallengeInbound } = await import(
-      "../../modules/health-challenge/inbound.js"
-    );
-    const hc = await handleHealthChallengeInbound(msg).catch(logError("Health challenge inbound"));
-    if (hc?.handled) return;
-  } catch (err) {
-    if (!/Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(err?.message || err))) {
-      logError("Health challenge inbound")(err);
-    }
-  }
-
   // stock WM / stock P from any number, before the load handlers.
   const { handleExcessStockInboundMessage } = await import("../whatsappExcessStockInbound.service.js");
   const excessStock = await handleExcessStockInboundMessage(msg).catch(logError("Excess stock inbound"));
@@ -178,6 +166,19 @@ async function routeInbound(raw) {
   if (dailyStatsDm?.handled) return;
   const folio = await handleFolioExpenseInboundMessage(msg).catch(logError("Folio expense inbound"));
   if (folio?.handled) return;
+
+  try {
+    const { handleHealthChallengeInbound } = await import(
+      "../../modules/health-challenge/inbound.js"
+    );
+    const hc = await handleHealthChallengeInbound(msg).catch(logError("Health challenge inbound"));
+    if (hc?.handled) return;
+  } catch (err) {
+    if (!/Cannot find module|ERR_MODULE_NOT_FOUND/i.test(String(err?.message || err))) {
+      logError("Health challenge inbound")(err);
+    }
+  }
+
   await handleWebJsInboundMessage(msg);
 }
 

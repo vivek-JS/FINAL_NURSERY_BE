@@ -191,6 +191,22 @@ function parseYesNo(text) {
   return "other";
 }
 
+/** Ram Agri / other ERP WhatsApp DM flows — health must not claim these. */
+function isOtherErpWhatsappCommand(body) {
+  const first = String(body || "")
+    .trim()
+    .split(/\r?\n/)[0]
+    .trim();
+  if (!first) return false;
+  return /^(onboard|sell|purchase|help|stock|balance|cancel|confirm|query|नोंदणी|विक्री|खरेदी|मदत|स्टॉक|बाकी|रद्द)\b/i.test(
+    first
+  );
+}
+
+function healthResult(replies, { mutations = false, engaged = false } = {}) {
+  return { replies: replies || [], mutations, engaged: Boolean(engaged) };
+}
+
 function waterDoneCount(dayRec) {
   return dayRec.water.filter((w) => w === true).length;
 }
@@ -338,28 +354,38 @@ function applyNoToPending(rec, pending) {
 function handleInboundMessage(ctx) {
   const { data, user, clock, body, hasImage } = ctx;
 
-  if (user.safetyHold || user.paused) {
+  if (isOtherErpWhatsappCommand(body)) {
+    return healthResult([], { engaged: false });
+  }
+
+  if (user.paused && !user.safetyHold) {
     const kindEarly = parseYesNo(body);
-    if (kindEarly === "safe" && user.safetyHold) {
-      user.safetyHold = false;
-      user.paused = false;
-      return { replies: ["Welcome back. Reply STATUS anytime."], mutations: true };
-    }
-    if (kindEarly === "resume" && user.paused) {
+    if (kindEarly === "resume") {
       user.paused = false;
       user.restDay = false;
       user.restDayDate = null;
-      return { replies: ["▶️ Resumed from today."], mutations: true };
+      return healthResult(["▶️ Resumed from today."], { mutations: true, engaged: true });
     }
     if (kindEarly === "status") {
-      return { replies: [buildStatus(data, user, clock)], mutations: false };
+      return healthResult([buildStatus(data, user, clock)], { engaged: true });
     }
-    if (user.safetyHold) {
-      return {
-        replies: ["Reply SAFE when you are ready, or STATUS for progress."],
-        mutations: false,
-      };
+    if (kindEarly === "stop") {
+      return healthResult(["⏸ Already paused. Reply RESUME when ready."], { engaged: true });
     }
+    return healthResult([], { engaged: false });
+  }
+
+  if (user.safetyHold) {
+    const kindEarly = parseYesNo(body);
+    if (kindEarly === "safe") {
+      user.safetyHold = false;
+      user.paused = false;
+      return healthResult(["Welcome back. Reply STATUS anytime."], { mutations: true, engaged: true });
+    }
+    if (kindEarly === "status") {
+      return healthResult([buildStatus(data, user, clock)], { engaged: true });
+    }
+    return healthResult(["Reply SAFE when you are ready, or STATUS for progress."], { engaged: true });
   }
 
   const safety = detectSafety(body);
@@ -367,108 +393,108 @@ function handleInboundMessage(ctx) {
     user.safetyHold = true;
     user.paused = true;
     clearPending(getDayRecord(user, clock.istDateString()));
-    return { replies: [SAFETY_CRISIS], mutations: true };
+    return healthResult([SAFETY_CRISIS], { mutations: true, engaged: true });
   }
   if (safety === "emergency") {
     user.safetyHold = true;
     clearPending(getDayRecord(user, clock.istDateString()));
-    return { replies: [SAFETY_EMERGENCY], mutations: true };
+    return healthResult([SAFETY_EMERGENCY], { mutations: true, engaged: true });
   }
   if (safety === "rest") {
     user.restDay = true;
     user.restDayDate = clock.istDateString();
     clearPending(getDayRecord(user, clock.istDateString()));
-    return { replies: [SAFETY_REST], mutations: true };
+    return healthResult([SAFETY_REST], { mutations: true, engaged: true });
   }
   if (safety === "medical") {
-    return { replies: [SAFETY_MEDICAL], mutations: false };
+    return healthResult([SAFETY_MEDICAL], { engaged: true });
   }
   if (safety === "eating") {
     user.dietPaused = true;
-    return { replies: [SAFETY_EATING], mutations: true };
+    return healthResult([SAFETY_EATING], { mutations: true, engaged: true });
   }
 
+  const today = clock.istDateString();
+  const rec = getDayRecord(user, today);
+  const pending = rec.pending;
+
   if (hasImage) {
-    const today = clock.istDateString();
-    const rec = getDayRecord(user, today);
-    rec.runProof = true;
-    rec.run = true;
-    clearPending(rec);
-    return { replies: ["🏅 Great run!"], mutations: true };
+    if (pending?.type === TASK_TYPES.RUN || pending?.awaitingScreenshot) {
+      rec.runProof = true;
+      rec.run = true;
+      clearPending(rec);
+      return healthResult(["🏅 Great run!"], { mutations: true, engaged: true });
+    }
+    return healthResult([], { engaged: false });
   }
 
   const kind = parseYesNo(body);
 
-  if (kind === "safe" && user.safetyHold) {
-    user.safetyHold = false;
-    user.paused = false;
-    return { replies: ["Welcome back. Reply STATUS anytime."], mutations: true };
-  }
-
   if (kind === "stop") {
     user.paused = true;
-    clearPending(getDayRecord(user, clock.istDateString()));
-    return { replies: ["⏸ Paused. Reply RESUME when ready."], mutations: true };
+    clearPending(rec);
+    return healthResult(["⏸ Paused. Reply RESUME when ready."], { mutations: true, engaged: true });
   }
 
   if (kind === "resume") {
     user.paused = false;
     user.restDay = false;
     user.restDayDate = null;
-    return { replies: ["▶️ Resumed from today."], mutations: true };
+    return healthResult(["▶️ Resumed from today."], { mutations: true, engaged: true });
   }
 
   if (kind === "status") {
-    return { replies: [buildStatus(data, user, clock)], mutations: false };
+    return healthResult([buildStatus(data, user, clock)], { engaged: true });
   }
 
-  const today = clock.istDateString();
   const dayIndex = getChallengeDay(data, clock);
-  const rec = getDayRecord(user, today);
-  const pending = rec.pending;
 
   if (pending?.type === TASK_TYPES.LAUNCH) {
     if (kind === "yes") {
       user.enrolled = true;
       clearPending(rec);
-      return { replies: ["🔥 Great! Sleep early. See you at 5:30."], mutations: true };
+      return healthResult(["🔥 Great! Sleep early. See you at 5:30."], { mutations: true, engaged: true });
     }
     if (kind === "no") {
       clearPending(rec);
-      return { replies: ["No worries. Reply YES when ready."], mutations: true };
+      return healthResult(["No worries. Reply YES when ready."], { mutations: true, engaged: true });
     }
+    return healthResult([], { engaged: false });
   }
 
   if (!pending) {
     if (dayIndex === 0 && !user.enrolled && kind === "yes") {
       user.enrolled = true;
-      return { replies: ["🔥 Great! Sleep early. See you at 5:30."], mutations: true };
+      return healthResult(["🔥 Great! Sleep early. See you at 5:30."], { mutations: true, engaged: true });
     }
-    return { replies: ["Reply YES, NO, STATUS or STOP."], mutations: false };
+    if (kind === "no" && dayIndex === 0 && !user.enrolled) {
+      return healthResult(["No worries. Reply YES when ready."], { engaged: true });
+    }
+    return healthResult([], { engaged: false });
   }
 
   if (kind === "later") {
     pending.laterRemindAt = clock.now().getTime() + 30 * 60 * 1000;
-    return { replies: ["👍 I will remind you in 30 minutes."], mutations: true };
+    return healthResult(["👍 I will remind you in 30 minutes."], { mutations: true, engaged: true });
   }
 
   if (kind === "yes") {
     if (pending.type === TASK_TYPES.RUN && !rec.runProof) {
       pending.awaitingScreenshot = true;
-      return { replies: ["Please send the screenshot 📸"], mutations: true };
+      return healthResult(["Please send the screenshot 📸"], { mutations: true, engaged: true });
     }
     applyYesToPending(rec, pending);
     clearPending(rec);
-    return { replies: ["✅ Well done!"], mutations: true };
+    return healthResult(["✅ Well done!"], { mutations: true, engaged: true });
   }
 
   if (kind === "no") {
     applyNoToPending(rec, pending);
     clearPending(rec);
-    return { replies: ["👍 Noted. Next one is a fresh chance."], mutations: true };
+    return healthResult(["👍 Noted. Next one is a fresh chance."], { mutations: true, engaged: true });
   }
 
-  return { replies: ["Reply YES, NO, STATUS or STOP."], mutations: false };
+  return healthResult([], { engaged: false });
 }
 
 function finalizeDayStreak(data, user, dateStr) {
