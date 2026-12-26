@@ -154,6 +154,8 @@ const corsOptions = {
   allowedHeaders: [
     'Content-Type',
     'Authorization',
+    'Idempotency-Key',
+    'idempotency-key',
     'X-Requested-With',
     'X-API-Version',
     'X-Sowing-Cache-Bust',
