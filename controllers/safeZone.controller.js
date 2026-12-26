@@ -176,7 +176,18 @@ async function excessByVariety(plantIds, subtypeId, tillYmd) {
 }
 
 const REMAINING_SELECT =
-  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName nurseryCode plantsSowed plantsReceived destroyedPlants dispatchedPlants orderCoveredPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality plantsMarkedSellable noMortalityReserve isIrrelevant";
+  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName nurseryCode plantsSowed plantsReceived destroyedPlants dispatchedPlants remainingPlants readyPlantsReceived orderCoveredPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality plantsMarkedSellable noMortalityReserve isIrrelevant";
+
+function bookablePlantsForCover(doc, remaining) {
+  const stamped = bookableExcess(doc);
+  if (stamped > 0) return stamped;
+  const pending =
+    doc?.readyPlantsReceived === false || /^pending/i.test(String(doc?.shedName || ""));
+  if (!pending) return stamped;
+  const rem = Math.max(remaining, Math.max(0, Math.floor(Number(doc?.remainingPlants) || 0)));
+  const cover = Math.max(0, Math.floor(Number(doc?.orderCoveredPlants) || 0));
+  return Math.max(0, rem - cover);
+}
 
 function todayYmd() {
   return moment().utcOffset(IST_OFFSET).format("YYYY-MM-DD");
@@ -273,7 +284,8 @@ async function remainingSowingRows(plantIds, subtypeId) {
   const grouped = new Map();
   for (const doc of docs) {
     const remaining = sowingEntryRemaining(doc);
-    if (remaining < 1) continue;
+    const bookable = bookablePlantsForCover(doc, remaining);
+    if (remaining < 1 && bookable < 1) continue;
     const expectedReady = sowingDayFigures(doc).expectedReady;
     const dispatchedPlants = Math.max(0, Math.floor(Number(doc.dispatchedPlants) || 0));
     const key = `${doc.plantId}|${doc.subtypeId}`;
@@ -289,7 +301,7 @@ async function remainingSowingRows(plantIds, subtypeId) {
       expectedReady,
       plantsReceived: Math.max(0, Math.floor(Number(doc.plantsReceived) || 0)),
       dispatchedPlants,
-      remaining,
+      remaining: Math.max(remaining, Math.max(0, Math.floor(Number(doc.remainingPlants) || 0))),
       plantsSowed: doc.plantsSowed,
       destroyedPlants: doc.destroyedPlants || 0,
       orderCoveredPlants: doc.orderCoveredPlants || 0,
@@ -298,7 +310,7 @@ async function remainingSowingRows(plantIds, subtypeId) {
       mortalityMovedToExcess: doc.mortalityMovedToExcess || 0,
       excessMovedToMortality: doc.excessMovedToMortality || 0,
       plantsMarkedSellable: doc.plantsMarkedSellable || 0,
-      bookableExcess: bookableExcess(doc),
+      bookableExcess: bookable,
     });
     grouped.set(key, rows);
   }
