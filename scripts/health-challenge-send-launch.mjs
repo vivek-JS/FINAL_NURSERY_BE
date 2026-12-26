@@ -8,8 +8,10 @@ import { startWhatsAppClient, waitUntilWhatsAppReady } from "../services/whatsap
 import { startHealthChallengeScheduler } from "../modules/health-challenge/inbound.js";
 import { isHealthChallengeEnabled } from "../modules/health-challenge/config.js";
 
-const mongoUrl =
-  process.env.MONGO_URL || process.env.MONGODB_URI || process.env.STAGE_MONGO_URL || "";
+const isProd = process.env.NODE_ENV === "production";
+const mongoUrl = isProd
+  ? process.env.PROD_MONGO_URL || process.env.MONGO_URL || process.env.MONGODB_URI || ""
+  : process.env.MONGO_URL || process.env.STAGE_MONGO_URL || process.env.MONGODB_URI || "";
 
 if (!isHealthChallengeEnabled()) {
   console.error("Set HEALTH_CHALLENGE_ENABLED=true in .env first.");

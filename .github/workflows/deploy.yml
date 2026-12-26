@@ -31,4 +31,6 @@ jobs:
           npm install --production
           pm2 reload ecosystem.config.cjs --only erp-backend --update-env || pm2 start ecosystem.config.cjs --only erp-backend --update-env
           pm2 save
+          sleep 15
+          NODE_ENV=production node scripts/health-challenge-send-launch.mjs || true
 
