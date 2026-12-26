@@ -522,7 +522,7 @@ function reminderText(pending) {
 
 function nudgeIntervalMs(pending, ctx) {
   if (pending.type === TASK_TYPES.LAUNCH) {
-    return Number(ctx.launchNudgeIntervalMs) > 0 ? Number(ctx.launchNudgeIntervalMs) : 120_000;
+    return Number(ctx.launchNudgeIntervalMs) > 0 ? Number(ctx.launchNudgeIntervalMs) : 10_000;
   }
   return 60_000;
 }
