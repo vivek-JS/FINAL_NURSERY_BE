@@ -34,32 +34,54 @@ function formatAvailableShedsHint(secondaryInward = []) {
 }
 
 export async function validateBatchAndShedStock(batchNumber, shed) {
-  const bn = String(batchNumber || "").trim();
-  if (!bn || rbMixUsesKondhanaBucket(bn, shed)) return bn;
+  const canonical = await validateBatchLinesStock([{ batchNumber, shed }]);
+  return canonical[0] || String(batchNumber || "").trim();
+}
+
+/** Check every shed line with one batch catalog read and one stock read per batch. */
+export async function validateBatchLinesStock(lines) {
+  const rows = (lines || [])
+    .map((line, index) => ({
+      index,
+      batchNumber: String(line?.batchNumber || "").trim(),
+      shed: String(line?.shed || "").trim(),
+    }))
+    .filter((line) => line.batchNumber && !rbMixUsesKondhanaBucket(line.batchNumber, line.shed));
+  if (!rows.length) return [];
   const batches = await DispatchBatch.find({ isActive: { $ne: false } })
     .select("_id batchNumber")
     .lean();
-  const matched = batches.filter((b) => batchNumbersMatch(b.batchNumber, bn));
-  if (!matched.length) {
-    throw new AppError(`Batch not found: ${bn}`, 400);
-  }
-  const canonical = matched[0].batchNumber || bn;
-  const sh = String(shed || "").trim();
-  if (sh) {
-    const po = await PlantOutward.findOne({ batchId: matched[0]._id })
-      .select("secondaryInward.pollyhouse secondaryInward.availableQuantity")
-      .lean();
+  const matchedRows = rows.map((row) => {
+    const matched = batches.filter((batch) => batchNumbersMatch(batch.batchNumber, row.batchNumber));
+    if (!matched.length) {
+      const err = new AppError(`Batch not found: ${row.batchNumber}`, 400);
+      err.lineIndex = row.index;
+      throw err;
+    }
+    return { ...row, batch: matched[0] };
+  });
+  const batchIds = [...new Set(matchedRows.map((row) => String(row.batch._id)))];
+  const outwards = await PlantOutward.find({ batchId: { $in: batchIds } })
+    .select("batchId secondaryInward.pollyhouse secondaryInward.availableQuantity")
+    .lean();
+  const outwardByBatch = new Map(outwards.map((doc) => [String(doc.batchId), doc]));
+  for (const row of matchedRows) {
+    if (!row.shed) continue;
+    const po = outwardByBatch.get(String(row.batch._id));
+    const canonical = row.batch.batchNumber || row.batchNumber;
     const hasStock = (po?.secondaryInward || []).some(
       (si) =>
         (Number(si.availableQuantity) || 0) > 0 &&
-        pollyhouseMatchesFilter(si.pollyhouse, sh)
+        pollyhouseMatchesFilter(si.pollyhouse, row.shed)
     );
     if (!hasStock) {
       const hint = formatAvailableShedsHint(po?.secondaryInward);
-      throw new AppError(`No available shed stock for batch ${canonical} at ${sh}${hint}`, 400);
+      const err = new AppError(`No available shed stock for batch ${canonical} at ${row.shed}${hint}`, 400);
+      err.lineIndex = row.index;
+      throw err;
     }
   }
-  return canonical;
+  return matchedRows.map((row) => row.batch.batchNumber || row.batchNumber);
 }
 
 /**

@@ -99,6 +99,7 @@ import {
   createUnlinkedShedLoadFromWhatsapp,
   formatUnlinkedShedLoadSaveReply,
   validateBatchAndShedStock,
+  validateBatchLinesStock,
 } from "./unlinkedLoad.js";
 
 /** sessionKey → session object. DM: chat JID. Group: group JID + sender. */
@@ -2696,12 +2697,16 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
   let pickTitle = "";
   let totalQty = 0;
 
-  let gapMatched = await findDispatchesMatchingPendingGap({
-    batchNumber: batchLine?.batchNumber || "",
-    plant: line.plant || "",
-    variety: line.variety || "",
-    qty: batchLine ? line.qty : line.picks.reduce((sum, pick) => sum + (Number(pick.qty) || 0), 0),
-  });
+  // A multi-shed load is matched by the total. The first line qty is not a pending gap.
+  let gapMatched =
+    batchLines.length > 1
+      ? { hits: [] }
+      : await findDispatchesMatchingPendingGap({
+          batchNumber: batchLine?.batchNumber || "",
+          plant: line.plant || "",
+          variety: line.variety || "",
+          qty: batchLine ? line.qty : line.picks.reduce((sum, pick) => sum + (Number(pick.qty) || 0), 0),
+        });
   /** kami/कमी → prefer unload gaps; वाढवा → prefer add; else add-first then minus-only. */
   const pickGapHits = (hits, prefer = line.gapDirection || "") => {
     if (!hits?.length) return [];
@@ -2732,29 +2737,30 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
       matched = { ...gapMatched, hits: pickGapHits(gapMatched.hits) };
     } else {
       // Validate batch + shed stock first so wrong batch/shed shows the exact error + available sheds list.
-      for (let index = 0; index < batchLines.length; index++) {
-        const row = batchLines[index];
-        try {
-          await validateBatchAndShedStock(row.batchNumber, row.shed);
-        } catch (err) {
-          const note = String(err?.message || err);
-          if (/No available shed stock|Batch not found/i.test(note)) {
-            const offered = await offerShedBatchChoices(msg, row, batchLines, index);
-            if (offered) return offered;
-          }
-          await replyChat(msg, `❌ ${note}`);
-          return { handled: true, reason: "auto_match_batch_or_shed_invalid" };
+      try {
+        await validateBatchLinesStock(batchLines);
+      } catch (err) {
+        const note = String(err?.message || err);
+        const failedIndex = Number.isInteger(err?.lineIndex) ? err.lineIndex : 0;
+        const row = batchLines[failedIndex] || batchLines[0];
+        if (/No available shed stock|Batch not found/i.test(note)) {
+          const offered = await offerShedBatchChoices(msg, row, batchLines, failedIndex);
+          if (offered) return offered;
         }
+        await replyChat(msg, `❌ ${note}`);
+        return { handled: true, reason: "auto_match_batch_or_shed_invalid" };
       }
-      matched = await findDispatchesMatchingBatchQtyExact({
-        batchNumber: line.batchNumber,
-        qty: line.qty,
-      });
-      // One banana row can hold every batch on the message. Match that full remaining only if the first batch qty did not.
-      if (!matched?.hits?.length && batchLines.length > 1) {
+      // One banana row can hold every batch on the message. Match the full remaining first.
+      if (batchLines.length > 1) {
         matched = await findDispatchesMatchingBatchQtyExact({
           batchNumber: line.batchNumber,
           qty: totalQty,
+        });
+      }
+      if (!matched?.hits?.length) {
+        matched = await findDispatchesMatchingBatchQtyExact({
+          batchNumber: line.batchNumber,
+          qty: line.qty,
         });
       }
     }
