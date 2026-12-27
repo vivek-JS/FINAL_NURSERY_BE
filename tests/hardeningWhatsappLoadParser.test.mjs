@@ -614,6 +614,28 @@ test("RB 15 नंबर qty is Papaya Pandurang, not a banana batch", () => {
   assert.match(String(gh.lines[0].variety || ""), /GH15/i);
 });
 
+test("15 number Old RB and RB_old load the RB_old sowing, not a hardening batch", () => {
+  for (const text of [
+    "15 नंबर Old RB  1700",
+    "15 नंबर RB_old 1700",
+    "15 नंबर RB old 1700",
+    "पांडुरंग Old RB 1700",
+    "पपई पांडुरंग RB_old 1700",
+  ]) {
+    const line = parseCrateFollowMessage(text)?.lines?.[0];
+    assert.ok(line, text);
+    assert.equal(line.batchNumber, "", text);
+    assert.equal(line.shed, "", text);
+    assert.match(String(line.variety || line.plant || ""), /pandurang|पांडुरंग/i, text);
+    assert.equal(line.nameHint, "RB_old", text);
+    assert.equal(line.picks?.[0]?.qty, 1700, text);
+  }
+  assert.equal(parseCrateFollowMessage("15 नंबर RB_Fresh 800").lines[0].nameHint, "RB_Fresh");
+  assert.equal(parseCrateFollowMessage("15 नंबर RB_Komb 500").lines[0].nameHint, "RB_Komb");
+  assert.equal(parseCrateFollowMessage("15 नंबर old 1700").lines[0].nameHint, "old");
+  assert.equal(parseCrateFollowMessage("राजगड SB जुने 3800").lines[0].batchNumber, "SB Old");
+});
+
 test("pandurang Mj / MJ means Mini Jumbo sowing hint", () => {
   for (const text of ["pandurang Mj 2300", "pandurang MJ 2300", "पांडुरंग mj 2300"]) {
     const line = parseCrateFollowMessage(text).lines[0];

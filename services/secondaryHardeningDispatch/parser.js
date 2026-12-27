@@ -1284,6 +1284,41 @@ function expandPapayaFifteenNumber(ascii) {
   return raw;
 }
 
+/**
+ * Named Papaya sowings: RB_old / Old RB, RB_Fresh, RB_Komb.
+ * Underscores are stripped before this runs, so RB_old arrives as RBold.
+ * Tokens stay out of the shed-batch matcher.
+ */
+const NAMED_RB_SOWING = [
+  [/(?:\bRB[\s_\-]*old\b|\bold[\s_\-]*RB\b)/i, "sowhint7"],
+  [/(?:\bRB[\s_\-]*fresh\b|\bfresh[\s_\-]*RB\b)/i, "sowhint8"],
+  [/(?:\bRB[\s_\-]*komb\b|\bkomb[\s_\-]*RB\b)/i, "sowhint9"],
+];
+const NAMED_RB_SOWING_HINT = {
+  sowhint7: "RB_old",
+  sowhint8: "RB_Fresh",
+  sowhint9: "RB_Komb",
+};
+
+function sowingCropOnLine(ascii) {
+  return /pandurang|पांडुरंग|papaya|पपई|bhujang|taiwan|vikram|red\s*lady|w-?\d+|gh\s*\d+/i.test(
+    String(ascii || "")
+  );
+}
+
+function markNamedRbSowing(ascii) {
+  let text = String(ascii || "");
+  if (!text || isBananaPlantName(text) || !sowingCropOnLine(text)) return text;
+  for (const [re, token] of NAMED_RB_SOWING) {
+    if (re.test(text)) text = clean(text.replace(re, ` ${token} `));
+  }
+  return text;
+}
+
+function namedRbSowingHint(token) {
+  return NAMED_RB_SOWING_HINT[String(token || "").toLowerCase()] || "";
+}
+
 /** "प्रचंड 26/11 1200" → "टरबूज प्रचंड 26/11 1200" when plant is omitted. */
 function expandImpliedVarietyPlant(ascii) {
   const raw = clean(ascii);
@@ -1355,6 +1390,7 @@ function parseOneCrateFollowSegment(ascii) {
   const gapDirection = stripped.gapDirection;
   ascii = expandPapayaFifteenNumber(stripped.text);
   ascii = expandImpliedVarietyPlant(ascii);
+  ascii = markNamedRbSowing(ascii);
   const crates = parseCrateAndLooseReply(ascii);
   if (crates) return withGapDirection([crates], gapDirection);
 
@@ -1667,9 +1703,16 @@ function parseFollowChunk(plant, text, leadingQty = 0, extras = {}) {
     }
   }
 
-  const stripped = stripFreshOld(rest);
-  if (stripped.hint) nameHint = stripped.hint;
-  rest = stripped.text;
+  const namedSowing = rest.match(/\b(sowhint[789])\b/i);
+  if (namedSowing) {
+    nameHint = namedRbSowingHint(namedSowing[1]);
+    rest = clean(rest.replace(namedSowing[0], " "));
+  }
+  if (!nameHint) {
+    const stripped = stripFreshOld(rest);
+    if (stripped.hint) nameHint = stripped.hint;
+    rest = stripped.text;
+  }
   // "GH Regular" / "GH" / "Regular RB" / "Regular" / "Mini Jumbo" stays a sowing-name hint; strip it from variety if another word precedes it.
   if (!nameHint) {
     const hintRe =
