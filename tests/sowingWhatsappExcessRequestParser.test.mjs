@@ -21,6 +21,7 @@ const PAPAYA = {
     { _id: "s-w46", name: "W-46", plantReadyDays: 30 },
     { _id: "s-pan", name: "Pandurang", plantReadyDays: 30 },
     { _id: "s-vik", name: "Vikram 77", plantReadyDays: 30 },
+    { _id: "s-red", name: "Red Lady", plantReadyDays: 45 },
   ],
 };
 
@@ -102,6 +103,11 @@ test("English, mixed, and no-space variety names parse the same quantities", () 
   assert.equal(parseSowingExcessRequest("Excess: 23/12/26 W-46 15000").items[0].plants, 15000);
   assert.equal(parseSowingExcessRequest("एक्सेस 23/12/26 W-46 15000").items[0].rawVariety, "W-46");
   assert.equal(parseSowingExcessRequest("excess sowing 23/12/26 W-46 15000").items[0].plants, 15000);
+
+  const redLady = parseSowingExcessRequestWithCatalog("excess 03/01/27 Red lady 30000", [PAPAYA]);
+  assert.equal(redLady.items[0].rawVariety, "Red Lady");
+  assert.equal(redLady.items[0].subtypeId, "s-red");
+  assert.equal(parseSowingExcessRequest("excess 03/01/27 redlady 30000").items[0].rawVariety, "Red Lady");
 });
 
 test("cancel sowing reads date and optional variety", () => {

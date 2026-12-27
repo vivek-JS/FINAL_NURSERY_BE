@@ -87,6 +87,15 @@ export function mapPapayaVarietyLabel(label) {
   }
   if (key === "vikram77" || key === "विक्रम77") return { rawCrop: "papaya", rawVariety: "Vikram 77" };
   if (
+    key === "redlady" ||
+    key === "redlady786" ||
+    key === "786" ||
+    key === "रेडलेडी" ||
+    key === "रेडलेडी786"
+  ) {
+    return { rawCrop: "papaya", rawVariety: "Red Lady" };
+  }
+  if (
     key === "सुपरसन" ||
     key === "सुपरसनराइज" ||
     key === "सुपरसनराईज" ||
