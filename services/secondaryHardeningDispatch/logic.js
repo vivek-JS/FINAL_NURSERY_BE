@@ -868,6 +868,8 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
     const choices = await listBatchesMatchingPrefix({
       prefix: line.batchNumber,
       shed: line.shed || "",
+      stockLabel: line.stockLabel || "",
+      qty: line.qty || 0,
     });
     if (!choices.length) {
       return {
@@ -1031,6 +1033,8 @@ export async function applyCrateFollowLoad({ transportId, lines }) {
         const choices = await listBatchesMatchingPrefix({
           prefix: loadLine.batchNumber,
           shed: loadLine.shed || "",
+          stockLabel: loadLine.stockLabel || "",
+          qty,
         });
         if (!choices.length) {
           notes.push(`❌ ${loadLine.batchNumber} बॅच सापडले नाहीत`);
@@ -2667,11 +2671,60 @@ export function resolveBatchPrefixPick(text, choices = [], prefix = "") {
   return null;
 }
 
+/** Spoken ellipot / ellepot is the same shed label. */
+export function isEllepotStockLabel(value) {
+  return /ell+i?e?pot/i.test(String(value || ""));
+}
+
+function inwardCountsForStock(line, shedName) {
+  if (!line || line.isReturn) return 0;
+  if (/^waste$/i.test(String(line.label || "").trim())) return 0;
+  const qty = Math.max(0, Math.floor(Number(line.availableQuantity) || 0));
+  if (qty < 1) return 0;
+  if (shedName && !pollyhouseMatchesFilter(line.pollyhouse, shedName)) return 0;
+  return qty;
+}
+
+/** Ellepot lines at this shed, counted on their own batch. SB and CB both use this stock. */
+async function listEllepotBatchesAtShed(shed) {
+  const shedName = String(shed || "").trim();
+  const batches = await activeBatchCatalog();
+  const docs = await PlantOutward.find({ batchId: { $in: batches.map((batch) => batch._id) } })
+    .select(
+      "batchId secondaryInward.pollyhouse secondaryInward.availableQuantity secondaryInward.isReturn secondaryInward.label secondaryInward.remarks"
+    )
+    .lean();
+  const byBatch = new Map(docs.map((doc) => [String(doc.batchId), doc]));
+  const choices = [];
+  for (const batch of batches) {
+    const po = byBatch.get(String(batch._id));
+    let plants = 0;
+    for (const line of po?.secondaryInward || []) {
+      const qty = inwardCountsForStock(line, shedName);
+      if (qty < 1) continue;
+      const tagged = String(line.label || "").trim() || String(line.remarks || "");
+      if (!isEllepotStockLabel(tagged)) continue;
+      plants += qty;
+    }
+    if (plants < 1) continue;
+    const batchNumber = String(batch.batchNumber || "").trim();
+    choices.push({
+      batchNumber,
+      batchId: String(batch._id),
+      plants,
+      label: batchNumber,
+    });
+  }
+  choices.sort((a, b) => b.plants - a.plants || String(a.batchNumber).localeCompare(String(b.batchNumber)));
+  return choices;
+}
+
 /**
  * Bare "SB" / "RB" on a shed line → list every matching active batch (SB Mix, SB 128, …).
  * Prefer rows with stock at the named shed; still list others with 0 at that shed.
+ * SB or CB with an Ellepot label, or a quantity the prefix stock cannot cover, uses the Ellepot line.
  */
-export async function listBatchesMatchingPrefix({ prefix, shed = "" }) {
+export async function listBatchesMatchingPrefix({ prefix, shed = "", stockLabel = "", qty = 0 }) {
   const pref = String(prefix || "")
     .trim()
     .toUpperCase();
@@ -2689,12 +2742,7 @@ export async function listBatchesMatchingPrefix({ prefix, shed = "" }) {
     const po = byBatch.get(String(batch._id));
     let plants = 0;
     for (const line of po?.secondaryInward || []) {
-      if (line?.isReturn) continue;
-      if (/^waste$/i.test(String(line?.label || "").trim())) continue;
-      const qty = Math.max(0, Math.floor(Number(line.availableQuantity) || 0));
-      if (qty < 1) continue;
-      if (shedName && !pollyhouseMatchesFilter(line.pollyhouse, shedName)) continue;
-      plants += qty;
+      plants += inwardCountsForStock(line, shedName);
     }
     choices.push({
       batchNumber: String(batch.batchNumber || "").trim(),
@@ -2705,7 +2753,21 @@ export async function listBatchesMatchingPrefix({ prefix, shed = "" }) {
   }
   choices.sort((a, b) => b.plants - a.plants || String(a.batchNumber).localeCompare(String(b.batchNumber)));
   const withStock = choices.filter((row) => row.plants > 0);
-  return withStock.length ? withStock : choices;
+  const prefixChoices = withStock.length ? withStock : choices;
+  const mixedPrefix = pref === "SB" || pref === "CB";
+  if (!mixedPrefix || !shedName) return prefixChoices;
+
+  const ellepot = await listEllepotBatchesAtShed(shedName);
+  if (!ellepot.length) return prefixChoices;
+  if (isEllepotStockLabel(stockLabel)) return ellepot;
+
+  const want = Math.max(0, Math.floor(Number(qty) || 0));
+  const prefixCovers = withStock.some((row) => row.plants >= want);
+  if (want > 0 && !prefixCovers) {
+    const covering = ellepot.filter((row) => row.plants >= want);
+    if (covering.length === 1) return covering;
+  }
+  return prefixChoices;
 }
 
 /** Batches that still have plants at this shed. Waste rows stay out. */
@@ -3733,6 +3795,7 @@ export function stockLabelMatches(spoken, stored) {
   const normLabel = (value) =>
     String(value || "")
       .toLowerCase()
+      .replace(/ell+i?e?pot/g, "ellepot")
       .replace(/[^a-z0-9\u0900-\u097f]+/g, " ")
       .trim();
   const a = normLabel(spoken);

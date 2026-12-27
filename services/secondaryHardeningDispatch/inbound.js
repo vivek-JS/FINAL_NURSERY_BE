@@ -262,6 +262,8 @@ async function resolveBarePrefixLines(msg, batchLines) {
     const listed = await listBatchesMatchingPrefix({
       prefix: row.batchNumber,
       shed: row.shed || "",
+      stockLabel: row.stockLabel || "",
+      qty: row.qty || 0,
     });
     const choices = (listed || []).filter((choice) => (Number(choice.plants) || 0) > 0);
     if (!choices.length) {
@@ -346,6 +348,8 @@ async function offerAvailableBatchPick(msg, line) {
   const listed = await listBatchesMatchingPrefix({
     prefix,
     shed: line?.shed || "",
+    stockLabel: line?.stockLabel || "",
+    qty: line?.qty || 0,
   });
   const choices = (listed || []).filter((row) => (Number(row.plants) || 0) > 0);
   if (!choices.length) return null;

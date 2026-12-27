@@ -1204,7 +1204,7 @@ function usableStockLabel(label) {
   const s = clean(label);
   if (!s || /^\d+$/.test(s)) return "";
   if (/\d{1,2}[./-]\d{1,2}/.test(s)) return "";
-  return s;
+  return s.replace(/\bell+i?e?pot\b/gi, "ellepot");
 }
 
 function matchShedBatchQty(lead) {
