@@ -156,13 +156,7 @@ async function refreshMissionVisitGroupAllowlist(socket) {
           .join(", ")})`
       );
     } else {
-      const candidates = Object.values(groups || {})
-        .map((g) => String(g.subject || "").trim())
-        .filter(Boolean)
-        .sort((a, b) => a.localeCompare(b));
-      console.warn(
-        `[WhatsApp] Ram Biotech software testing group not found. Groups: ${candidates.join(" | ") || "none"}`
-      );
+      console.warn("[WhatsApp] Ram Biotech software testing group not found");
     }
     return found;
   } catch (err) {
