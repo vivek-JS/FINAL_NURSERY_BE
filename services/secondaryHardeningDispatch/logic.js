@@ -2845,9 +2845,15 @@ export function startOfIstSunday(now = new Date()) {
   return startOfIstDay(daysFromSunday, now);
 }
 
-/** WhatsApp no-D / qty match: look at open vehicles created from this week's Sunday (IST). */
+/**
+ * WhatsApp no-D / qty match window (IST).
+ * Looks from this week's Sunday, and always includes yesterday so Sunday still
+ * sees Saturday's open vehicles after the week rolls forward.
+ */
 export function whatsappDispatchMatchSince(now = new Date()) {
-  return startOfIstSunday(now);
+  const sunday = startOfIstSunday(now);
+  const yesterday = startOfIstDay(1, now);
+  return sunday.getTime() <= yesterday.getTime() ? sunday : yesterday;
 }
 
 /** @deprecated Use whatsappDispatchMatchSince(). Kept so older imports still resolve. */
@@ -2860,7 +2866,7 @@ export function isInstantTransportId(transportId) {
 
 /**
  * No-D auto match: find open unloaded vehicles where remaining equals WA qty.
- * Exact remaining only — vehicles created from this week's Sunday (IST). Instant TIDs skipped.
+ * Exact remaining only — vehicles created from this week's Sunday or yesterday (IST). Instant TIDs skipped.
  */
 export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) {
   const want = Math.max(0, Math.floor(Number(qty) || 0));
@@ -3046,7 +3052,7 @@ function dateSowingFitsRow(keys, row) {
 }
 
 /**
- * Find open dispatches created from this week's Sunday (IST) for a variety.
+ * Find open dispatches created from this week's Sunday or yesterday (IST) for a variety.
  * Remaining or full need must equal `qty`. Instant TIDs skipped.
  * With a date, that sowing must also exist. A bigger remaining quantity does not match.
  */

@@ -21,10 +21,22 @@ describe("whatsapp dispatch Sunday window", () => {
   it("on Saturday still looks from the Sunday that started the week", () => {
     const now = new Date("2026-12-26T23:10:00+05:30");
     assert.equal(startOfIstSunday(now).getTime(), istMidnight("2026-12-20"));
+    assert.equal(whatsappDispatchMatchSince(now).getTime(), istMidnight("2026-12-20"));
   });
 
-  it("on the next Sunday rolls the window forward", () => {
+  it("on the next Sunday rolls the week, but still includes yesterday", () => {
     const now = new Date("2026-12-27T00:05:00+05:30");
     assert.equal(startOfIstSunday(now).getTime(), istMidnight("2026-12-27"));
+    assert.equal(whatsappDispatchMatchSince(now).getTime(), istMidnight("2026-12-26"));
+  });
+
+  it("on Sunday afternoon still matches yesterday's open vehicle", () => {
+    const now = new Date("2026-12-27T13:25:00+05:30");
+    assert.equal(whatsappDispatchMatchSince(now).getTime(), istMidnight("2026-12-26"));
+  });
+
+  it("on Monday yesterday is Sunday, so the week start stays", () => {
+    const now = new Date("2026-12-28T09:00:00+05:30");
+    assert.equal(whatsappDispatchMatchSince(now).getTime(), istMidnight("2026-12-27"));
   });
 });
