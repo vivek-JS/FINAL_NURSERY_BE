@@ -166,4 +166,7 @@ Returns above 2,000 plants also create a notice for the ERP floating popup.
 | Message | Action |
 |---|---|
 | `cancel D 1215` | cancel that vehicle |
+| `upcoming W-46 AN 7000 12/12` | pending ready plants from nursery AN; `12/12` and `12/1/2027` are both ready dates |
+| `upcoming` plus one line per variety | several upcoming entries in one message |
+| `cancel upcoming 12/12` | cancel those upcoming pending entries |
 | `D 1215` | show that vehicle's crates (no load) |

@@ -213,7 +213,15 @@ async function createLine(item, sowDate, user, messageId) {
 }
 
 function buildReply(sowDate, lines) {
-  return [`🌱 Excess sowing · ${sowDate}`, ...lines, "", "Ready for Enter sow."].join("\n").trim();
+  const added = lines.some((line) => String(line).startsWith("✅"));
+  return [
+    `🌱 Excess sowing · ${sowDate}`,
+    ...lines,
+    "",
+    added ? "This excess sowing is added. Ready for Enter sow." : "Excess sowing was not added.",
+  ]
+    .join("\n")
+    .trim();
 }
 
 function compactName(value) {
