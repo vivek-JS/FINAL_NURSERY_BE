@@ -34,6 +34,21 @@ const discoveredVisitGroupJids = new Set();
 const discoveredBookingGroupJids = new Set();
 /** Discovered Hardening groups so daily farmer/social stats can be decrypted. */
 const discoveredHardeningGroupJids = new Set();
+/** Ram Biotech software testing group, used for upcoming ready-plant checks. */
+const discoveredSoftwareTestingGroupJids = new Set();
+
+/** "Ram Biotech Software Testing" and the same name with small spelling slips. */
+export function isSoftwareTestingGroupSubject(subject = "") {
+  const compact = String(subject || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+  const software = compact.includes("software") || compact.includes("softwre");
+  return software && compact.includes("test") && compact.includes("rambiotech");
+}
+
+export function getSoftwareTestingGroupJids() {
+  return [...discoveredSoftwareTestingGroupJids];
+}
 
 export { isHardeningGroupSubject };
 
@@ -70,6 +85,7 @@ function allowedGroupJids() {
         ...discoveredVisitGroupJids,
         ...discoveredBookingGroupJids,
         ...discoveredHardeningGroupJids,
+        ...discoveredSoftwareTestingGroupJids,
       ]
         .join(",")
         .split(",")
@@ -86,10 +102,15 @@ async function refreshMissionVisitGroupAllowlist(socket) {
     const found = [];
     const bookingFound = [];
     const hardeningFound = [];
+    const testingFound = [];
     for (const g of Object.values(groups || {})) {
       const id = String(g.id || "").trim();
       if (!id) continue;
       const subject = g.subject || "";
+      if (isSoftwareTestingGroupSubject(subject)) {
+        discoveredSoftwareTestingGroupJids.add(id);
+        testingFound.push({ id, subject, size: Number(g.size ?? g.participants?.length ?? 0) });
+      }
       if (isHardeningGroupSubject(subject)) {
         discoveredHardeningGroupJids.add(id);
         hardeningFound.push({ id, subject, size: Number(g.size ?? g.participants?.length ?? 0) });
@@ -127,6 +148,15 @@ async function refreshMissionVisitGroupAllowlist(socket) {
           .map((r) => r.subject)
           .join(", ")})`
       );
+    }
+    if (testingFound.length) {
+      console.log(
+        `📍 [WhatsApp] Software testing groups allowlisted: ${testingFound.length} (${testingFound
+          .map((r) => r.subject)
+          .join(", ")})`
+      );
+    } else {
+      console.warn("[WhatsApp] Ram Biotech software testing group not found");
     }
     return found;
   } catch (err) {

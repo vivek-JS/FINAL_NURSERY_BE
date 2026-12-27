@@ -119,9 +119,18 @@ function splitLines(rest) {
     .filter(Boolean);
 }
 
-export function looksLikeReadyPlantsPendingMessage(text) {
+function bareReadyLines(ascii, todayYmd) {
+  const lines = splitLines(ascii);
+  if (!lines.length) return null;
+  const parsed = lines.map((line) => parseReadyLine(line, todayYmd));
+  if (parsed.some((line) => !line || line.error)) return null;
+  return parsed;
+}
+
+export function looksLikeReadyPlantsPendingMessage(text, { todayYmd = istTodayYmd() } = {}) {
   const ascii = asciiText(text);
-  return LEAD_RE.test(ascii) || CANCEL_LEAD_RE.test(ascii);
+  if (LEAD_RE.test(ascii) || CANCEL_LEAD_RE.test(ascii)) return true;
+  return Boolean(bareReadyLines(ascii, todayYmd));
 }
 
 /**
@@ -154,7 +163,10 @@ export function parseReadyPlantsWhatsappMessage(text, { todayYmd = istTodayYmd()
   }
 
   const lead = ascii.match(LEAD_RE);
-  if (!lead) return null;
+  if (!lead) {
+    const lines = bareReadyLines(ascii, todayYmd);
+    return lines ? { kind: "add", lines } : null;
+  }
   const rest = ascii.slice(lead[0].length).trim();
   if (!rest) return { kind: "usage", action: "add" };
   const lines = splitLines(rest).map((line) => parseReadyLine(line, todayYmd));

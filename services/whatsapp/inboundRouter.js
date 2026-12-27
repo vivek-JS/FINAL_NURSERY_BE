@@ -47,6 +47,14 @@ async function routeInbound(raw) {
     const gh = await handleGhWhatsappInboundMessage(msg).catch(logError("GH inbound"));
     if (gh?.handled) return;
 
+    const { handleReadyPlantsWhatsappInboundMessage } = await import(
+      "../whatsappReadyPlantsInbound.service.js"
+    );
+    const readyPlantsEarly = await handleReadyPlantsWhatsappInboundMessage(msg).catch(
+      logError("Ready plants inbound")
+    );
+    if (readyPlantsEarly?.handled) return;
+
     const { handleHardeningDailyStatsInboundMessage } = await import(
       "../whatsappHardeningDailyStatsInbound.service.js"
     );
@@ -105,13 +113,6 @@ async function routeInbound(raw) {
     if (bookingOrder?.handled) return;
     const farmerVisit = await handleFarmerVisitInboundMessage(msg).catch(logError("Farmer visit inbound"));
     if (farmerVisit?.handled) return;
-    const { handleReadyPlantsWhatsappInboundMessage } = await import(
-      "../whatsappReadyPlantsInbound.service.js"
-    );
-    const readyPlants = await handleReadyPlantsWhatsappInboundMessage(msg).catch(
-      logError("Ready plants inbound")
-    );
-    if (readyPlants?.handled) return;
     const { handleSowingExcessRequestInboundMessage } = await import(
       "../whatsappSowingExcessRequestInbound.service.js"
     );

@@ -50,6 +50,16 @@ test("cancel upcoming keeps the ready date and leftover words", () => {
   assert.deepEqual(parsed.leftover, ["W-46"]);
 });
 
+test("a bare nursery line is an upcoming ready-plant entry", () => {
+  const parsed = parseReadyPlantsWhatsappMessage("W-46 AN 7000 12/1/2027", { todayYmd: TODAY });
+  assert.equal(looksLikeReadyPlantsPendingMessage("W-46 AN 7000 12/1/2027", { todayYmd: TODAY }), true);
+  assert.equal(parsed.kind, "add");
+  assert.equal(parsed.lines[0].rawVariety, "W-46");
+  assert.equal(parsed.lines[0].nurseryCode, "AN");
+  assert.equal(parsed.lines[0].plants, 7000);
+  assert.equal(parsed.lines[0].readyDate, "2027-01-12");
+});
+
 test("excess sowing text is not an upcoming ready-plant message", () => {
   assert.equal(looksLikeReadyPlantsPendingMessage("excess 28/12/26 W-46 30000"), false);
   assert.equal(parseReadyPlantsWhatsappMessage("gh pending\nghtaiwan 3000"), null);

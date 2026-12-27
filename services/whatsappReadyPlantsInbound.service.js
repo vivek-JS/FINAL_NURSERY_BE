@@ -16,6 +16,7 @@ import { nurseryToken, submitReadyPlantsSow } from "../controllers/adminDirectSo
 import { findSowBatchForRequest } from "../controllers/sowingCompleteHelpers.js";
 import { setSowBatchIrrelevant } from "./sowBatchIrrelevant.service.js";
 import { sendWhatsAppText } from "./whatsapp/transport.js";
+import { getSoftwareTestingGroupJids } from "./whatsapp/connection.js";
 import {
   mapPapayaVarietyLabel,
   resolvePlantAndSubtype,
@@ -55,8 +56,12 @@ function isEnabled() {
 }
 
 function sowingGroupJids() {
-  return String(process.env.WHATSAPP_SOWING_GROUP_JID || "")
-    .split(",")
+  return [
+    process.env.WHATSAPP_SOWING_GROUP_JID,
+    process.env.WHATSAPP_SOFTWARE_TESTING_GROUP_JID,
+    ...getSoftwareTestingGroupJids(),
+  ]
+    .flatMap((value) => String(value || "").split(","))
     .map((value) => value.trim())
     .filter(Boolean);
 }
