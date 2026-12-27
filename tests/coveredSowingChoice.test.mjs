@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   batchesOnSowingDateForLine,
+  coverChoiceHasCounts,
   coveredSowingDateDecision,
   formatCoverSowingChoiceReply,
   compareSowingList,
@@ -62,6 +63,19 @@ test("Pandurang date pick falls back to GH15 ready on that day", () => {
   assert.equal(ghOnly[0].batchId, "gh");
   const ownDay = batchesOnSowingDateForLine(pool, "2026-11-24", false);
   assert.equal(ownDay[0].batchId, "own");
+});
+
+test("a missing cover count is not treated as zero plants", () => {
+  assert.equal(coverChoiceHasCounts({}), false);
+  assert.equal(coverChoiceHasCounts({ typedAvailable: 10140, want: 5600 }), false);
+  assert.equal(
+    coverChoiceHasCounts({ typedAvailable: 0, want: 5600, coveredAvailable: 34800 }),
+    true
+  );
+  assert.equal(
+    coverChoiceHasCounts({ typedAvailable: 10140, want: 5600, coveredAvailable: 34800 }),
+    true
+  );
 });
 
 test("a different day with enough plants asks, and option 2 can refill after unload", () => {

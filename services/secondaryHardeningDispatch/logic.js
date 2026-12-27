@@ -750,6 +750,54 @@ export function formatCoverSowingChoiceReply({ transportId, crop, decision }) {
   return lines.join("\n");
 }
 
+/** A quoted "1" must not treat a missing count as zero plants. */
+export function coverChoiceHasCounts(choice) {
+  if (!choice) return false;
+  if (choice.want == null || choice.typedAvailable == null || choice.coveredAvailable == null) return false;
+  const want = Number(choice.want);
+  const typed = Number(choice.typedAvailable);
+  const covered = Number(choice.coveredAvailable);
+  return Number.isFinite(want) && want > 0 && Number.isFinite(typed) && Number.isFinite(covered);
+}
+
+/** Rebuild the 30/10 vs order-sowing counts when a quoted reply lost the saved choice. */
+export async function refreshCoverSowingChoice({ transportId, dispatchId, pendingLine }) {
+  const dispatchDoc = await findDispatchActiveByIdOrTransport(dispatchId || transportId);
+  if (!dispatchDoc || !pendingLine) return null;
+  const pick = (pendingLine.picks || []).find((item) => item?.kind === "date" && item.dateIso);
+  if (!pick?.dateIso) return null;
+  const [plantRows, loadedPack] = await Promise.all([
+    plantRowsForDispatch(dispatchDoc),
+    collectLoadedOutwardLinesForDispatch(dispatchDoc._id),
+  ]);
+  let { row } = matchPlantRow(plantRows, pendingLine);
+  if (!row && !pendingLine.plant) {
+    const sowingRows = plantRows.filter((item) => item.sowingAllowed);
+    if (sowingRows.length === 1) row = sowingRows[0];
+  }
+  if (!row) return null;
+  const options = await listSowBatchOptionsForDispatch(dispatchDoc._id, row.plantRowIndex);
+  const wantsGh = lineWantsGh(pendingLine);
+  const allForLine = filterBatchesForLine(options.batches || [], { ...pendingLine, dateIso: "" });
+  const loadedByRow = new Map();
+  for (const loaded of loadedPack?.lines || []) {
+    const index = Number(loaded.plantRowIndex);
+    loadedByRow.set(index, (loadedByRow.get(index) || 0) + (Number(loaded.plants) || 0));
+  }
+  const rowNeed = Math.max(
+    0,
+    plantsOnDetail(dispatchDoc, row) - (loadedByRow.get(row.plantRowIndex) || 0)
+  );
+  const want = Math.max(0, Math.floor(Number(pick.qty) || 0)) || rowNeed;
+  return coveredSowingDateDecision({
+    pickDateIso: pick.dateIso,
+    want,
+    datedBatches: batchesOnSowingDateForLine(allForLine, pick.dateIso, wantsGh),
+    covered: coveredSowingsFromOptions(options),
+    loadedByBatch: loadedPlantsByBatch(loadedPack?.lines || []),
+  });
+}
+
 /** One sowing qty can cover several orders on the same variety — split FIFO. */
 function expandSelectionsAcrossOrders(selections, options) {
   const orders = (options?.orders || [])

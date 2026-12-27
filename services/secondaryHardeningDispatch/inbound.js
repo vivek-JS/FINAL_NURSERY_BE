@@ -46,6 +46,8 @@ import {
   applyCrateFollowLoad,
   applyLoadLinePicks,
   applyNumberedSowingPicks,
+  coverChoiceHasCounts,
+  refreshCoverSowingChoice,
   closeSowingFromWhatsapp,
   beginNegativeGapUnload,
   beginPositiveGapLoad,
@@ -186,23 +188,18 @@ function getSession(chatKey) {
   return sessions.get(chatKey) || null;
 }
 
+/** Keep the whole open choice, including the sowing counts a later "1" needs. */
+export function snapshotDispatchSession(session) {
+  if (!session?.transportId) return null;
+  const { at, ...rest } = session;
+  return { ...rest, dispatchId: rest.dispatchId || "", at: Date.now() };
+}
+
 function rememberDispatchMessage(messageId, session) {
   const id = String(messageId || "").trim();
-  if (!id || !session?.transportId) return;
-  dispatchByMessageId.set(id, {
-    type: session.type,
-    transportId: session.transportId,
-    dispatchId: session.dispatchId || "",
-    lines: session.lines,
-    candidates: session.candidates,
-    pendingLine: session.pendingLine,
-    pendingLines: session.pendingLines,
-    choices: session.choices,
-    varieties: session.varieties,
-    autoMatch: session.autoMatch,
-    stockMiss: session.stockMiss,
-    at: Date.now(),
-  });
+  const snap = snapshotDispatchSession(session);
+  if (!id || !snap) return;
+  dispatchByMessageId.set(id, snap);
   if (dispatchByMessageId.size > 400) {
     const oldest = dispatchByMessageId.keys().next().value;
     dispatchByMessageId.delete(oldest);
@@ -220,6 +217,16 @@ function pinQuotedDispatch(msg) {
     return null;
   }
   const sessionKey = sessionKeyOf(msg);
+  const live = getSession(sessionKey);
+  // An older quote snapshot must not wipe the sowing counts already on this chat.
+  if (
+    live?.coverChoice &&
+    !pinned.coverChoice &&
+    String(live.transportId || "") === String(pinned.transportId || "") &&
+    live.type === pinned.type
+  ) {
+    return live;
+  }
   setSession(sessionKey, pinned);
   return getSession(sessionKey);
 }
@@ -760,6 +767,10 @@ export async function handleHardeningLoadInboundMessage(msg) {
   const keepSlipChoice =
     (text === "1" || text === "2" || text === "3" || text === "4" || wantsVehicleEmpty(text)) &&
     getSession(sessionKey)?.type === "hardening_slip_choice";
+  // "1" / "2" on the order-sowing question must keep that choice, even if the question is quoted.
+  const keepCoverChoice =
+    (text === "1" || text === "2") &&
+    getSession(sessionKey)?.type === "hardening_cover_sowing_choice";
 
   // Reply 1 on a कमी करा notice / 2 on वाढवा — only when not in slip-choice mode.
   if (!keepSlipChoice) {
@@ -774,7 +785,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
     }
   }
 
-  if (!keepSlipChoice) {
+  if (!keepSlipChoice && !keepCoverChoice) {
     // A quoted / tagged dispatch message selects that vehicle only.
     pinQuotedSlip(msg);
   }
@@ -1631,7 +1642,30 @@ async function handleSessionReply(msg, session, text) {
       await replyChat(msg, "1 होय किंवा 2 नाही");
       return { handled: true, reason: "cover_choice_need_number" };
     }
-    const choice = session.coverChoice || {};
+    let choice = session.coverChoice || {};
+    if (!coverChoiceHasCounts(choice)) {
+      try {
+        const fresh = await refreshCoverSowingChoice({
+          transportId: session.transportId,
+          dispatchId: session.dispatchId,
+          pendingLine: session.pendingLine || choice.pendingLine,
+        });
+        if (fresh) {
+          choice = {
+            ...fresh,
+            pendingLine: session.pendingLine || choice.pendingLine,
+          };
+          session = { ...session, coverChoice: choice, pendingLine: choice.pendingLine };
+          setSession(chatJid, session);
+        }
+      } catch (err) {
+        console.error("[WhatsApp] cover choice refresh", err?.message || err);
+      }
+    }
+    if (!coverChoiceHasCounts(choice)) {
+      await replyChat(msg, "ही निवड संपली. sowing ओळ पुन्हा पाठवा.");
+      return { handled: true, reason: "cover_choice_expired" };
+    }
     if (index === 1 && !(Number(choice.typedAvailable) >= Number(choice.want))) {
       await replyChat(
         msg,
