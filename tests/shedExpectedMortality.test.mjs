@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { expectedOnLine } from "../services/capacityShedStock.service.js";
+import { expectedOnLine, finalizeShedStockPayload } from "../services/capacityShedStock.service.js";
 
 test("not-ready expected subtracts 10 percent mortality", () => {
   assert.deepEqual(expectedOnLine({ waste: false, ready: false, remaining: 12928, readyNow: 0 }), {
@@ -27,6 +27,31 @@ test("counted ready stock with no mortality keeps expected equal to remaining", 
     }),
     { expected: 15000, expectedMortality: 0 }
   );
+});
+
+test("ready counted line keeps expected on the shed board", () => {
+  const payload = finalizeShedStockPayload([
+    {
+      shed: "Pratapgad",
+      batches: [
+          {
+            batchNumber: "SB",
+            remaining: 15000,
+            lines: [
+            {
+              ready: true,
+              remaining: 15000,
+              current: 15000,
+              expected: 15000,
+              expectedMortality: 0,
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  assert.equal(payload.sheds[0].batches[0].lines[0].expected, 15000);
+  assert.equal(payload.sheds[0].expected, 15000);
 });
 
 test("waste is not expected", () => {

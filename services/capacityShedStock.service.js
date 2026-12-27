@@ -165,7 +165,10 @@ export function finalizeShedStockPayload(shedRows, today) {
       const lines = (batch.lines || []).map((line) => ({
         ...line,
         current: qty(line.current ?? line.readyNow),
-        expected: line.ready ? 0 : qty(line.expected),
+        expected:
+          line.ready && !(qty(line.expectedMortality) === 0 && qty(line.expected) > 0)
+            ? 0
+            : qty(line.expected),
         expectedMortality: qty(line.expectedMortality),
       }));
       const current = lines.length
