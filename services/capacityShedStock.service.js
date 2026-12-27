@@ -498,16 +498,18 @@ export async function loadShedStockPayload({ plantId } = {}) {
           };
         })
         .sort((a, c) => new Date(c.loadedAt || 0) - new Date(a.loadedAt || 0));
-      const toOrders = goneToOrdersFromLoads(loads, "", goneWeekStart);
-      const goneToOrders = gonePlantsFromLoads(loads, "");
+      const visibleInwardIds = new Set((b.lines || []).map((line) => idStr(line.inwardId)).filter(Boolean));
+      const boardLoads = loads.filter((row) => !row.inwardId || visibleInwardIds.has(idStr(row.inwardId)));
+      const toOrders = goneToOrdersFromLoads(boardLoads, "", goneWeekStart);
+      const goneToOrders = gonePlantsFromLoads(boardLoads, "");
       /** Board Gone = every linked load plus destroyed. To orders stays this IST week. */
       const gone = goneToOrders + b.destroyed;
       const otherGone = Math.max(0, gonePhysical - goneToOrders - b.destroyed);
       const lines = b.lines
         .sort((a, c) => new Date(a.lagwadDate || 0) - new Date(c.lagwadDate || 0))
         .map((line) => {
-          const lineToOrders = goneToOrdersFromLoads(loads, line.inwardId, goneWeekStart);
-          const lineGoneOrders = gonePlantsFromLoads(loads, line.inwardId);
+          const lineToOrders = goneToOrdersFromLoads(boardLoads, line.inwardId, goneWeekStart);
+          const lineGoneOrders = gonePlantsFromLoads(boardLoads, line.inwardId);
           const lineDestroyed = qty(line.destroyed);
           const linePhysicalGone = Math.max(0, qty(line.sowed) - qty(line.remaining));
           return {
@@ -538,8 +540,15 @@ export async function loadShedStockPayload({ plantId } = {}) {
         toOrders,
         otherGone,
         lines,
-        orders,
-        loads,
+        orders: orders
+          .filter((order) => boardLoads.some((row) => row.orderId === order.orderId))
+          .map((order) => ({
+            ...order,
+            plants: boardLoads
+              .filter((row) => row.orderId === order.orderId)
+              .reduce((sum, row) => sum + qty(row.plants), 0),
+          })),
+        loads: boardLoads,
       };
     });
     batchRows.sort(

@@ -56,7 +56,7 @@ test("shed sowed and gone sum only batches that still have stock", () => {
   assert.equal(payload.totals.sowed, 1000);
 });
 
-test("board gone is current-week to orders plus destroyed, not physical sowed minus remaining", () => {
+test("board to orders stays this week; Gone includes earlier linked loads", () => {
   const weekStart = new Date("2026-12-20T00:00:00+05:30");
   const loads = [
     { inwardId: "a", plants: 3600, isOldGone: true },
