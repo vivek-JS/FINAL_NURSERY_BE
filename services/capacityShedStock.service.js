@@ -39,7 +39,8 @@ function remainingOnLine(si) {
  */
 function readyNowOnLine(si, remaining, ready) {
   if (!ready || remaining < 1) return 0;
-  const sellable = splitLagwadQtyForSlot(remaining, SHED_EXPECTED_MORTALITY_PCT).actualPlants;
+  const mortalityPct = Number(si?.mortalityPct) === 0 ? 0 : SHED_EXPECTED_MORTALITY_PCT;
+  const sellable = splitLagwadQtyForSlot(remaining, mortalityPct).actualPlants;
   const linked = Boolean(si?.linkedBookingSlotId);
   const syncedRaw = si?.slotStockSyncedPlants;
   if (!linked && syncedRaw == null) return sellable;
@@ -74,6 +75,9 @@ export function expectedOnLine({ waste, ready, remaining, readyNow, si, today, s
   const todayDay = today || stockToday();
   const isReady = ready || lagwadLineReady({ ...(si || {}), availableQuantity: rem }, todayDay, secondaryDays);
   if (isReady) {
+    if (Number(si?.mortalityPct) === 0) {
+      return { expected: rem, expectedMortality: 0 };
+    }
     const split = splitLagwadQtyForSlot(rem, SHED_EXPECTED_MORTALITY_PCT);
     return { expected: 0, expectedMortality: split.expectedMortality };
   }

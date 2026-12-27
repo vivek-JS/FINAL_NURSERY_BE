@@ -16,6 +16,19 @@ test("ready line expected is 0; mortality reserve on full remaining", () => {
   });
 });
 
+test("counted ready stock with no mortality keeps expected equal to remaining", () => {
+  assert.deepEqual(
+    expectedOnLine({
+      waste: false,
+      ready: true,
+      remaining: 15000,
+      readyNow: 15000,
+      si: { mortalityPct: 0 },
+    }),
+    { expected: 15000, expectedMortality: 0 }
+  );
+});
+
 test("waste is not expected", () => {
   assert.deepEqual(expectedOnLine({ waste: true, ready: true, remaining: 8000, readyNow: 0 }), {
     expected: 0,
