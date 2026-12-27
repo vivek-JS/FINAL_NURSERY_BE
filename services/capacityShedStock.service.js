@@ -63,10 +63,15 @@ export function goneToOrdersFromLoads(loads, inwardId, goneWeekStart) {
   let toOrders = 0;
   for (const row of loads || []) {
     if (inwardId && idStr(row.inwardId) !== idStr(inwardId)) continue;
-    if (row.isOldGone) continue;
+    if (goneWeekStart && row.isOldGone) continue;
     toOrders += qty(row.plants);
   }
   return toOrders;
+}
+
+/** Every linked shed load, including loads from before this IST Sunday. */
+export function gonePlantsFromLoads(loads, inwardId) {
+  return goneToOrdersFromLoads(loads, inwardId, null);
 }
 
 export function expectedOnLine({ waste, ready, remaining, readyNow, si, today, secondaryDays }) {
@@ -494,20 +499,22 @@ export async function loadShedStockPayload({ plantId } = {}) {
         })
         .sort((a, c) => new Date(c.loadedAt || 0) - new Date(a.loadedAt || 0));
       const toOrders = goneToOrdersFromLoads(loads, "", goneWeekStart);
-      /** Board Gone = out this IST week (+ destroyed). Physical gap stays in otherGone / gonePhysical. */
-      const gone = toOrders + b.destroyed;
-      const otherGone = Math.max(0, gonePhysical - toOrders - b.destroyed);
+      const goneToOrders = gonePlantsFromLoads(loads, "");
+      /** Board Gone = every linked load plus destroyed. To orders stays this IST week. */
+      const gone = goneToOrders + b.destroyed;
+      const otherGone = Math.max(0, gonePhysical - goneToOrders - b.destroyed);
       const lines = b.lines
         .sort((a, c) => new Date(a.lagwadDate || 0) - new Date(c.lagwadDate || 0))
         .map((line) => {
           const lineToOrders = goneToOrdersFromLoads(loads, line.inwardId, goneWeekStart);
+          const lineGoneOrders = gonePlantsFromLoads(loads, line.inwardId);
           const lineDestroyed = qty(line.destroyed);
           const linePhysicalGone = Math.max(0, qty(line.sowed) - qty(line.remaining));
           return {
             ...line,
             toOrders: lineToOrders,
-            gone: lineToOrders + lineDestroyed,
-            otherGone: Math.max(0, linePhysicalGone - lineToOrders - lineDestroyed),
+            gone: lineGoneOrders + lineDestroyed,
+            otherGone: Math.max(0, linePhysicalGone - lineGoneOrders - lineDestroyed),
           };
         });
       return {

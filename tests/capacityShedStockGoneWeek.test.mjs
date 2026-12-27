@@ -4,6 +4,7 @@ import {
   finalizeShedStockPayload,
   goneLoadIsCurrentWeek,
   goneToOrdersFromLoads,
+  gonePlantsFromLoads,
 } from "../services/capacityShedStock.service.js";
 
 test("gone loads before this IST Sunday are old", () => {
@@ -62,6 +63,7 @@ test("board gone is current-week to orders plus destroyed, not physical sowed mi
     { inwardId: "a", plants: 1800, isOldGone: false },
   ];
   assert.equal(goneToOrdersFromLoads(loads, "a", weekStart), 1800);
+  assert.equal(gonePlantsFromLoads(loads, "a"), 5400);
   const payload = finalizeShedStockPayload(
     [
       {
