@@ -158,9 +158,10 @@ async function refreshMissionVisitGroupAllowlist(socket) {
     } else {
       const candidates = Object.values(groups || {})
         .map((g) => String(g.subject || "").trim())
-        .filter((subject) => /test|software|biotech|ram/i.test(subject));
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b));
       console.warn(
-        `[WhatsApp] Ram Biotech software testing group not found. Nearby names: ${candidates.join(" | ") || "none"}`
+        `[WhatsApp] Ram Biotech software testing group not found. Groups: ${candidates.join(" | ") || "none"}`
       );
     }
     return found;
