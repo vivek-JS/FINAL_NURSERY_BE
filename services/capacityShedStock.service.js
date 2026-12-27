@@ -8,7 +8,7 @@ import Order from "../models/order.model.js";
 import { safeNonNegativeInt } from "../utility/safeMongooseNumber.js";
 import { isOldBatchName, isOldLagwadStock, isWasteStock } from "../utility/wasteStock.js";
 import { splitLagwadQtyForSlot } from "../utility/lagwadSlotPlantsSplit.js";
-import { lagwadExpectedFields, lagwadLineReady, stockToday } from "../utility/stockExpected.js";
+import { lagwadExpectedFields, lagwadLineReady, lagwadMortalityPct, stockToday } from "../utility/stockExpected.js";
 import { refreshPlantOutwardExpected } from "./stockExpectedRefresh.service.js";
 import { startOfIstSunday } from "../utility/istSunday.js";
 
@@ -39,7 +39,7 @@ function remainingOnLine(si) {
  */
 function readyNowOnLine(si, remaining, ready) {
   if (!ready || remaining < 1) return 0;
-  const mortalityPct = Number(si?.mortalityPct) === 0 ? 0 : SHED_EXPECTED_MORTALITY_PCT;
+  const mortalityPct = lagwadMortalityPct(si);
   const sellable = splitLagwadQtyForSlot(remaining, mortalityPct).actualPlants;
   const linked = Boolean(si?.linkedBookingSlotId);
   const syncedRaw = si?.slotStockSyncedPlants;
@@ -75,7 +75,7 @@ export function expectedOnLine({ waste, ready, remaining, readyNow, si, today, s
   const todayDay = today || stockToday();
   const isReady = ready || lagwadLineReady({ ...(si || {}), availableQuantity: rem }, todayDay, secondaryDays);
   if (isReady) {
-    if (Number(si?.mortalityPct) === 0) {
+    if (lagwadMortalityPct(si) === 0) {
       return { expected: rem, expectedMortality: 0 };
     }
     const split = splitLagwadQtyForSlot(rem, SHED_EXPECTED_MORTALITY_PCT);

@@ -48,6 +48,21 @@ test("ready lagwad stores expected plants as 0 like sow", () => {
   );
 });
 
+test("counted lagwad with mortality 0 keeps expected equal to remaining when ready", () => {
+  assert.deepEqual(
+    lagwadExpectedFields(
+      {
+        totalQuantity: 15000,
+        availableQuantity: 15000,
+        expectedReadyDate: "2026-12-19",
+        mortalityPct: 0,
+      },
+      today
+    ),
+    { expectedPlants: 15000, expectedMortality: 0, mortalityPct: 0 }
+  );
+});
+
 test("shed board reads stored not-ready expected", () => {
   assert.deepEqual(
     expectedOnLine({

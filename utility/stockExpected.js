@@ -48,18 +48,28 @@ function lagwadRemaining(si) {
   return si.transferStatus === "fully_transferred" ? 0 : total;
 }
 
+/** Counted lagwad stock stores mortality 0 so expected stays equal to remaining. */
+export function lagwadMortalityPct(si) {
+  if (si?.mortalityPct == null || si.mortalityPct === "") return LAGWAD_EXPECTED_MORTALITY_PCT;
+  return Number(si.mortalityPct) === 0 ? 0 : LAGWAD_EXPECTED_MORTALITY_PCT;
+}
+
 /**
  * Lagwad line expected stock.
  * Not ready: expected is 90% sellable; mortality is the 10% reserve.
  * Ready: expected is 0 (like sow); sellable is current + mortality reserve on the line.
+ * Counted stock with mortality 0 keeps expected equal to remaining, including when ready.
  */
 export function lagwadExpectedFields(si, today = stockToday(), secondaryDays = 0) {
-  const mortalityPct = LAGWAD_EXPECTED_MORTALITY_PCT;
+  const mortalityPct = lagwadMortalityPct(si);
   if (!si || si.oldStock || isWasteStock(si)) {
     return { expectedPlants: 0, expectedMortality: 0, mortalityPct };
   }
   const remaining = lagwadRemaining(si);
   if (remaining < 1) return { expectedPlants: 0, expectedMortality: 0, mortalityPct };
+  if (mortalityPct === 0) {
+    return { expectedPlants: remaining, expectedMortality: 0, mortalityPct: 0 };
+  }
   const split = splitLagwadQtyForSlot(remaining, mortalityPct);
   const ready = lagwadLineReady(si, today, secondaryDays);
   return {
