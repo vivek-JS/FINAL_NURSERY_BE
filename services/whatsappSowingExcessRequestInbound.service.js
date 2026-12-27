@@ -1,8 +1,11 @@
 /**
  * Compact WhatsApp excess sowing requests.
  * Personal chats and the sowing group may send:
- *   २१/१२/२६ १५ नंबर ६०००० , विक्रम ७७ ३००००
  *   excess 23/12/26 W-46 15000
+ *   excess 28/12/26 W-46 30000, Vikram 77 30000
+ * Cancel a pending excess sowing:
+ *   cancel sowing 12/12/26
+ *   cancel sowin 23-12-2026 w46
  * Each variety becomes an issued excessive sowing request, ready for Enter sow.
  */
 
@@ -11,10 +14,17 @@ import Product from "../models/product.model.js";
 import SowingRequest from "../models/sowingRequest.model.js";
 import User from "../models/user.model.js";
 import { createExcessiveSowingRequest } from "../controllers/excessiveSowing.controller.js";
+import { cancelSowingRequest } from "../controllers/sowingRequest.controller.js";
 import { resolveSowingPlantsPerPacket } from "../utility/sowingPlantsPerPacket.js";
 import { sendWhatsAppText } from "./whatsapp/transport.js";
+import { requestDateYmd } from "./pendingSowingFollowup.service.js";
+import {
+  mapPapayaVarietyLabel,
+  resolvePlantAndSubtype,
+} from "./sowingWhatsappSlipParser.service.js";
 import {
   looksLikeSowingExcessRequestMessage,
+  parseSowingExcessCancel,
   parseSowingExcessRequestWithCatalog,
 } from "./sowingWhatsappExcessRequestParser.service.js";
 
@@ -206,6 +216,106 @@ function buildReply(sowDate, lines) {
   return [`🌱 Excess sowing · ${sowDate}`, ...lines, "", "Ready for Enter sow."].join("\n").trim();
 }
 
+function compactName(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0900-\u097f]+/g, "");
+}
+
+function varietyMatchesRequest(request, rawVariety, catalog) {
+  const want = String(rawVariety || "").trim();
+  if (!want) return true;
+  const mapped = mapPapayaVarietyLabel(want);
+  const resolved = resolvePlantAndSubtype(mapped.rawCrop, mapped.rawVariety || want, catalog);
+  const names = [want, mapped.rawVariety, resolved.subtype?.name]
+    .map(compactName)
+    .filter(Boolean);
+  const have = compactName(request?.subtypeName);
+  if (!have) return false;
+  return names.some((name) => name === have || have.includes(name) || name.includes(have));
+}
+
+async function callCancelExcess(requestId, user) {
+  let statusCode = 200;
+  let payload = null;
+  const req = {
+    params: { id: String(requestId) },
+    body: { reason: "WhatsApp cancel excess sowing" },
+    user,
+  };
+  const res = {
+    status(code) {
+      statusCode = code;
+      return this;
+    },
+    json(data) {
+      payload = data;
+      return this;
+    },
+  };
+  await cancelSowingRequest(req, res);
+  return {
+    ok: statusCode >= 200 && statusCode < 300 && payload?.success !== false,
+    message: payload?.message || `Cancel failed (${statusCode})`,
+  };
+}
+
+async function handleExcessCancel(msg, text) {
+  const parsed = parseSowingExcessCancel(text, { quotedBody: msg?.quotedBody || "" });
+  if (!parsed?.sowDate) {
+    await replyChat(
+      msg,
+      "❌ Cancel format:\ncancel sowing 23/12/26\ncancel sowing 23-12-2026 W-46"
+    );
+    return { handled: true, reason: "cancel_usage" };
+  }
+
+  const user = await officeUser();
+  if (!user?._id) {
+    await replyChat(msg, "❌ Office user not found");
+    return { handled: true, reason: "no_user" };
+  }
+
+  const catalog = await PlantCms.find({ sowingAllowed: true })
+    .select("_id name subtypes._id subtypes.name subtypes.plantReadyDays")
+    .lean();
+  const open = await SowingRequest.find({
+    isExcessiveSowing: true,
+    status: { $in: ["pending", "processing", "issued"] },
+    sowingCompleted: { $ne: true },
+  })
+    .select("_id requestNumber plantName subtypeName notes requestedDate issuedDate")
+    .lean();
+  const matches = open.filter(
+    (row) =>
+      requestDateYmd(row) === parsed.sowDate &&
+      varietyMatchesRequest(row, parsed.rawVariety, catalog)
+  );
+
+  if (!matches.length) {
+    const variety = parsed.rawVariety ? ` ${parsed.rawVariety}` : "";
+    await replyChat(msg, `❌ No pending excess sowing on ${parsed.sowDate}${variety}`);
+    return { handled: true, reason: "cancel_none", sowDate: parsed.sowDate };
+  }
+
+  const lines = [`🛑 Cancelled excess sowing · ${parsed.sowDate}`];
+  for (const row of matches) {
+    const label = [row.plantName, row.subtypeName].filter(Boolean).join(" / ");
+    try {
+      const cancelled = await callCancelExcess(row._id, user);
+      if (!cancelled.ok) {
+        lines.push(`❌ ${label}: ${cancelled.message}`);
+        continue;
+      }
+      lines.push(`✅ ${label}${row.requestNumber ? ` · ${row.requestNumber}` : ""}`);
+    } catch (err) {
+      lines.push(`❌ ${label}: ${err?.message || err}`);
+    }
+  }
+  await replyChat(msg, lines.join("\n"));
+  return { handled: true, reason: "cancelled", sowDate: parsed.sowDate, count: matches.length };
+}
+
 /**
  * @returns {Promise<{ handled: boolean, reason?: string, requestNumbers?: string[] }>}
  */
@@ -216,6 +326,14 @@ export async function handleSowingExcessRequestInboundMessage(msg) {
   if (!isSowingExcessRequestSource(msg)) return skip("source_not_allowed");
 
   const text = String(msg.body || "").trim();
+  const cancelOpts = { quotedBody: msg?.quotedBody || "" };
+  const cancelParsed = parseSowingExcessCancel(text, cancelOpts);
+  if (cancelParsed) {
+    const msgId = messageIdOf(msg);
+    if (msgId && seenMessageIds.has(msgId)) return { handled: true, reason: "duplicate" };
+    if (msgId) markSeen(msgId);
+    return handleExcessCancel(msg, text);
+  }
   if (!looksLikeSowingExcessRequestMessage(text)) return skip("not_excess_request");
 
   const msgId = messageIdOf(msg);

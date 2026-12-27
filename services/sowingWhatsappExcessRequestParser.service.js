@@ -1,7 +1,8 @@
 /**
  * Compact WhatsApp excess-sowing request lines.
- * Example: "२१/१२/२६ १५ नंबर ६०००० , विक्रम ७७ ३००००"
- * Optional lead: "excess 23/12/26 W-46 15000"
+ * Lead is required: "excess 23/12/26 W-46 15000"
+ * Same date, several varieties: "excess 28/12/26 W-46 30000, Vikram 77 30000"
+ * Cancel: "cancel sowing 23-12-2026 w46"
  * Dashed sowing-completion slips stay on the existing pending-approval parser.
  */
 
@@ -16,6 +17,10 @@ import {
 
 const EXCESS_LEAD_RE =
   /^\s*(?:excess(?:\s+sowing)?|एक्सेस(?:\s*सो(?:विं|ईं|इं)ग)?)\s*[:\-–—]?\s*/i;
+const CANCEL_SOW_LEAD_RE =
+  /^\s*(?:cancel\s+sow(?:ing|in|ings)?|रद्द(?:\s*सो(?:विं|ईं|इं)ग)?)\s*[:\-–—]?\s*/i;
+const CANCEL_DATE_LEAD_RE = /^\s*cancel\s*[:\-–—]?\s*/i;
+const PENDING_FOLLOWUP_RE = /pending sowings|आतापर्यंतच्या pending/i;
 const LEADING_DATE_RE =
   /^\s*(?:दिनांक|दिनाक|date)?\s*[:\-–—]?\s*\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}\b/i;
 const DATE_STRIP_RE =
@@ -35,10 +40,15 @@ function stripExcessLead(ascii) {
   return String(ascii || "").replace(EXCESS_LEAD_RE, "").trim();
 }
 
+function hasExcessLead(ascii) {
+  return EXCESS_LEAD_RE.test(String(ascii || ""));
+}
+
 function looksLikeCompletionSlip(ascii) {
   if (COMPLETION_RE.test(ascii)) return true;
   const lines = ascii.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  if (lines.some((line) => NUMBERED_ITEM_RE.test(line))) return true;
+  // "28.12.26 W-46 30000" starts with a date, not a numbered slip item.
+  if (lines.some((line) => NUMBERED_ITEM_RE.test(line) && !LEADING_DATE_RE.test(line))) return true;
   if (lines.some((line) => DASHED_QTY_RE.test(line))) return true;
   if (lines.some((line) => isPapayaSowingQtyVarietyLine(line))) return true;
   return false;
@@ -63,17 +73,50 @@ function parseVarietyQtyChunk(chunk) {
 
 /**
  * Fast fingerprint for compact excess-request messages.
- * Requires a leading date and at least one "variety qty" pair.
+ * Requires the excess lead, a date, and at least one "variety qty" pair.
  */
 export function looksLikeSowingExcessRequestMessage(text) {
   const raw = String(text || "").trim();
   if (raw.length < 10) return false;
   if (looksLikeWorkOfMessage(raw)) return false;
   if (KOMB_RE.test(raw)) return false;
-  const ascii = stripExcessLead(asciiText(raw));
+  const asciiRaw = asciiText(raw);
+  if (!hasExcessLead(asciiRaw)) return false;
+  const ascii = stripExcessLead(asciiRaw);
   if (!LEADING_DATE_RE.test(ascii)) return false;
   if (looksLikeCompletionSlip(ascii)) return false;
   return Boolean(parseSowingExcessRequest(raw)?.items?.length);
+}
+
+export function isPendingSowingFollowupQuote(quotedBody) {
+  return PENDING_FOLLOWUP_RE.test(String(quotedBody || ""));
+}
+
+/**
+ * Cancel a pending excess sowing.
+ * "cancel sowing 12/12/26" / "cancel sowin 23-12-2026 w46"
+ * A reply to the pending-sowings reminder may omit cancel: "23-12-2026 w46"
+ */
+export function parseSowingExcessCancel(text, { quotedBody = "" } = {}) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  const ascii = asciiText(raw);
+  const quotedPending = isPendingSowingFollowupQuote(quotedBody);
+  const sowLead = ascii.match(CANCEL_SOW_LEAD_RE);
+  const dateLead = !sowLead && ascii.match(CANCEL_DATE_LEAD_RE);
+  const lead = sowLead || dateLead;
+  if (!lead && !quotedPending) return null;
+  const rest = (lead ? ascii.slice(lead[0].length) : ascii).trim();
+  if (!rest) return sowLead ? { sowDate: null, rawVariety: "" } : null;
+  const sowDate = parseSowDate(rest);
+  if (!sowDate) return sowLead ? { sowDate: null, rawVariety: rest } : null;
+  if (dateLead && !sowDate) return null;
+  const rawVariety = rest.replace(DATE_STRIP_RE, " ").replace(/^[\s:\-–—]+/, "").trim();
+  return { sowDate, rawVariety };
+}
+
+export function looksLikeSowingExcessCancelMessage(text, opts = {}) {
+  return Boolean(parseSowingExcessCancel(text, opts)?.sowDate);
 }
 
 /**
@@ -85,7 +128,9 @@ export function parseSowingExcessRequest(text) {
   if (!raw) return null;
   if (looksLikeWorkOfMessage(raw) || KOMB_RE.test(raw)) return null;
 
-  const ascii = stripExcessLead(asciiText(raw));
+  const asciiRaw = asciiText(raw);
+  if (!hasExcessLead(asciiRaw)) return null;
+  const ascii = stripExcessLead(asciiRaw);
   if (!LEADING_DATE_RE.test(ascii) || looksLikeCompletionSlip(ascii)) return null;
 
   const sowDate = parseSowDate(ascii);

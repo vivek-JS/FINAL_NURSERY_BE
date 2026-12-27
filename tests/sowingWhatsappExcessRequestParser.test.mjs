@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  looksLikeSowingExcessCancelMessage,
   looksLikeSowingExcessRequestMessage,
+  parseSowingExcessCancel,
   parseSowingExcessRequest,
   parseSowingExcessRequestWithCatalog,
 } from "../services/sowingWhatsappExcessRequestParser.service.js";
@@ -22,7 +24,7 @@ const PAPAYA = {
   ],
 };
 
-const USER_EXAMPLE = "२१/१२/२६ १५ नंबर ६०००० , विक्रम ७७ ३००००";
+const USER_EXAMPLE = "excess २१/१२/२६ १५ नंबर ६०००० , विक्रम ७७ ३००००";
 
 test("Marathi compact line parses date, Pandurang, and Vikram 77", async () => {
   assert.equal(looksLikeSowingExcessRequestMessage(USER_EXAMPLE), true);
@@ -41,28 +43,52 @@ test("Marathi compact line parses date, Pandurang, and Vikram 77", async () => {
   assert.equal(resolved.items[1].subtypeName, "Vikram 77");
 });
 
+test("excess lead is required, and one date can carry several varieties", () => {
+  assert.equal(looksLikeSowingExcessRequestMessage("28/12/26 W-46 30000"), false);
+  assert.equal(parseSowingExcessRequest("28/12/26 W-46 30000"), null);
+  assert.equal(looksLikeSowingExcessRequestMessage("२१/१२/२६ १५ नंबर ६०००० , विक्रम ७७ ३००००"), false);
+
+  const single = parseSowingExcessRequest("excess 28/12/26 W-46 30000");
+  assert.equal(looksLikeSowingExcessRequestMessage("excess 28/12/26 W-46 30000"), true);
+  assert.equal(single.sowDate, "2026-12-28");
+  assert.equal(single.items.length, 1);
+  assert.equal(single.items[0].rawVariety, "W-46");
+  assert.equal(single.items[0].plants, 30000);
+
+  const multi = parseSowingExcessRequest("excess 28/12/26 W-46 30000, Vikram 77 30000");
+  assert.equal(multi.sowDate, "2026-12-28");
+  assert.equal(multi.items.length, 2);
+  assert.equal(multi.items[0].rawVariety, "W-46");
+  assert.equal(multi.items[1].rawVariety, "Vikram 77");
+  assert.equal(multi.items[1].plants, 30000);
+
+  const dotted = parseSowingExcessRequest("excess 28.12.26 W-46 30000");
+  assert.equal(dotted.sowDate, "2026-12-28");
+  assert.equal(dotted.items[0].rawVariety, "W-46");
+});
+
 test("English, mixed, and no-space variety names parse the same quantities", () => {
-  const english = parseSowingExcessRequest("21/12/26 15 number 60000, Vikram 77 30000");
+  const english = parseSowingExcessRequest("excess 21/12/26 15 number 60000, Vikram 77 30000");
   assert.equal(english.sowDate, "2026-12-21");
   assert.equal(english.items[0].rawVariety, "Pandurang");
   assert.equal(english.items[0].plants, 60000);
   assert.equal(english.items[1].rawVariety, "Vikram 77");
   assert.equal(english.items[1].plants, 30000);
 
-  const noSpace = parseSowingExcessRequest("२१/१२/२६ १५नंबर ६००००, विक्रम७७ ३००००");
+  const noSpace = parseSowingExcessRequest("excess २१/१२/२६ १५नंबर ६००००, विक्रम७७ ३००००");
   assert.equal(noSpace.items[0].rawVariety, "Pandurang");
   assert.equal(noSpace.items[1].rawVariety, "Vikram 77");
 
-  const mixed = parseSowingExcessRequest("21/12/26 15 नंबर 60,000, विक्रम 77 30000");
+  const mixed = parseSowingExcessRequest("excess 21/12/26 15 नंबर 60,000, विक्रम 77 30000");
   assert.equal(mixed.items[0].plants, 60000);
   assert.equal(mixed.items[1].rawVariety, "Vikram 77");
 
-  const single = parseSowingExcessRequest("21/12/26 15 number 60000");
+  const single = parseSowingExcessRequest("excess 21/12/26 15 number 60000");
   assert.equal(single.items.length, 1);
   assert.equal(single.items[0].rawVariety, "Pandurang");
   assert.equal(single.items[0].plants, 60000);
 
-  const w46 = parseSowingExcessRequest("23/12/26 W-46 15000");
+  const w46 = parseSowingExcessRequest("excess 23/12/26 W-46 15000");
   assert.equal(w46.sowDate, "2026-12-23");
   assert.equal(w46.items.length, 1);
   assert.equal(w46.items[0].rawVariety, "W-46");
@@ -75,6 +101,27 @@ test("English, mixed, and no-space variety names parse the same quantities", () 
   assert.equal(prefixed.items[0].plants, 15000);
   assert.equal(parseSowingExcessRequest("Excess: 23/12/26 W-46 15000").items[0].plants, 15000);
   assert.equal(parseSowingExcessRequest("एक्सेस 23/12/26 W-46 15000").items[0].rawVariety, "W-46");
+  assert.equal(parseSowingExcessRequest("excess sowing 23/12/26 W-46 15000").items[0].plants, 15000);
+});
+
+test("cancel sowing reads date and optional variety", () => {
+  assert.deepEqual(parseSowingExcessCancel("cancel sowin 12/12/26"), {
+    sowDate: "2026-12-12",
+    rawVariety: "",
+  });
+  assert.deepEqual(parseSowingExcessCancel("cancel sowing 23-12-2026 w46"), {
+    sowDate: "2026-12-23",
+    rawVariety: "w46",
+  });
+  assert.equal(looksLikeSowingExcessCancelMessage("cancel sowing 23/12/26 W-46"), true);
+  assert.equal(parseSowingExcessCancel("cancel D"), null);
+  assert.equal(parseSowingExcessCancel("23-12-2026 w46"), null);
+  assert.deepEqual(
+    parseSowingExcessCancel("23-12-2026 w46", {
+      quotedBody: "*आतापर्यंतच्या pending sowings*\n\n*२३/१२/२०२६*",
+    }),
+    { sowDate: "2026-12-23", rawVariety: "w46" }
+  );
 });
 
 test("papaya sowing slips with qty before Vikram 77 stay on the Enter-sow parser", async () => {
