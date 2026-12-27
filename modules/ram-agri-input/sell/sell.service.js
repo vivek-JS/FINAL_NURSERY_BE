@@ -1,7 +1,6 @@
 import mongoose from "mongoose";
 import RamAgriSellOrder from "./sellOrder.model.js";
 import RamAgriReservation from "./reservation.model.js";
-import RamAgriBatch from "../item/batch.model.js";
 import { nextDocumentNumber } from "../shared/ids.js";
 import { toDecimal128, decAdd, decMul, decToNumber, formatInr } from "../shared/money.js";
 import { itemHasPack, normalizePackToken } from "../shared/units.js";
@@ -10,6 +9,7 @@ import { RamAgriError } from "../shared/errors.js";
 import { searchParties, partyCanBuy } from "../party/party.service.js";
 import { findItemsByName, getCurrentPrice } from "../item/item.service.js";
 import RamAgriIdempotency from "../shared/idempotency.model.js";
+import { reserveFefo } from "../stock/stock.service.js";
 
 async function resolveParty(query) {
   const rows = await searchParties(query, { role: "BUYER" });
@@ -62,40 +62,11 @@ async function unbilledTotal(partyId) {
   return t;
 }
 
-/** Reserve FEFO S14 S19 */
-async function reserveStock(orderLines, orderId, session) {
-  const reservations = [];
-  for (const line of orderLines) {
-    let need = decToNumber(line.qty);
-    const batches = await RamAgriBatch.find({ itemId: line.itemId }).sort({ expiry: 1 }).session(session);
-    for (const b of batches) {
-      if (need <= 0) break;
-      const avail = decToNumber(b.availableQty);
-      if (avail <= 0) continue;
-      if (b.expiry && b.expiry < new Date()) continue;
-      const take = Math.min(need, avail);
-      const newAvail = toDecimal128(String(avail - take));
-      const updated = await RamAgriBatch.findOneAndUpdate(
-        { _id: b._id, availableQty: b.availableQty },
-        { $set: { availableQty: newAvail } },
-        { new: true, session }
-      );
-      if (!updated) throw new RamAgriError("S19", "Stock race — try again", 409);
-      need -= take;
-      reservations.push({
-        orderId,
-        lineRef: String(line._id),
-        itemId: line.itemId,
-        batchId: b._id,
-        qty: toDecimal128(String(take)),
-        status: "HELD",
-      });
-    }
-    if (need > 0) {
-      return { status: "S12", itemName: line.itemName, available: decToNumber(line.qty) - need };
-    }
-  }
-  if (reservations.length) await RamAgriReservation.insertMany(reservations, { session });
+/** Reserve FEFO S14 S19 — qty change only via stock.service */
+async function reserveStock(order, session) {
+  const stock = await reserveFefo(order.lines, order, session);
+  if (stock.status !== "ok") return stock;
+  if (stock.reservations?.length) await RamAgriReservation.insertMany(stock.reservations, { session });
   return { status: "ok" };
 }
 
@@ -160,7 +131,7 @@ export async function confirmSellOrder({ draft, user, idempotencyKey, source }) 
         { session }
       );
       order = created[0];
-      const stock = await reserveStock(order.lines, order._id, session);
+      const stock = await reserveStock(order, session);
       if (stock.status !== "ok") {
         throw new RamAgriError(stock.status, stock.itemName || "stock", 400);
       }

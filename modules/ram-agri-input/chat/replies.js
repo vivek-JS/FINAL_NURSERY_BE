@@ -15,12 +15,15 @@ const T = {
   not_allowed: "याची परवानगी नाही.",
   balance_na: "बाकी रक्कम अजून उपलब्ध नाही.",
   media_na: "Phase 1 मध्ये फक्त मजकूर/order नमुना.",
+  voice_fail: "आवाज समजला नाही. Purchase order मजकुरात पाठवा.",
   party_created: (code, status) => `पार्टी नोंदली. कोड: ${code}. स्थिती: ${status}.`,
-  fallback: `समजले नाही. या नमुन्यात पाठवा:
-SELL
-Party: <name or mobile>
-<item> - <qty> <unit>
-Payment: cash|udhari`,
+  fallback: `समजले नाही. Purchase साठी मजकूर किंवा आवाज चालेल:
+PURCHASE
+Merchant: <नाव>
+Invoice: <नंबर>
+Delivery: dd-mm-yyyy
+<item> - <qty> <unit> - <rate> - <expiry> - <batch optional>
+माल आल्यावर RECEIVE / माल आला + PO किंवा invoice. नंतर होय.`,
 };
 
 export const BUTTONS_CONFIRM = ["होय", "बदल", "रद्द"];

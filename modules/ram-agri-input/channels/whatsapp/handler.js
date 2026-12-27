@@ -1,5 +1,8 @@
 import { isRamAgriInputEnabled, isPhoneAllowedForRamAgri } from "../../shared/config.js";
 import { enqueueRamAgriInbound } from "./queue.js";
+import { buildSenderKey, loadSession } from "../../chat/session.js";
+import { transcribeVoice } from "../../llm/speech.js";
+import { sendWhatsAppText } from "../../../../services/whatsapp/transport.js";
 
 function phone10FromJid(from) {
   const digits = String(from || "").replace(/\D/g, "");
@@ -10,6 +13,26 @@ function messageId(msg) {
   return String(msg?.id?._serialized || msg?.id?.id || msg?.id || "").trim();
 }
 
+function isVoiceMessage(type) {
+  return ["ptt", "audio", "voice"].includes(String(type || "").toLowerCase());
+}
+
+function looksLikeRamAgri(text) {
+  const first = String(text || "")
+    .split(/\r?\n/)[0]
+    .trim()
+    .toLowerCase();
+  return /^(onboard|नोंदणी|sell|विक्री|purchase|खरेदी|po|receive|grn|help|मदत|होय|yes|रद्द|cancel|बदल|edit|stock|स्टॉक|balance|बाकी|माल)\b/i.test(
+    first
+  );
+}
+
+function looksLikePurchaseTalk(text) {
+  return /(purchase|खरेदी|invoice|इनव्हॉइस|merchant|supplier|पुरवठादार|delivery|डिलिव्हरी|expiry|एक्सपायरी|batch|बॅच|माल आला|goods received|grn)/i.test(
+    String(text || "")
+  );
+}
+
 /**
  * Baileys inbound adapter — returns immediately after enqueue.
  * @param {object} msg adapted inbound message
@@ -18,28 +41,51 @@ export async function handleRamAgriWhatsappInbound(msg) {
   if (!isRamAgriInputEnabled()) return { handled: false, reason: "disabled" };
   if (!msg || msg.fromMe || msg.isStatus) return { handled: false, reason: "ignored" };
 
-  const body = String(msg.body || "").trim();
-  const type = msg.type || "text";
-  if (!body && type === "text") return { handled: false, reason: "empty" };
-
   if (String(msg.chatJid || "").endsWith("@g.us")) return { handled: false, reason: "group" };
-
-  const first = body.split(/\r?\n/)[0].trim().toLowerCase();
-  const rai =
-    /^(onboard|नोंदणी|sell|विक्री|purchase|खरेदी|help|मदत|होय|yes|रद्द|cancel|stock|स्टॉक|balance|बाकी)\b/i.test(
-      first
-    );
-  if (!rai) return { handled: false, reason: "not_ram_agri" };
 
   const phone = phone10FromJid(msg.from);
   if (!isPhoneAllowedForRamAgri(phone)) return { handled: false, reason: "not_allowed" };
+
+  const type = msg.type || "text";
+  const voice = isVoiceMessage(type);
+  let body = String(msg.body || "").trim();
+  let transcript = "";
+
+  const session = phone ? await loadSession(buildSenderKey("whatsapp", phone)).catch(() => null) : null;
+
+  if (voice) {
+    try {
+      const media = typeof msg.downloadMedia === "function" ? await msg.downloadMedia() : null;
+      const stt = await transcribeVoice(media?.buffer);
+      if (stt.ok) {
+        transcript = stt.transcript;
+        body = transcript;
+      }
+    } catch {
+      transcript = "";
+    }
+    const acceptVoice = Boolean(session) || looksLikeRamAgri(body) || looksLikePurchaseTalk(body);
+    if (!acceptVoice) return { handled: false, reason: "not_ram_agri" };
+    if (!body) {
+      const jid = String(msg.chatJid || msg.from || "");
+      if (jid) {
+        await sendWhatsAppText(jid, "आवाज समजला नाही. Purchase order मजकुरात पाठवा.").catch(() => {});
+      }
+      return { handled: true, reason: "voice_failed" };
+    }
+  } else {
+    if (!body && (type === "text" || type === "chat")) return { handled: false, reason: "empty" };
+    const rai = looksLikeRamAgri(body) || Boolean(session);
+    if (!rai) return { handled: false, reason: "not_ram_agri" };
+  }
 
   const payload = {
     channel: "whatsapp",
     senderId: phone,
     externalId: messageId(msg),
-    type: type === "ptt" || type === "audio" ? "voice" : "text",
+    type: voice ? "voice" : "text",
     content: body,
+    transcript,
     replyToJid: String(msg.chatJid || msg.from || ""),
   };
 

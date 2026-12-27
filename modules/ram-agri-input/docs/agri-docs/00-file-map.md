@@ -35,7 +35,9 @@ Module root: [`modules/ram-agri-input/`](../../)
 | HTTP (items/parties/chat) | P1 | [`routes/index.js`](../../routes/index.js) |
 | Tests | P1 | [`tests/rule-parser.test.mjs`](../../tests/rule-parser.test.mjs) (strict `PURCHASE` block) |
 
-**Later:** PO send to supplier (P14), GRN / goods received, purchase **return** — new folder `purchase-return/` or extend `purchase/`.
+**Goods received:** `POST /purchase-orders/:id/receive` → `receivePurchaseOrderGoods` (stock + AP). PO save itself posts neither.
+
+**Later:** PO send to supplier (P14), purchase **return** — new folder `purchase-return/` or extend `purchase/`.
 
 ---
 
@@ -78,11 +80,12 @@ Module root: [`modules/ram-agri-input/`](../../)
 |------|-------|--------|
 | Batch read + admin set qty (P1) | P1 | [`item/batch.model.js`](../../item/batch.model.js), [`item/item.controller.js`](../../item/item.controller.js) `POST .../batches` |
 | Available qty / FEFO read | P1 | [`item/item.service.js`](../../item/item.service.js) |
-| Sell reservation (decrement batch) | P1 | [`sell/sell.service.js`](../../sell/sell.service.js) `reserveStock` |
+| Central stock writer | P2 | [`stock/stock.service.js`](../../stock/stock.service.js) `applyStockDelta` |
+| Sell reservation (decrement batch) | P1 | [`sell/sell.service.js`](../../sell/sell.service.js) `reserveStock` → `reserveFefo` |
 | Catalog + packs + aliases | P1 | [`item/item.model.js`](../../item/item.model.js) |
 | `STOCK` WhatsApp query | P1 | [`chat/core.js`](../../chat/core.js), [`chat/rule-parser.js`](../../chat/rule-parser.js) |
 
-**Later (central stock engine):** append-only movements — plan folder `inventory/` or `stock/` with single writer; **no** ad-hoc qty updates from sell/PO controllers except P1 admin batch API.
+**Writer:** only [`stock/stock.service.js`](../../stock/stock.service.js) may change `ram_agri_batches.availableQty`. Movements live in `ram_agri_stock_movements`.
 
 ---
 

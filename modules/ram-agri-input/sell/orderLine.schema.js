@@ -11,6 +11,8 @@ export const orderLineSchema = new mongoose.Schema(
     taxRate: { type: mongoose.Schema.Types.Decimal128 },
     amount: { type: mongoose.Schema.Types.Decimal128 },
     ratePending: { type: Boolean, default: false },
+    expiry: { type: Date },
+    batchNo: { type: String, default: "", trim: true },
     lineRef: { type: String, default: "" },
   },
   { _id: true }

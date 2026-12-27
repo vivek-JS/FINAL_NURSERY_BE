@@ -1,10 +1,10 @@
-import RamAgriItem from "./item.model.js";
 import RamAgriPriceList from "./priceList.model.js";
-import RamAgriBatch from "./batch.model.js";
 import { toDecimal128 } from "../shared/money.js";
 import { canApproveRamAgriParty, isRamAgriStaff } from "../shared/roles.js";
-import { getItemById, listItems, listPricesForItem, listBatchesForItem } from "./item.service.js";
+import { createItem, getItemById, listItems, listPricesForItem, listBatchesForItem } from "./item.service.js";
 import { toApiError } from "../shared/errors.js";
+import { setBatchAvailableQty } from "../stock/stock.service.js";
+import { idempotencyKeyFromRequest } from "../shared/idempotencyFromRequest.js";
 
 export async function listItemsHandler(req, res) {
   try {
@@ -32,43 +32,57 @@ export async function getItemHandler(req, res) {
 }
 
 export async function postBatchQty(req, res) {
-  if (!canApproveRamAgriParty(req.user)) {
-    return res.status(403).json({ success: false, message: "Not allowed" });
+  try {
+    if (!canApproveRamAgriParty(req.user)) {
+      return res.status(403).json({ success: false, message: "Not allowed" });
+    }
+    const { itemId, lotNo, expiry, availableQty } = req.body || {};
+    const result = await setBatchAvailableQty({
+      itemId,
+      lotNo,
+      expiry,
+      availableQty,
+      user: req.user,
+      idempotencyKey: idempotencyKeyFromRequest(req) || undefined,
+    });
+    return res.status(200).json({ success: true, data: result.batch || result.movement });
+  } catch (e) {
+    return res.status(e.status || 500).json(toApiError(e));
   }
-  const { itemId, lotNo, expiry, availableQty } = req.body || {};
-  const batch = await RamAgriBatch.findOneAndUpdate(
-    { itemId, lotNo },
-    {
-      $set: {
-        itemId,
-        lotNo,
-        expiry: expiry ? new Date(expiry) : undefined,
-        availableQty: toDecimal128(availableQty),
-      },
-    },
-    { upsert: true, new: true }
-  );
-  return res.status(200).json({ success: true, data: batch });
 }
 
 export async function postItem(req, res) {
-  if (!canApproveRamAgriParty(req.user)) {
-    return res.status(403).json({ success: false, message: "Not allowed" });
+  try {
+    if (!canApproveRamAgriParty(req.user)) {
+      return res.status(403).json({ success: false, message: "Not allowed" });
+    }
+    const data = await createItem(req.body || {});
+    return res.status(201).json({ success: true, data });
+  } catch (e) {
+    if (e?.code === 11000) {
+      return res.status(409).json({ success: false, message: "Item code already exists" });
+    }
+    return res.status(e.status || 500).json(toApiError(e));
   }
-  const item = await RamAgriItem.create(req.body);
-  return res.status(201).json({ success: true, data: item });
 }
 
 export async function postPrice(req, res) {
-  if (!canApproveRamAgriParty(req.user)) {
-    return res.status(403).json({ success: false, message: "Not allowed" });
+  try {
+    if (!canApproveRamAgriParty(req.user)) {
+      return res.status(403).json({ success: false, message: "Not allowed" });
+    }
+    const { itemId, pack, rate, channel } = req.body || {};
+    if (!itemId || !pack || !(Number(rate) > 0)) {
+      return res.status(400).json({ success: false, message: "itemId, pack and rate required" });
+    }
+    const row = await RamAgriPriceList.create({
+      itemId,
+      pack,
+      channel: channel || "DEFAULT",
+      rate: toDecimal128(rate),
+    });
+    return res.status(201).json({ success: true, data: row });
+  } catch (e) {
+    return res.status(e.status || 500).json(toApiError(e));
   }
-  const { itemId, pack, rate, channel } = req.body || {};
-  const row = await RamAgriPriceList.create({
-    itemId,
-    pack,
-    channel: channel || "DEFAULT",
-    rate: toDecimal128(rate),
-  });
-  return res.status(201).json({ success: true, data: row });
 }

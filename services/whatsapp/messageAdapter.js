@@ -163,7 +163,7 @@ export async function toInboundMessage(raw, { socket, sendText }) {
     },
     reply: (text) => sendOrThrow(sendText, chatJid, text, { quoted: raw }),
     downloadMedia: async () => {
-      if (type !== "imageMessage") return null;
+      if (type !== "imageMessage" && type !== "audioMessage") return null;
       const { downloadMediaMessage } = await import("baileys");
       const buffer = await downloadMediaMessage(
         raw,
@@ -175,9 +175,10 @@ export async function toInboundMessage(raw, { socket, sendText }) {
         }
       );
       if (!Buffer.isBuffer(buffer)) return null;
+      const audioMime = content?.audioMessage?.mimetype || "audio/ogg";
       return {
         buffer,
-        mimetype: content?.imageMessage?.mimetype || "image/jpeg",
+        mimetype: type === "audioMessage" ? audioMime : content?.imageMessage?.mimetype || "image/jpeg",
       };
     },
   };

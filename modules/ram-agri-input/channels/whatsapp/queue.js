@@ -19,7 +19,10 @@ export function getRamAgriInboundQueue() {
     queue.process(async (job) => {
       const result = await handleChatMessage(job.data);
       const { replyToJid, replyToPhone } = job.data;
-      const body = result?.reply;
+      let body = result?.reply;
+      if (body && job.data?.type === "voice" && job.data?.transcript) {
+        body = `आवाज: ${job.data.transcript}\n\n${body}`;
+      }
       if (body && replyToJid) {
         await sendWhatsAppText(replyToJid, body).catch((e) =>
           console.error("[ram-agri-input] reply failed:", e?.message)
@@ -36,7 +39,11 @@ export function getRamAgriInboundQueue() {
 export async function enqueueRamAgriInbound(payload) {
   const q = getRamAgriInboundQueue();
   if (!q) {
-    return handleChatMessage(payload);
+    const result = await handleChatMessage(payload);
+    if (result?.reply && payload?.type === "voice" && payload?.transcript) {
+      return { ...result, reply: `आवाज: ${payload.transcript}\n\n${result.reply}` };
+    }
+    return result;
   }
   return q.add(payload, { jobId: payload.externalId || undefined });
 }

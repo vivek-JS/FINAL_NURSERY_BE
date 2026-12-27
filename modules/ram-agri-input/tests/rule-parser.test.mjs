@@ -6,6 +6,7 @@ import {
   parseOnboardBlock,
   parseSellBlock,
   parsePurchaseBlock,
+  parseReceiveBlock,
   parseLineQtyEdit,
   isUnsupportedMediaType,
 } from "../chat/rule-parser.js";
@@ -33,11 +34,27 @@ Payment: udhari`);
   assert.equal(d.lines.length, 1);
 });
 
-test("parsePurchaseBlock rate optional", () => {
+test("parsePurchaseBlock invoice delivery rate expiry", () => {
   const d = parsePurchaseBlock(`PURCHASE
-Party: Sup
-DAP - 10 bag - 2450`);
+Merchant: Sup
+Invoice: INV-19
+Delivery: 28-12-2026
+DAP - 10 bag - 2450 - 31-12-2027`);
+  assert.equal(d.party, "Sup");
+  assert.equal(d.invoiceNo, "INV-19");
+  assert.equal(d.deliveryDate, "28-12-2026");
   assert.equal(d.lines[0].rate, "2450");
+  assert.equal(d.lines[0].expiry, "31-12-2027");
+  assert.equal(d.lines[0].batchNo, "");
+});
+
+test("parsePurchaseBlock optional batch number", () => {
+  const d = parsePurchaseBlock(`PURCHASE
+Merchant: Sup
+Invoice: INV-19
+Delivery: 28-12-2026
+DAP - 10 bag - 2450 - 31-12-2027 - LOT-77`);
+  assert.equal(d.lines[0].batchNo, "LOT-77");
 });
 
 test("C07 qty edit कर", () => {
@@ -49,6 +66,18 @@ test("C07 qty edit कर", () => {
 test("C11 unsupported media", () => {
   assert.equal(isUnsupportedMediaType("image"), true);
   assert.equal(isUnsupportedMediaType("text"), false);
+});
+
+test("detectCommand RECEIVE माल आला", () => {
+  assert.equal(detectCommand("RECEIVE").cmd, "RECEIVE");
+  assert.equal(detectCommand("माल आला PO-FY2526-000001").cmd, "RECEIVE");
+});
+
+test("parseReceiveBlock po and invoice", () => {
+  const a = parseReceiveBlock("RECEIVE\nPO: PO-FY2526-000001");
+  assert.equal(a.poNo, "PO-FY2526-000001");
+  const b = parseReceiveBlock("माल आला invoice INV-19");
+  assert.equal(b.invoiceNo, "INV-19");
 });
 
 test("parseOnboardBlock", () => {

@@ -20,7 +20,16 @@ import {
   listItemsHandler,
   getItemHandler,
 } from "../item/item.controller.js";
-import { postOpeningStockDryRun } from "../openingStock/openingStock.controller.js";
+import { postOpeningStockDryRun, postOpeningStockPost } from "../openingStock/openingStock.controller.js";
+import { listMovementsHandler, listStockHandler } from "../stock/stock.controller.js";
+import {
+  listPurchaseOrdersHandler,
+  getPurchaseOrderHandler,
+  postPurchasePreview,
+  postPurchaseOrder,
+  postReceivePurchaseOrder,
+  patchPurchaseOrder,
+} from "../purchase/purchase.controller.js";
 import { isRamAgriInputEnabled } from "../shared/config.js";
 
 const router = express.Router();
@@ -55,5 +64,16 @@ router.post("/price-lists", postPrice);
 router.post("/batches", postBatchQty);
 
 router.post("/opening-stock/dry-run", postOpeningStockDryRun);
+router.post("/opening-stock/post", postOpeningStockPost);
+
+router.get("/stock", listStockHandler);
+router.get("/stock/movements", listMovementsHandler);
+
+router.get("/purchase-orders", listPurchaseOrdersHandler);
+router.post("/purchase-orders/preview", postPurchasePreview);
+router.post("/purchase-orders", postPurchaseOrder);
+router.post("/purchase-orders/:id/receive", postReceivePurchaseOrder);
+router.patch("/purchase-orders/:id", patchPurchaseOrder);
+router.get("/purchase-orders/:id", getPurchaseOrderHandler);
 
 export default router;

@@ -1,7 +1,9 @@
+import mongoose from "mongoose";
 import RamAgriItem from "../item/item.model.js";
 import { toDecimal128, decToNumber, decCmp } from "../shared/money.js";
 import { canPostOpeningBalance } from "../shared/roles.js";
 import { RamAgriError } from "../shared/errors.js";
+import { applyStockDelta } from "../stock/stock.service.js";
 
 /**
  * @typedef {{ itemCode: string, lotNo: string, expiry: string, qty: string }} StockRow
@@ -84,13 +86,44 @@ export async function dryRunOpeningStock(rows, user) {
   return {
     ok: errors.length === 0,
     dryRun: true,
-    postAllowed: false,
-    message: "Phase 2 stock ledger required before post",
+    postAllowed: errors.length === 0 && validated.length > 0,
+    message: errors.length ? "Fix errors before post" : "Ready to post through central stock ledger",
     validatedCount: validated.length,
     errorCount: errors.length,
     errors,
     rows: validated,
   };
+}
+
+export async function postOpeningStock(rows, user) {
+  const dry = await dryRunOpeningStock(rows, user);
+  if (!dry.ok) throw new RamAgriError("O05", "Opening stock has validation errors", 400);
+  const session = await mongoose.startSession();
+  const posted = [];
+  try {
+    await session.withTransaction(async () => {
+      posted.length = 0;
+      for (const row of dry.rows) {
+        posted.push(
+          await applyStockDelta({
+            itemId: row.itemId,
+            lotNo: row.lotNo,
+            expiry: row.expiry,
+            qtyDelta: row.qty,
+            reason: "OPENING",
+            refType: "OpeningStock",
+            refNo: row.itemCode,
+            idempotencyKey: `OPENING:${row.itemId}:${row.lotNo}`,
+            user,
+            session,
+          })
+        );
+      }
+    });
+  } finally {
+    session.endSession();
+  }
+  return { ...dry, dryRun: false, postedCount: posted.length, posted };
 }
 
 function toDecimalStringSafe(q) {
