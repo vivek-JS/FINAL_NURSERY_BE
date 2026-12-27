@@ -1194,9 +1194,17 @@ const SHED_BATCH_QTY_RE = new RegExp(
 );
 const BATCH_QTY_TOKEN = `${NAMED_BATCH_TOKEN}|${MIX_BATCH_TOKEN}|${BARE_PREFIX_TOKEN}|(\\d{2,6})`;
 
+/** "SB_ellepot" and "SBellepot" are batch SB with the Ellepot stock label. */
+function splitBatchEllepotLabel(text) {
+  return String(text || "").replace(
+    /\b(RB|CB|SB|MB|VS)(?:[_\-\s]*)(ell+i?e?pot)\b/gi,
+    (_, prefix, label) => `${String(prefix).toUpperCase()} ${label}`
+  );
+}
+
 /** "1811गटुटू" — letters glued to the batch number are the stock label. */
 function splitGluedBatchLabel(text) {
-  return clean(text).replace(/(\d)(?=[A-Za-z\u0900-\u097F])/g, "$1 ");
+  return clean(splitBatchEllepotLabel(text)).replace(/(\d)(?=[A-Za-z\u0900-\u097F])/g, "$1 ");
 }
 
 /** Words between the batch and the plant count. A bare number stays a quantity, not a label. */
@@ -1542,7 +1550,7 @@ export function parseCrateFollowMessage(text) {
   // Keep newlines until after split — clean() would collapse multi-variety messages into one line.
   const asciiRaw = stripBatchQtyPeriods(
     joinThousandCommas(
-      String(devanagariToAsciiDigits(raw) || "")
+      splitBatchEllepotLabel(String(devanagariToAsciiDigits(raw) || ""))
         .replace(/[*_`~]/g, "")
         .trim()
     )

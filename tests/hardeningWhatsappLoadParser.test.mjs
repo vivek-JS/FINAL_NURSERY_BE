@@ -928,10 +928,17 @@ test("parseStockListQuery list stock प्रचंड", () => {
 });
 
 test("Pratapgad SB or CB ellepot keeps the shed label and the plant count", () => {
-  for (const text of ["प्रतापगड SB ellipot 8000", "प्रतापगड CB ellepot 15000", "प्रतापगड SB ellepot 15000"]) {
+  for (const text of [
+    "प्रतापगड SB ellipot 8000",
+    "प्रतापगड CB ellepot 15000",
+    "प्रतापगड SB ellepot 15000",
+    "प्रतापगड SB_ellepot 8000",
+    "प्रतापगड SB_ellipot 8000",
+    "प्रतापगड CB_ellepot 15000",
+  ]) {
     const line = parseCrateFollowMessage(text).lines[0];
     assert.equal(line.shed, "प्रतापगड", text);
-    assert.equal(line.batchNumber, text.includes(" CB ") ? "CB" : "SB", text);
+    assert.equal(line.batchNumber, /CB/i.test(text) ? "CB" : "SB", text);
     assert.equal(line.stockLabel, "ellepot", text);
     assert.equal(line.qty, text.includes("8000") ? 8000 : 15000, text);
   }
