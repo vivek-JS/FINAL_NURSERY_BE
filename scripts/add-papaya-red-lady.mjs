@@ -42,7 +42,7 @@ async function main() {
     plant.subtypes.push({
       name: NAME,
       description: taiwan.description || "",
-      rates: [],
+      rates: [19],
       monthlyRates: [],
       raisingRate: 0,
       isBillable: taiwan.isBillable !== false,
@@ -59,7 +59,7 @@ async function main() {
     subtype = plant.subtypes[plant.subtypes.length - 1];
     console.log("added subtype", String(subtype._id));
   } else {
-    subtype.rates = [];
+    subtype.rates = [19];
     subtype.monthlyRates = [];
     await plant.save();
     console.log("subtype already present", String(subtype._id));
