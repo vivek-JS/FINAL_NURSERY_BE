@@ -92,26 +92,44 @@ export function isPendingSowingFollowupQuote(quotedBody) {
   return PENDING_FOLLOWUP_RE.test(String(quotedBody || ""));
 }
 
+function quoteSowDate(quotedBody) {
+  if (!isPendingSowingFollowupQuote(quotedBody)) return null;
+  return parseSowDate(asciiText(quotedBody));
+}
+
 /**
  * Cancel a pending excess sowing.
  * "cancel sowing 12/12/26" / "cancel sowin 23-12-2026 w46"
  * A reply to the pending-sowings reminder may omit cancel: "23-12-2026 w46"
+ * A reply may also be just "cancel" or "cancel W-46".
  */
 export function parseSowingExcessCancel(text, { quotedBody = "" } = {}) {
   const raw = String(text || "").trim();
   if (!raw) return null;
   const ascii = asciiText(raw);
   const quotedPending = isPendingSowingFollowupQuote(quotedBody);
+  const quotedDate = quoteSowDate(quotedBody);
   const sowLead = ascii.match(CANCEL_SOW_LEAD_RE);
   const dateLead = !sowLead && ascii.match(CANCEL_DATE_LEAD_RE);
-  const lead = sowLead || dateLead;
-  if (!lead && !quotedPending) return null;
-  const rest = (lead ? ascii.slice(lead[0].length) : ascii).trim();
-  if (!rest) return sowLead ? { sowDate: null, rawVariety: "" } : null;
-  const sowDate = parseSowDate(rest);
-  if (!sowDate) return sowLead ? { sowDate: null, rawVariety: rest } : null;
-  if (dateLead && !sowDate) return null;
-  const rawVariety = rest.replace(DATE_STRIP_RE, " ").replace(/^[\s:\-–—]+/, "").trim();
+  if (!sowLead && !dateLead && !quotedPending) return null;
+
+  const rest = (sowLead || dateLead ? ascii.slice((sowLead || dateLead)[0].length) : ascii)
+    .replace(/^(?:sowing|sowin|sowings)\s+/i, "")
+    .trim();
+  const dateInText = rest ? parseSowDate(rest) : null;
+  const sowDate = dateInText || quotedDate || null;
+  let rawVariety = "";
+  if (dateInText) {
+    rawVariety = rest.replace(DATE_STRIP_RE, " ").replace(/^[\s:\-–—]+/, "").trim();
+  } else if (rest) {
+    rawVariety = rest.replace(/^[\s:\-–—]+/, "").trim();
+  }
+
+  if (!sowDate) {
+    if (sowLead || quotedPending) return { sowDate: null, rawVariety };
+    return null;
+  }
+  if (!sowLead && !dateLead && !dateInText) return null;
   return { sowDate, rawVariety };
 }
 

@@ -298,7 +298,8 @@ async function handleExcessCancel(msg, text) {
     return { handled: true, reason: "cancel_none", sowDate: parsed.sowDate };
   }
 
-  const lines = [`🛑 Cancelled excess sowing · ${parsed.sowDate}`];
+  const lines = [`✅ Excess sowing cancelled · ${parsed.sowDate}`];
+  let cancelledCount = 0;
   for (const row of matches) {
     const label = [row.plantName, row.subtypeName].filter(Boolean).join(" / ");
     try {
@@ -307,13 +308,18 @@ async function handleExcessCancel(msg, text) {
         lines.push(`❌ ${label}: ${cancelled.message}`);
         continue;
       }
+      cancelledCount += 1;
       lines.push(`✅ ${label}${row.requestNumber ? ` · ${row.requestNumber}` : ""}`);
     } catch (err) {
       lines.push(`❌ ${label}: ${err?.message || err}`);
     }
   }
+  if (cancelledCount) lines.push("", "This excess sowing is cancelled.");
+  console.log(
+    `[ExcessSowing] cancel date=${parsed.sowDate} variety=${parsed.rawVariety || "-"} cancelled=${cancelledCount}/${matches.length}`
+  );
   await replyChat(msg, lines.join("\n"));
-  return { handled: true, reason: "cancelled", sowDate: parsed.sowDate, count: matches.length };
+  return { handled: true, reason: "cancelled", sowDate: parsed.sowDate, count: cancelledCount };
 }
 
 /**

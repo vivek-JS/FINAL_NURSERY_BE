@@ -122,6 +122,16 @@ test("cancel sowing reads date and optional variety", () => {
     }),
     { sowDate: "2026-12-23", rawVariety: "w46" }
   );
+  const pendingQuote = "*आतापर्यंतच्या pending sowings*\n\n*२३/१२/२०२६*\n• पपई W-46";
+  assert.deepEqual(parseSowingExcessCancel("cancel", { quotedBody: pendingQuote }), {
+    sowDate: "2026-12-23",
+    rawVariety: "",
+  });
+  assert.deepEqual(parseSowingExcessCancel("cancel W-46", { quotedBody: pendingQuote }), {
+    sowDate: "2026-12-23",
+    rawVariety: "W-46",
+  });
+  assert.equal(parseSowingExcessCancel("ok", { quotedBody: pendingQuote }), null);
 });
 
 test("papaya sowing slips with qty before Vikram 77 stay on the Enter-sow parser", async () => {
