@@ -649,6 +649,9 @@ test("comma thousands in a sowing load stay one plant count", () => {
   assert.equal(two.lines.length, 2);
   assert.equal(two.lines[0].picks?.[0]?.qty, 1700);
   assert.equal(two.lines[1].picks?.[0]?.qty, 2000);
+  assert.equal(parseCrateFollowMessage("पुरंदर RB1811 10,572").lines[0].qty, 10572);
+  assert.equal(parseLoadEditReply("1,000 कमी").qty, 1000);
+  assert.equal(parseSowingPickReply("2-3,000", { maxIndex: 4 }).picks[0].qty, 3000);
 });
 
 test("pandurang Mj / MJ means Mini Jumbo sowing hint", () => {

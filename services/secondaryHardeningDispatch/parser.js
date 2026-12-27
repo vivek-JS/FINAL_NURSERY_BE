@@ -61,7 +61,9 @@ function toInt(s) {
 
 /** "12,000" and Indian "1,20,000" stay one plant count. Variety commas stay. */
 function joinThousandCommas(text) {
-  return String(text || "").replace(/\d{1,3}(?:,\d{2,3})+(?!\d)/g, (chunk) => chunk.replace(/,/g, ""));
+  return String(text || "")
+    .replace(/[，٬]/g, ",")
+    .replace(/\d{1,3}(?:,\d{2,3})+(?!\d)/g, (chunk) => chunk.replace(/,/g, ""));
 }
 
 function clean(s) {
@@ -571,7 +573,7 @@ export function parseHardeningWhatsappMessage(text) {
 
   const lines = [];
   for (const line of raw.split(/\r?\n/)) {
-    const cleaned = clean(devanagariToAsciiDigits(line));
+    const cleaned = clean(joinThousandCommas(devanagariToAsciiDigits(line)));
     if (!cleaned) continue;
     if (TID_LINE_RE.test(cleaned)) continue;
     if (
@@ -646,7 +648,7 @@ export function isSowingListPickReply(text) {
  * Pass maxIndex so a bare number past the list is an error, not a quantity.
  */
 export function parseSowingPickReply(text, options = {}) {
-  const ascii = clean(devanagariToAsciiDigits(text));
+  const ascii = clean(joinThousandCommas(devanagariToAsciiDigits(text)));
   if (!ascii) return null;
   if (/^(?:सर्व|all|fifo)\b/i.test(ascii)) return { mode: "all" };
   const maxIndex = Math.floor(Number(options.maxIndex) || 0);
@@ -1824,7 +1826,7 @@ export function parseStockListQuery(text) {
 }
 
 export function parseLoadEditReply(text) {
-  const ascii = clean(devanagariToAsciiDigits(text));
+  const ascii = clean(joinThousandCommas(devanagariToAsciiDigits(text)));
   if (!ascii) return null;
   if (CANCEL_RE.test(ascii)) return { action: "cancel" };
 
