@@ -66,6 +66,11 @@ function joinThousandCommas(text) {
     .replace(/\d{1,3}(?:,\d{2,3})+(?!\d)/g, (chunk) => chunk.replace(/,/g, ""));
 }
 
+/** "1601.  1128" and "12. 1968" are batch then qty. Dates like 20.12.2026 stay. */
+function stripBatchQtyPeriods(text) {
+  return String(text || "").replace(/(\d)\.[ \t]+(?=\d)/g, "$1 ");
+}
+
 function clean(s) {
   return String(s || "")
     .replace(/[*_`~]/g, "")
@@ -1535,10 +1540,12 @@ export function parseCrateFollowMessage(text) {
   if (looksLikePrimarySlip(raw)) return null;
   if (looksLikeSowingSlipMessage(raw) || looksLikeSowingExcessRequestMessage(raw)) return null;
   // Keep newlines until after split — clean() would collapse multi-variety messages into one line.
-  const asciiRaw = joinThousandCommas(
-    String(devanagariToAsciiDigits(raw) || "")
-      .replace(/[*_`~]/g, "")
-      .trim()
+  const asciiRaw = stripBatchQtyPeriods(
+    joinThousandCommas(
+      String(devanagariToAsciiDigits(raw) || "")
+        .replace(/[*_`~]/g, "")
+        .trim()
+    )
   );
   if (!asciiRaw) return null;
   const ascii = clean(asciiRaw);

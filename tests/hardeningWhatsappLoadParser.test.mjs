@@ -346,6 +346,28 @@ test("any stock label between the batch and the quantity still reads the shed lo
   assert.equal(parseCrateFollowMessage("सिंहगड 1811 1800").lines[0].stockLabel, "");
 });
 
+test("a period after the batch number still loads each shed line", () => {
+  const parsed = parseCrateFollowMessage(`तोरणागड 1601.  1128
+देवगिरी 1601.     1536
+राजगड 12.           1968
+देवगिरी 12.             868
+ Total.     =5500`);
+  assert.equal(parsed?.kind, "load");
+  assert.deepEqual(
+    parsed.lines.map((line) => [line.shed, line.batchNumber, line.qty]),
+    [
+      ["तोरणागड", "RB 1601", 1128],
+      ["देवगिरी", "RB 1601", 1536],
+      ["राजगड", "RB 12", 1968],
+      ["देवगिरी", "RB 12", 868],
+    ]
+  );
+  assert.equal(
+    parsed.lines.reduce((sum, line) => sum + line.qty, 0),
+    5500
+  );
+});
+
 test("mix batch word and a total line still read both sheds", () => {
   const parsed = parseCrateFollowMessage(`पुरंदर मिक्स batch   1656
 शिवनेरी 1811    2344
