@@ -218,7 +218,7 @@ async function claimDispatchWhatsAppSend(order, { shedTracked, loadedQty, allowM
 }
 
 /**
- * Farmer/dealer dispatch WhatsApp (WATI delivery_final_revamp; papaya uses driver_fianl).
+ * Farmer/dealer dispatch WhatsApp (WATI delivery_final_revamp_v2; papaya uses driver_final_v2).
  * Shed-loaded orders: send whenever vehicleLoadedQuantity differs from the qty in the last message
  * (first load, unload+reload to a new qty, office qty edit + refill). Not sent while unloaded.
  * Orders never loaded through the shed: send once (legacy office dispatch flow).

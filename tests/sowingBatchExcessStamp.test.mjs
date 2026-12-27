@@ -7,21 +7,39 @@ import {
   storedShownExcess,
 } from "../utility/sowingBatchExcessStamp.js";
 
-test("nursery supply excess is received minus booked, not the planned gap", () => {
+test("pending nursery sowing shows planned leftover while received is still 0", () => {
   const pending = excessFieldsForBatch(
     {
-      nurseryCode: "GH",
-      plantsSowed: 20040,
+      nurseryCode: "AN",
+      shedName: "Pending receive",
+      readyPlantsReceived: false,
+      plantsSowed: 7000,
       plantsReceived: 0,
-      orderCoveredPlants: 12000,
+      orderCoveredPlants: 0,
       noMortalityReserve: true,
     },
     0
   );
-  assert.equal(pending.shownExcess, 0);
+  assert.equal(pending.shownExcess, 7000);
+  const covered = excessFieldsForBatch(
+    {
+      nurseryCode: "AN",
+      readyPlantsReceived: false,
+      plantsSowed: 12000,
+      plantsReceived: 0,
+      orderCoveredPlants: 11300,
+      noMortalityReserve: true,
+    },
+    0
+  );
+  assert.equal(covered.shownExcess, 700);
+});
+
+test("received nursery supply excess is received minus booked, not the planned gap", () => {
   const short = excessFieldsForBatch(
     {
       nurseryCode: "GH",
+      readyPlantsReceived: true,
       plantsSowed: 20040,
       plantsReceived: 15000,
       orderCoveredPlants: 12000,
@@ -29,6 +47,18 @@ test("nursery supply excess is received minus booked, not the planned gap", () =
     0
   );
   assert.equal(short.shownExcess, 3000);
+  const shortOfCover = excessFieldsForBatch(
+    {
+      nurseryCode: "GH",
+      readyPlantsReceived: true,
+      plantsSowed: 20040,
+      plantsReceived: 8000,
+      orderCoveredPlants: 12000,
+      noMortalityReserve: true,
+    },
+    0
+  );
+  assert.equal(shortOfCover.shownExcess, 0);
 });
 
 test("noMortalityReserve does not add released mortality on top of sowed", () => {

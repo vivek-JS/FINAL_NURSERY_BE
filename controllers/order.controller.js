@@ -4321,7 +4321,7 @@ export const listOrderWhatsappOutboundController = catchAsync(async (req, res) =
 });
 
 /**
- * Send dispatch WhatsApp (WATI template delivery_final_revamp) to farmer after order is dispatched
+ * Send dispatch WhatsApp (WATI template delivery_final_revamp_v2) to farmer after order is dispatched
  */
 export const sendOrderDispatchWhatsAppController = catchAsync(async (req, res) => {
   const { orderId } = req.params;

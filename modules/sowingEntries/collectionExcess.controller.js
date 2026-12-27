@@ -37,6 +37,7 @@ const ENTRY_FIELDS = [
   "batchNumber",
   "nurseryCode",
   "plantsReceived",
+  "shedName",
 ].join(" ");
 
 function oid(value) {

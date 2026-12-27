@@ -66,6 +66,7 @@ test("nursery supply does not treat the unreceived plan as free excess", () => {
   const doc = {
     _id: "gh-pandurang",
     nurseryCode: "GH",
+    readyPlantsReceived: true,
     plantsSowed: 20040,
     plantsReceived: 8000,
     orderCoveredPlants: 12000,
@@ -73,6 +74,22 @@ test("nursery supply does not treat the unreceived plan as free excess", () => {
     plantReadyDate: "16-12-2026",
   };
   assert.equal(bookableExcess(doc), 0);
+});
+
+test("pending nursery receive stays bookable from the planned sowing", () => {
+  const doc = {
+    _id: "an-w46",
+    nurseryCode: "AN",
+    shedName: "Pending receive",
+    readyPlantsReceived: false,
+    plantsSowed: 7000,
+    plantsReceived: 0,
+    orderCoveredPlants: 0,
+    noMortalityReserve: true,
+    excessPlants: 0,
+    plantReadyDate: "30-12-2026",
+  };
+  assert.equal(bookableExcess(doc), 7000);
 });
 
 test("a stale excess stamp is ignored; sowing-entries excess is used", () => {

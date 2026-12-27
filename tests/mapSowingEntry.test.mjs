@@ -6,6 +6,7 @@ test("nursery ready plants list excess ignores plants still on the way", () => {
   const item = toSowingEntryListItem({
     subtypeName: "Pandurang",
     nurseryCode: "gh",
+    readyPlantsReceived: true,
     plantsSowed: 20040,
     plantsReceived: 8000,
     orderCoveredPlants: 12000,
@@ -15,6 +16,24 @@ test("nursery ready plants list excess ignores plants still on the way", () => {
   assert.equal(item.nurseryCode, "GH");
   assert.equal(item.excessPlants, 0);
   assert.equal(item.sowedQuantity, 20040);
+});
+
+test("pending nursery list excess uses the planned sowing, not received 0", () => {
+  const item = toSowingEntryListItem({
+    subtypeName: "W-46",
+    nurseryCode: "AN",
+    shedName: "Pending receive",
+    readyPlants: true,
+    readyPlantsReceived: false,
+    plantsSowed: 7000,
+    plantsReceived: 0,
+    orderCoveredPlants: 0,
+    noMortalityReserve: true,
+    excessPlants: 0,
+  });
+  assert.equal(item.excessPlants, 7000);
+  assert.equal(item.plantsReceived, 0);
+  assert.equal(item.readyPlantsPending, true);
 });
 
 test("june and जुने are the sowing name Old/June, and the date stays", () => {

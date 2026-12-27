@@ -16,7 +16,7 @@ const PLANTS = [
 ];
 
 const SELECT =
-  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName nurseryCode plantsSowed plantsReceived destroyedPlants dispatchedPlants orderCoveredPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality plantsMarkedSellable noMortalityReserve isIrrelevant";
+  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName nurseryCode plantsSowed plantsReceived destroyedPlants dispatchedPlants remainingPlants readyPlantsReceived orderCoveredPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality plantsMarkedSellable noMortalityReserve isIrrelevant";
 
 export function parseStockPlantQuery(text) {
   const raw = String(text || "")

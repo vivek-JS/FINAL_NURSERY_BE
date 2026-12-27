@@ -103,11 +103,13 @@ export function interpretWatiTemplateResponse(data, httpOk, httpStatus) {
     }
   }
 
-  if (data.validWhatsAppNumber === false) {
+  // WATI can return result:true and still set validWhatsAppNumber:false.
+  // That flag is not reliable: accepted templates have delivered with it set.
+  if (data.validWhatsAppNumber === false && data.result !== true) {
     return {
       ok: false,
       error: {
-        message: watiErrorMessage(data, "Not a valid WhatsApp number (WATI)"),
+        message: watiErrorMessage(data, "WATI did not accept this template send"),
       },
     };
   }
@@ -149,7 +151,7 @@ export async function sendWatiTemplateMessage(mobileNumber, templateName, parame
     const body = {
       template_name: templateName,
       broadcast_name: `Order_${Date.now()}`,
-      parameters: parameters,
+      parameters: watiTemplateParameters(parameters),
       channel_number: channelNumber,
       language: process.env.WATI_TEMPLATE_LANGUAGE || "mr",
     };
@@ -407,14 +409,13 @@ export async function sendOrderDispatchedWhatsAppDelivery1(farmer, details) {
     );
 
     if (isPapayaDispatch) {
-      // Papaya dispatch uses dedicated template requested by operations team.
-      // The message uses {{3}} for driver number.
+      // Papaya dispatch uses the driver-number template on the current WABA.
+      const papayaTemplate =
+        process.env.WATI_PAPAYA_DISPATCH_TEMPLATE || "driver_final_v2";
       const papayaParams = [
-        { name: "name", value: farmer.name || "Farmer" },
-        { name: "id", value: watiDisplayOrderId(details) },
-        { name: "driver_number", value: details.driverNumber || "N/A" },
+        { name: "driver_number", value: watiParamValue(details.driverNumber, "N/A") },
       ];
-      return await sendWatiTemplateMessage(farmer.mobileNumber, "driver_fianl", papayaParams);
+      return await sendWatiTemplateMessage(farmer.mobileNumber, papayaTemplate, papayaParams);
     }
 
     const parameters = [
@@ -435,7 +436,9 @@ export async function sendOrderDispatchedWhatsAppDelivery1(farmer, details) {
       );
     }
 
-    return await sendWatiTemplateMessage(farmer.mobileNumber, "delivery_final_revamp", parameters);
+    const dispatchTemplate =
+      process.env.WATI_DISPATCH_TEMPLATE || "delivery_final_revamp_v2";
+    return await sendWatiTemplateMessage(farmer.mobileNumber, dispatchTemplate, parameters);
   } catch (error) {
     console.error("❌ Error in sendOrderDispatchedWhatsAppDelivery1:", error);
     return { success: false, error: error.message };

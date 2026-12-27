@@ -48,7 +48,15 @@ export const regenerateLedgerDcHandler = catchAsync(async (req, res, next) => {
     const data = await regenerateOrCreateDeliveryChallanPdf(orderId, {
       generatedBy: req.user?._id || null,
     });
-    res.status(200).json(generateResponse("Success", data.message, data));
+    const { ensureOrderDispatchWhatsAppOnce } = await import(
+      "../services/orderDispatchWhatsApp.service.js"
+    );
+    const whatsappDispatch = await ensureOrderDispatchWhatsAppOnce(orderId, {
+      allowManualResend: false,
+    });
+    res.status(200).json(
+      generateResponse("Success", data.message, { ...data, whatsappDispatch })
+    );
   } catch (error) {
     return next(new AppError(error.message || "Failed to generate PDF", error.statusCode || 500));
   }

@@ -176,10 +176,19 @@ export function excessFieldsForBatch(batch, sowingBufferPct = 0, plantQtyByOrder
   }
   const sowed = intQty(batch.plantsSowed);
   const orders = displayOrderQty(batch, plantQtyByOrderId);
-  // Incoming nursery supply is bookable as plantsSowed, but leftover is only
-  // what has arrived and is not already booked. The unreceived gap is not excess.
+  // Incoming nursery supply: pending receive still books against the planned
+  // sowing, the same leftover as a normal ready-plants row. After the truck is
+  // closed, leftover is only what arrived and is not already booked.
   if (String(batch.nurseryCode || "").trim()) {
-    const signedExcess = intQty(batch.plantsReceived) - orders;
+    const pending =
+      batch.readyPlantsReceived === false || /^pending/i.test(String(batch.shedName || ""));
+    const signedExcess = pending
+      ? bedExcess({
+          expectedReady: sowed,
+          covered: orders,
+          ...dispatchTerms(batch),
+        })
+      : intQty(batch.plantsReceived) - orders;
     return {
       sowingBufferPct: 0,
       bufferPlants: 0,
