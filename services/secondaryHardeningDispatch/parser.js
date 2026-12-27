@@ -59,6 +59,11 @@ function toInt(s) {
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
+/** "12,000" and Indian "1,20,000" stay one plant count. Variety commas stay. */
+function joinThousandCommas(text) {
+  return String(text || "").replace(/\d{1,3}(?:,\d{2,3})+(?!\d)/g, (chunk) => chunk.replace(/,/g, ""));
+}
+
 function clean(s) {
   return String(s || "")
     .replace(/[*_`~]/g, "")
@@ -1528,9 +1533,11 @@ export function parseCrateFollowMessage(text) {
   if (looksLikePrimarySlip(raw)) return null;
   if (looksLikeSowingSlipMessage(raw) || looksLikeSowingExcessRequestMessage(raw)) return null;
   // Keep newlines until after split — clean() would collapse multi-variety messages into one line.
-  const asciiRaw = String(devanagariToAsciiDigits(raw) || "")
-    .replace(/[*_`~]/g, "")
-    .trim();
+  const asciiRaw = joinThousandCommas(
+    String(devanagariToAsciiDigits(raw) || "")
+      .replace(/[*_`~]/g, "")
+      .trim()
+  );
   if (!asciiRaw) return null;
   const ascii = clean(asciiRaw);
 

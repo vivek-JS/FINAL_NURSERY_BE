@@ -636,6 +636,21 @@ test("15 number Old RB and RB_old load the RB_old sowing, not a hardening batch"
   assert.equal(parseCrateFollowMessage("राजगड SB जुने 3800").lines[0].batchNumber, "SB Old");
 });
 
+test("comma thousands in a sowing load stay one plant count", () => {
+  const line = parseCrateFollowMessage("Simbha 4/12 12,000").lines[0];
+  assert.equal(line.variety, "Simbha");
+  assert.equal(line.batchNumber, "");
+  assert.equal(line.picks?.[0]?.kind, "date");
+  assert.equal(line.picks?.[0]?.dateIso, "2026-12-04");
+  assert.equal(line.picks?.[0]?.qty, 12000);
+  const plain = parseCrateFollowMessage("Simbha 4/12 12000").lines[0];
+  assert.equal(plain.picks?.[0]?.qty, 12000);
+  const two = parseCrateFollowMessage("Pandurang 1700, Simbha 2000");
+  assert.equal(two.lines.length, 2);
+  assert.equal(two.lines[0].picks?.[0]?.qty, 1700);
+  assert.equal(two.lines[1].picks?.[0]?.qty, 2000);
+});
+
 test("pandurang Mj / MJ means Mini Jumbo sowing hint", () => {
   for (const text of ["pandurang Mj 2300", "pandurang MJ 2300", "पांडुरंग mj 2300"]) {
     const line = parseCrateFollowMessage(text).lines[0];
