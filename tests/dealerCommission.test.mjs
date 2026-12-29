@@ -332,8 +332,11 @@ describe("dealerCommission", () => {
       ["DISPATCHED", 50],
     ]);
     assert.equal(rows[0].balanceAmount, 600);
+    assert.equal(rows[0].actualCommission, 0);
     assert.equal(rows[1].invoiceAmount, 1000);
+    assert.equal(rows[1].actualCommission, 50);
     assert.equal(totals.totalIncentive, 100);
+    assert.equal(totals.actualCommission, 50);
     assert.equal(totals.heldIncentive, 50);
     assert.equal(totals.payableIncentive, 50);
   });
