@@ -548,6 +548,8 @@ function orderRowCratePlants(od) {
  * dispatchQuantity was wrongly doubled to match a pack total.
  */
 function billedQtyFromOrderRow(od) {
+  // Office edited this line down to 0: nothing is left to load, so do not fall back to the original qty.
+  if (od?.lastOfficeEditedAt && od.dispatchQuantity != null && Number(od.dispatchQuantity) === 0) return 0;
   const dq = Math.max(0, Math.floor(Number(od?.dispatchQuantity) || 0));
   const orig = Math.max(0, Math.floor(Number(od?.originalDispatchQuantity) || 0));
   const fromCrates = orderRowCratePlants(od);
@@ -2994,7 +2996,7 @@ export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) 
     createdAt: { $gte: since },
     transportId: { $not: /^INSTANT[-_]/i },
   })
-    .select("transportId vehicleNumber transportStatus plantsDetails orderDispatchDetails createdAt")
+    .select("transportId vehicleNumber driverName transportStatus plantsDetails orderDispatchDetails createdAt")
     .lean();
 
   const hits = [];
@@ -3018,6 +3020,7 @@ export async function findDispatchesMatchingBatchQtyExact({ batchNumber, qty }) 
       hits.push({
         transportId: d.transportId,
         vehicleNumber: d.vehicleNumber || "",
+        driverName: d.driverName || "",
         dispatchId: String(d._id),
         plantRowIndex: row.plantRowIndex,
         plantName: row.plantName || "",
@@ -3065,7 +3068,7 @@ export async function findDispatchesMatchingPendingGap({
     createdAt: { $gte: since },
     transportId: { $not: /^INSTANT[-_]/i },
   })
-    .select("transportId vehicleNumber transportStatus plantsDetails orderDispatchDetails createdAt")
+    .select("transportId vehicleNumber driverName transportStatus plantsDetails orderDispatchDetails createdAt")
     .lean();
 
   const hits = [];
@@ -3091,6 +3094,7 @@ export async function findDispatchesMatchingPendingGap({
       hits.push({
         transportId: dispatchDoc.transportId,
         vehicleNumber: dispatchDoc.vehicleNumber || "",
+        driverName: dispatchDoc.driverName || "",
         dispatchId: String(dispatchDoc._id),
         plantRowIndex: row.plantRowIndex,
         plantName: row.plantName || "",
@@ -3184,7 +3188,7 @@ export async function findDispatchesMatchingVarietyQtyExact({
     createdAt: { $gte: since },
     transportId: { $not: /^INSTANT[-_]/i },
   })
-    .select("transportId vehicleNumber transportStatus plantsDetails orderDispatchDetails createdAt")
+    .select("transportId vehicleNumber driverName transportStatus plantsDetails orderDispatchDetails createdAt")
     .lean();
 
   const hits = [];
@@ -3224,6 +3228,7 @@ export async function findDispatchesMatchingVarietyQtyExact({
       hits.push({
         transportId: d.transportId,
         vehicleNumber: d.vehicleNumber || "",
+        driverName: d.driverName || "",
         dispatchId: String(d._id),
         plantRowIndex: row.plantRowIndex,
         plantName: row.plantName || "",
@@ -3318,8 +3323,11 @@ export function formatDispatchQtyPickList(title, shed, qty, hits) {
     const ord = h.publicOrderCode ? ` #${h.publicOrderCode}` : "";
     const vehicle = String(h.vehicleNumber || "").trim();
     const vehicleBit = vehicle ? ` *${vehicle}*` : "";
+    // Saved as "Kiran Barela (7558391080)" — the list only needs the name.
+    const driver = String(h.driverName || "").replace(/\s*\(\+?[\d\s-]+\)\s*$/, "").trim();
+    const driverBit = driver ? ` · ${driver}` : "";
     lines.push(
-      `${i + 1}) TID ${h.transportId}${ord}${vehicleBit} — ${crop || "Order"} — बाकी *${fmt(h.remaining)}*`
+      `${i + 1}) TID ${h.transportId}${ord}${vehicleBit}${driverBit} — ${crop || "Order"} — बाकी *${fmt(h.remaining)}*`
     );
   });
   lines.push("");

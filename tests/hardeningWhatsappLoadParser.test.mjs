@@ -578,6 +578,7 @@ test("bare SB on a shed line stays the prefix for a batch pick list", async () =
     {
       transportId: "1536",
       vehicleNumber: "MH12AB1234",
+      driverName: "Kiran Barela (7558391080)",
       plantName: "Papaya",
       subtypeName: "Pandurang",
       remaining: 4300,
@@ -587,13 +588,24 @@ test("bare SB on a shed line stays the prefix for a batch pick list", async () =
   const vehicleAsk = apply.formatDispatchQtyPickList("Pandurang", "", 4300, vehicles);
   assert.match(vehicleAsk, /Pandurang — \*4,300\*/);
   assert.match(vehicleAsk, /कोणती गाडी\?/);
-  assert.match(vehicleAsk, /1\) TID 1536 \*MH12AB1234\*/);
+  assert.match(vehicleAsk, /1\) TID 1536 \*MH12AB1234\* · Kiran Barela — Papaya/);
   assert.match(vehicleAsk, /2\) TID 1540 —/);
   assert.match(vehicleAsk, /1 किंवा TID 1536/);
   assert.equal(apply.resolveDispatchQtyPick("1", vehicles)?.transportId, "1536");
   assert.equal(apply.resolveDispatchQtyPick("1540", vehicles)?.transportId, "1540");
   assert.equal(apply.resolveDispatchQtyPick("TID 1536", vehicles)?.transportId, "1536");
   assert.equal(apply.resolveDispatchQtyPick("nope", vehicles), null);
+});
+
+test("an order line the office cut to 0 leaves nothing to load", async () => {
+  const { billedQtyFromOrderRow } = await import("../services/secondaryHardeningDispatch/logic.js");
+  const line = { dispatchQuantity: 0, originalDispatchQuantity: 2800, crates: [] };
+  assert.equal(billedQtyFromOrderRow({ ...line, lastOfficeEditedAt: "2026-12-29T08:37:36.198Z" }), 0);
+  assert.equal(billedQtyFromOrderRow(line), 2800);
+  assert.equal(
+    billedQtyFromOrderRow({ dispatchQuantity: 2500, originalDispatchQuantity: 2800, lastOfficeEditedAt: "2026-12-29T08:37:36.198Z" }),
+    2500
+  );
 });
 
 test("RB मिक्स is the shed batch RB Mix, with the plants in front", () => {
