@@ -44,6 +44,13 @@ export const ACTUAL_COMMISSION_STATUSES = new Set([
   "PARTIALLY_COMPLETED",
 ]);
 
+/** Commission sheet counts plants once the order is dispatched or completed. */
+export const COMMISSION_SHEET_STATUSES = new Set([
+  "DISPATCHED",
+  "COMPLETED",
+  "PARTIALLY_COMPLETED",
+]);
+
 /** @deprecated alias — same as ACTUAL_COMMISSION_STATUSES */
 export const COMMISSION_REVENUE_STATUSES = ACTUAL_COMMISSION_STATUSES;
 
@@ -727,7 +734,7 @@ export async function computeUnsettledCommission(dealerId, options = {}) {
 
 /**
  * Rows + totals for the printable dealer commission sheet.
- * Delivered orders only. Incentive on an order with farmer balance is held back.
+ * Dispatched and completed orders. Incentive on an order with farmer balance is held back.
  */
 export function buildCommissionSheet(
   orders,
@@ -738,7 +745,7 @@ export function buildCommissionSheet(
   const rows = [];
 
   for (const order of orders) {
-    if (!ACTUAL_COMMISSION_STATUSES.has(order.orderStatus)) continue;
+    if (!COMMISSION_SHEET_STATUSES.has(order.orderStatus)) continue;
     const date = getCommissionDate(order);
     if ((from || to) && !date) continue;
     if (from && date < from) continue;
@@ -747,7 +754,21 @@ export function buildCommissionSheet(
     const m = computeOrderCommissionMetrics(order, ratesMap, plantNames, subtypeNames, {
       villageDisplayMap,
     });
-    if (m.netDeliveredQuantity <= 0) continue;
+    const quantity =
+      m.netDeliveredQuantity > 0
+        ? m.netDeliveredQuantity
+        : order.orderStatus === "DISPATCHED"
+          ? m.billedNetPlants
+          : 0;
+    if (quantity <= 0) continue;
+    const invoiceAmount = roundMoney(quantity * Number(order.rate || 0));
+    const paidAmount = roundMoney(m.paymentCollected);
+    const balanceAmount = roundMoney(Math.max(0, invoiceAmount - paidAmount));
+    const incentive = roundMoney(quantity * m.ratePerPlant);
+    const isPaymentComplete =
+      balanceAmount <= 0 ||
+      order.orderPaymentStatus === "COMPLETED" ||
+      order.paymentCompleted === true;
 
     const dcNumber =
       String(order.officialDeliveryChallanNumber || "").trim() ||
@@ -782,10 +803,10 @@ export function buildCommissionSheet(
       bookedQuantity: m.booked,
       returnedPlants: Number(order.returnedPlants || 0),
       damagedPlants: Number(order.damagedPlants || 0),
-      quantity: m.netDeliveredQuantity,
+      quantity,
       rate: Number(order.rate || 0),
-      invoiceAmount: roundMoney(m.recognizedRevenue),
-      paidAmount: roundMoney(m.paymentCollected),
+      invoiceAmount,
+      paidAmount,
       payments: (order.payment || [])
         .filter((p) => p?.paymentStatus === "COLLECTED")
         .map((p) => ({
@@ -796,10 +817,10 @@ export function buildCommissionSheet(
           date: p.paymentDate || null,
         }))
         .sort((a, b) => new Date(a.date || 0) - new Date(b.date || 0)),
-      balanceAmount: roundMoney(m.paymentDue),
+      balanceAmount,
       commissionRate: m.ratePerPlant,
-      incentive: m.commissionAmount,
-      isPaymentComplete: m.isPaymentComplete,
+      incentive,
+      isPaymentComplete,
     });
   }
 

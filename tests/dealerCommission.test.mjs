@@ -302,7 +302,7 @@ describe("dealerCommission", () => {
     assert.deepEqual(oct.rows.map((r) => r.incentive), [50]);
   });
 
-  it("sheet holds incentive until the farmer has paid, and skips undelivered orders", () => {
+  it("sheet holds incentive until the farmer has paid, and counts dispatched orders", () => {
     const { rows, totals } = buildCommissionSheet(
       [
         baseOrder({
@@ -312,17 +312,30 @@ describe("dealerCommission", () => {
           paymentCompleted: false,
         }),
         baseOrder({
+          orderId: 2,
           orderStatus: "DISPATCHED",
-          dispatchHistory: dispatchedOn("2026-10-10T06:00:00Z", 100),
+          dispatchHistory: dispatchedOn("2026-10-11T06:00:00Z", 100),
+          payment: [{ paymentStatus: "COLLECTED", paidAmount: 1000 }],
+          orderPaymentStatus: "COMPLETED",
+          paymentCompleted: true,
+        }),
+        baseOrder({
+          orderId: 3,
+          orderStatus: "ACCEPTED",
         }),
       ],
       sheetLookups
     );
-    assert.equal(rows.length, 1);
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows.map((r) => [r.status, r.incentive]), [
+      ["COMPLETED", 50],
+      ["DISPATCHED", 50],
+    ]);
     assert.equal(rows[0].balanceAmount, 600);
-    assert.equal(totals.totalIncentive, 50);
+    assert.equal(rows[1].invoiceAmount, 1000);
+    assert.equal(totals.totalIncentive, 100);
     assert.equal(totals.heldIncentive, 50);
-    assert.equal(totals.payableIncentive, 0);
+    assert.equal(totals.payableIncentive, 50);
   });
 
   it("isDealerUser detects dealer by jobTitle or role", () => {
