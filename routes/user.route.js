@@ -40,6 +40,7 @@ import {
   postCreditDealerWallet,
 } from "../controllers/walletController.js";
 import { getDealerPlantLedger } from "../controllers/dealerPlantInventoryLedger.controller.js";
+import { getDealerList } from "../controllers/dealerList.controller.js";
 import catchAsync from "../utility/catchAsync.js";
 import { savePushToken } from "../controllers/notification.controller.js";
 import multer from "multer";
@@ -113,6 +114,7 @@ router
   .get("/salespeople", getSalespeople)
   .get("/analytics/sales", getSalesAnalytics)
   .get("/dealers", getAllDealersWithWalletInfo)
+  .get("/dealers/list", authenticateToken, getDealerList)
   .get("/dealers/stats", getDealerWalletStats)
   .get("/dealers/stats/:dealerId", getDealerWalletStats)
   .get("/dealers/transactions/:dealerId", getDealerWalletTransactions)

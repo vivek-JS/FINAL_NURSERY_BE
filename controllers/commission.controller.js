@@ -11,6 +11,7 @@ import {
   buildDealerCommissionAnalysis,
   buildCommissionImpactOrders,
   computeUnsettledCommission,
+  fetchDealerCommissionSheet,
   summarizeCommissionImpactOrders,
   syncCommissionRatesFromPlants,
   bulkDefaultCommissionRates,
@@ -126,6 +127,34 @@ export const getDealerCommissionAnalysis = catchAsync(async (req, res) => {
 
   return res.status(200).json(
     generateResponse("success", "Dealer commission analysis fetched", payload, null)
+  );
+});
+
+export const getDealerCommissionSheet = catchAsync(async (req, res) => {
+  const { dealerId } = req.params;
+  const check = await ensureDealer(dealerId);
+  if (check.error) {
+    return res.status(check.error === "Invalid dealer id" ? 400 : 404).json(
+      generateResponse("error", check.error, null, null)
+    );
+  }
+
+  const { startDate, endDate } = req.query;
+  const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+  if ((startDate && !isYmd(startDate)) || (endDate && !isYmd(endDate))) {
+    return res.status(400).json(
+      generateResponse("error", "Dates must be YYYY-MM-DD", null, null)
+    );
+  }
+
+  const sheet = await fetchDealerCommissionSheet(dealerId, { startDate, endDate });
+  return res.status(200).json(
+    generateResponse(
+      "success",
+      "Dealer commission sheet fetched",
+      { ...sheet, dealerName: check.dealer.name },
+      null
+    )
   );
 });
 

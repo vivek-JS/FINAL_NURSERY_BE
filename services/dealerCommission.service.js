@@ -203,6 +203,49 @@ export function getCommissionRateForOrder(order, ratesMap) {
   return ratesMap.get(`${plantId}_${subtypeId}`) ?? DEFAULT_COMMISSION_RATE;
 }
 
+/**
+ * Fixed crop rates agreed with dealers, by dispatch date (IST).
+ * They win over the rate locked on the order and over the rates page.
+ */
+export const DEALER_CROP_RATE_RULES = [
+  { crop: "Banana", match: /banana|केळी/i, ratePerPlant: 0.5, from: "2026-10-01" },
+  { crop: "Watermelon", match: /water\s*melon|टरबूज|कलिंगड/i, ratePerPlant: 0.1, from: "2026-10-01" },
+];
+
+function istDayStart(ymd) {
+  const d = new Date(`${String(ymd || "").slice(0, 10)}T00:00:00.000+05:30`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function istDayEnd(ymd) {
+  const start = istDayStart(ymd);
+  return start ? new Date(start.getTime() + 24 * 60 * 60 * 1000 - 1) : null;
+}
+
+function roundMoney(value) {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+/** Date shown on the commission sheet: last dispatch, else delivery, else booking. */
+export function getCommissionDate(order) {
+  const legs = (order?.dispatchHistory || [])
+    .map((h) => (h?.date ? new Date(h.date).getTime() : NaN))
+    .filter(Number.isFinite);
+  if (legs.length) return new Date(Math.max(...legs));
+  const raw = order?.deliveryDate || order?.orderBookingDate || order?.createdAt;
+  const d = raw ? new Date(raw) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+}
+
+export function getCropRuleRate(order, plantName) {
+  const date = getCommissionDate(order);
+  if (!date || !plantName) return null;
+  const rule = DEALER_CROP_RATE_RULES.find(
+    (r) => r.match.test(String(plantName)) && date >= istDayStart(r.from)
+  );
+  return rule ? rule.ratePerPlant : null;
+}
+
 /** Split order actual commission into earned (paid) vs at-risk (dispatched, payment pending). */
 export function splitCommissionAmount(actualCommission) {
   const n = Number(actualCommission || 0);
@@ -228,7 +271,9 @@ export function computeOrderCommissionMetrics(
   const plantId = order.plantName?.toString?.() ?? String(order.plantName || "");
   const subtypeId =
     order.plantSubtype?.toString?.() ?? String(order.plantSubtype || "");
-  const rate = getCommissionRateForOrder(order, ratesMap);
+  const rate =
+    getCropRuleRate(order, plantNames.get(plantId)) ??
+    getCommissionRateForOrder(order, ratesMap);
   const totalPlants = getOrderTotalPlants(order);
   const deliveredQuantity = getDeliveredQuantity(order);
   const netDeliveredQuantity = getNetDeliveredQuantity(order);
@@ -244,14 +289,14 @@ export function computeOrderCommissionMetrics(
   const orderTotalValue = isCompletedForCommission ? recognizedRevenue : bookedOrderValue;
 
   // Commission = locked rate per plant × net delivered quantity (not booked qty).
-  const commissionAmount = netDeliveredQuantity * rate;
+  const commissionAmount = roundMoney(netDeliveredQuantity * rate);
 
   const billedNetPlants = getBilledNetPlants(order);
 
   let expected = 0;
   const booked = totalPlants;
   if (orderQualifiesForExpectedCommission(order)) {
-    expected = billedNetPlants * rate;
+    expected = roundMoney(billedNetPlants * rate);
   }
 
   let actual = 0;
@@ -466,7 +511,7 @@ export async function fetchDealerOrders(dealerId, { startDate, endDate } = {}) {
 
   return Order.find(query)
     .select(
-      "orderId orderStatus orderPaymentStatus paymentCompleted numberOfPlants additionalPlants remainingPlants returnedPlants damagedPlants plantName plantSubtype commissionRatePerPlant rate payment dispatchHistory orderFor farmer createdAt orderBookingDate"
+      "orderId orderStatus orderPaymentStatus paymentCompleted numberOfPlants additionalPlants remainingPlants returnedPlants damagedPlants plantName plantSubtype commissionRatePerPlant rate payment dispatchHistory orderFor farmer createdAt orderBookingDate deliveryDate"
     )
     .populate("farmer", "name village")
     .sort({ createdAt: -1 })
@@ -672,11 +717,109 @@ export async function computeUnsettledCommission(dealerId, options = {}) {
       ? await sumSettlementsForDealer(dealerId, { startDate, endDate })
       : await sumSettlementsForDealer(dealerId, {});
 
-  const unsettled = analysis.summary.actualCommission - alreadySettled;
+  const unsettled = roundMoney(analysis.summary.actualCommission - alreadySettled);
   return {
     ...analysis,
     alreadySettled,
     unsettled,
+  };
+}
+
+/**
+ * Rows + totals for the printable dealer commission sheet.
+ * Delivered orders only. Incentive on an order with farmer balance is held back.
+ */
+export function buildCommissionSheet(
+  orders,
+  { ratesMap, plantNames, subtypeNames, villageDisplayMap = null, startDate, endDate }
+) {
+  const from = startDate ? istDayStart(startDate) : null;
+  const to = endDate ? istDayEnd(endDate) : null;
+  const rows = [];
+
+  for (const order of orders) {
+    if (!ACTUAL_COMMISSION_STATUSES.has(order.orderStatus)) continue;
+    const date = getCommissionDate(order);
+    if ((from || to) && !date) continue;
+    if (from && date < from) continue;
+    if (to && date > to) continue;
+
+    const m = computeOrderCommissionMetrics(order, ratesMap, plantNames, subtypeNames, {
+      villageDisplayMap,
+    });
+    if (m.netDeliveredQuantity <= 0) continue;
+
+    rows.push({
+      orderId: m.orderId,
+      orderMongoId: m.orderMongoId,
+      date,
+      farmerName: m.farmerName,
+      village: m.village,
+      plantName: m.plantName,
+      variety: m.subtypeName,
+      quantity: m.netDeliveredQuantity,
+      rate: Number(order.rate || 0),
+      invoiceAmount: roundMoney(m.recognizedRevenue),
+      paidAmount: roundMoney(m.paymentCollected),
+      payments: (order.payment || [])
+        .filter((p) => p?.paymentStatus === "COLLECTED")
+        .map((p) => ({
+          amount: Number(p.paidAmount || 0),
+          mode: p.isDiscount
+            ? "Discount"
+            : p.modeOfPayment || (p.isWalletPayment ? "Wallet" : ""),
+          date: p.paymentDate || null,
+        }))
+        .sort((a, b) => new Date(a.date || 0) - new Date(b.date || 0)),
+      balanceAmount: roundMoney(m.paymentDue),
+      commissionRate: m.ratePerPlant,
+      incentive: m.commissionAmount,
+      isPaymentComplete: m.isPaymentComplete,
+    });
+  }
+
+  rows.sort((a, b) => (a.date?.getTime() || 0) - (b.date?.getTime() || 0));
+
+  const sum = (list, key) => roundMoney(list.reduce((s, r) => s + Number(r[key] || 0), 0));
+  const totalIncentive = sum(rows, "incentive");
+  const heldIncentive = sum(rows.filter((r) => !r.isPaymentComplete), "incentive");
+  return {
+    rows,
+    totals: {
+      orders: rows.length,
+      quantity: sum(rows, "quantity"),
+      invoiceAmount: sum(rows, "invoiceAmount"),
+      paidAmount: sum(rows, "paidAmount"),
+      balanceAmount: sum(rows, "balanceAmount"),
+      totalIncentive,
+      heldIncentive,
+      payableIncentive: roundMoney(totalIncentive - heldIncentive),
+    },
+  };
+}
+
+export async function fetchDealerCommissionSheet(dealerId, { startDate, endDate } = {}) {
+  // Dates filter on dispatch day, not booking day, so load all of the dealer's orders.
+  const [orders, ratesMap, plants, villageDisplayMap, alreadySettled] = await Promise.all([
+    fetchDealerOrders(dealerId),
+    loadCommissionRatesMap(),
+    PlantCms.find({}).select("name subtypes").lean(),
+    loadVillageDisplayMap(),
+    sumSettlementsForDealer(dealerId, {}),
+  ]);
+  const { plantNames, subtypeNames } = buildPlantSubtypeMaps(plants);
+  return {
+    dealerId,
+    period: { startDate: startDate || null, endDate: endDate || null },
+    alreadySettled,
+    ...buildCommissionSheet(orders, {
+      ratesMap,
+      plantNames,
+      subtypeNames,
+      villageDisplayMap,
+      startDate,
+      endDate,
+    }),
   };
 }
 

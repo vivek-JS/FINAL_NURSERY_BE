@@ -10,6 +10,7 @@ import {
   postSyncCommissionRates,
   postBulkDefaultCommissionRates,
   getDealerCommissionAnalysis,
+  getDealerCommissionSheet,
   getDealerNegativeCommissionOrders,
   getDealerCommissionSettlements,
   postSettleDealerCommission,
@@ -38,6 +39,7 @@ router.patch("/rates/:id", patchCommissionRate);
 router.post("/rates/sync-from-plants", postSyncCommissionRates);
 router.post("/rates/bulk-default", postBulkDefaultCommissionRates);
 
+router.get("/dealers/:dealerId/sheet", getDealerCommissionSheet);
 router.get("/dealers/:dealerId/settlements", getDealerCommissionSettlements);
 router.post("/dealers/:dealerId/settle", postSettleDealerCommission);
 
