@@ -511,7 +511,7 @@ export async function fetchDealerOrders(dealerId, { startDate, endDate } = {}) {
 
   return Order.find(query)
     .select(
-      "orderId orderStatus orderPaymentStatus paymentCompleted numberOfPlants additionalPlants remainingPlants returnedPlants damagedPlants plantName plantSubtype commissionRatePerPlant rate payment dispatchHistory orderFor farmer createdAt orderBookingDate deliveryDate deliveryChallanInvoiceNumber officialDeliveryChallanNumber officialNonBillableDeliveryChallanNumber deliveryChallanNumberHistory"
+      "orderId orderStatus orderPaymentStatus paymentCompleted numberOfPlants additionalPlants remainingPlants returnedPlants damagedPlants plantName plantSubtype commissionRatePerPlant rate payment dispatchHistory orderFor farmer createdAt orderBookingDate deliveryDate deliveryChallanInvoiceNumber officialDeliveryChallanNumber officialNonBillableDeliveryChallanNumber deliveryChallanNumberHistory deliveryChallanPdfUrl"
     )
     .populate("farmer", "name village mobileNumber")
     .sort({ createdAt: -1 })
@@ -769,6 +769,7 @@ export function buildCommissionSheet(
       orderId: m.orderId,
       orderMongoId: m.orderMongoId,
       dcNumber,
+      dcPdfUrl: String(order.deliveryChallanPdfUrl || "").trim(),
       status: m.status,
       expectedCommission: m.expectedCommission,
       actualCommission: m.actualCommission,
