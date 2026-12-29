@@ -277,6 +277,8 @@ describe("dealerCommission", () => {
     assert.equal(totals.totalIncentive, 2600);
     assert.equal(totals.payableIncentive, 2600);
     assert.equal(rows[1].dcNumber, "DC-2800");
+    assert.equal(rows[1].plantName, "Banana");
+    assert.equal(rows[1].status, "COMPLETED");
     assert.equal(rows[1].expectedCommission, 1400);
     assert.equal(rows[1].actualCommission, 1400);
     assert.equal(totals.expectedCommission, 2600);

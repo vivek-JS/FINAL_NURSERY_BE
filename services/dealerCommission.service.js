@@ -511,9 +511,9 @@ export async function fetchDealerOrders(dealerId, { startDate, endDate } = {}) {
 
   return Order.find(query)
     .select(
-      "orderId orderStatus orderPaymentStatus paymentCompleted numberOfPlants additionalPlants remainingPlants returnedPlants damagedPlants plantName plantSubtype commissionRatePerPlant rate payment dispatchHistory orderFor farmer createdAt orderBookingDate deliveryDate deliveryChallanInvoiceNumber officialDeliveryChallanNumber officialNonBillableDeliveryChallanNumber"
+      "orderId orderStatus orderPaymentStatus paymentCompleted numberOfPlants additionalPlants remainingPlants returnedPlants damagedPlants plantName plantSubtype commissionRatePerPlant rate payment dispatchHistory orderFor farmer createdAt orderBookingDate deliveryDate deliveryChallanInvoiceNumber officialDeliveryChallanNumber officialNonBillableDeliveryChallanNumber deliveryChallanNumberHistory"
     )
-    .populate("farmer", "name village")
+    .populate("farmer", "name village mobileNumber")
     .sort({ createdAt: -1 })
     .lean();
 }
@@ -754,6 +754,15 @@ export function buildCommissionSheet(
       String(order.officialNonBillableDeliveryChallanNumber || "").trim() ||
       String(order.deliveryChallanInvoiceNumber || "").trim() ||
       (order.dispatchHistory || []).map((h) => String(h?.invoiceNumber || "").trim()).find(Boolean) ||
+      (order.deliveryChallanNumberHistory || [])
+        .map((h) => String(h?.number || "").trim())
+        .filter(Boolean)
+        .at(-1) ||
+      "";
+
+    const farmerMobile =
+      (order.farmer && typeof order.farmer === "object" ? order.farmer.mobileNumber : "") ||
+      order.orderFor?.mobileNumber ||
       "";
 
     rows.push({
@@ -765,9 +774,13 @@ export function buildCommissionSheet(
       actualCommission: m.actualCommission,
       date,
       farmerName: m.farmerName,
+      farmerMobile: farmerMobile ? String(farmerMobile) : "",
       village: m.village,
       plantName: m.plantName,
       variety: m.subtypeName,
+      bookedQuantity: m.booked,
+      returnedPlants: Number(order.returnedPlants || 0),
+      damagedPlants: Number(order.damagedPlants || 0),
       quantity: m.netDeliveredQuantity,
       rate: Number(order.rate || 0),
       invoiceAmount: roundMoney(m.recognizedRevenue),
