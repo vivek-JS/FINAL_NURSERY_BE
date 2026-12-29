@@ -718,6 +718,14 @@ async function isHardeningGroupChat(msg) {
   }
 }
 
+/** AI trial reads only hardening groups and DMs from the hardening numbers. Unknown senders are left out. */
+export async function isHardeningAiTrialSource(msg) {
+  if (!isEnabled()) return false;
+  if (chatKeyOf(msg).endsWith("@g.us")) return isHardeningGroupChat(msg);
+  const phone = normalizePhoneForWhitelist(msg?.senderPhone);
+  return Boolean(phone) && hardeningWhitelist().has(phone);
+}
+
 /**
  * Main inbound entry — call from group + DM routers.
  */

@@ -12,6 +12,14 @@ const toCampaignAck = (status) => status - 1;
 const logError = (scope) => (err) =>
   console.error(`[WhatsApp] ${scope} handler error:`, err?.message || err);
 
+/** Log-only AI trial for messages no rule could read. It never replies, and routing does not wait for it. */
+function logUnreadForAiTrial(msg) {
+  if (process.env.WHATSAPP_HARDENING_AI_TRIAL !== "true") return;
+  void import("../secondaryHardeningDispatch/aiTrial.js")
+    .then(({ runHardeningAiTrial }) => runHardeningAiTrial(msg))
+    .catch(logError("Hardening AI trial"));
+}
+
 async function routeInbound(raw) {
   const msg = await toInboundMessage(raw, { socket: getActiveSocket(), sendText: sendWhatsAppText });
   if (String(msg.chatJid || "").endsWith("@g.us")) {
@@ -120,7 +128,8 @@ async function routeInbound(raw) {
       logError("Sowing excess request inbound")
     );
     if (excessRequest?.handled) return;
-    await handleSowingSlipInboundMessage(msg).catch(logError("Sowing slip inbound"));
+    const sowingSlip = await handleSowingSlipInboundMessage(msg).catch(logError("Sowing slip inbound"));
+    if (!sowingSlip?.handled) logUnreadForAiTrial(msg);
     return;
   }
 
@@ -194,7 +203,8 @@ async function routeInbound(raw) {
     }
   }
 
-  await handleWebJsInboundMessage(msg);
+  const order = await handleWebJsInboundMessage(msg);
+  if (!order?.handled) logUnreadForAiTrial(msg);
 }
 
 async function routeAck(messageId, status) {
