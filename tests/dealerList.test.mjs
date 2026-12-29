@@ -68,6 +68,15 @@ describe("dealerList", () => {
     assert.equal(row.varieties.length, 2);
   });
 
+  it("updated time is the later of the dealer record and the wallet", () => {
+    const row = buildDealerListRow(
+      { _id: "d1", name: "Sambha", updatedAt: "2026-03-28T03:47:51.502Z" },
+      { availableAmount: 0, updatedAt: "2026-12-20T04:35:45.997Z", entries: [] },
+      nameMaps
+    );
+    assert.equal(row.updatedAt, "2026-12-20T04:35:45.997Z");
+  });
+
   it("dealer without a wallet gets zero totals and no varieties", () => {
     const row = buildDealerListRow({ _id: "d2", name: "New Dealer" }, undefined, nameMaps);
     assert.deepEqual(row.varieties, []);

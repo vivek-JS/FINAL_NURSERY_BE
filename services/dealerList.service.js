@@ -47,6 +47,17 @@ export function groupWalletByVariety(entries, { plantNames, subtypeNames }) {
   );
 }
 
+function laterDate(...values) {
+  let latest = null;
+  for (const value of values) {
+    if (!value) continue;
+    const time = new Date(value).getTime();
+    if (!Number.isFinite(time)) continue;
+    if (latest == null || time > latest) latest = time;
+  }
+  return latest == null ? null : new Date(latest).toISOString();
+}
+
 export function buildDealerListRow(dealer, wallet, nameMaps) {
   const varieties = groupWalletByVariety(wallet?.entries, nameMaps);
   const sum = (key) => varieties.reduce((s, v) => s + v[key], 0);
@@ -64,6 +75,8 @@ export function buildDealerListRow(dealer, wallet, nameMaps) {
     totalQuantity: sum("quantity"),
     totalBooked: sum("booked"),
     totalRemaining: sum("remaining"),
+    // A wallet credit updates the wallet, not always the dealer record.
+    updatedAt: laterDate(dealer.updatedAt, wallet?.updatedAt),
     varieties,
   };
 }
@@ -71,21 +84,20 @@ export function buildDealerListRow(dealer, wallet, nameMaps) {
 /** Simple dealer list for /u/dealers: one row per dealer, quantity split by variety. */
 export async function fetchDealerList() {
   const dealers = await User.find({ jobTitle: "DEALER", isDisabled: false })
-    .select("_id name phoneNumber defaultState defaultDistrict defaultTaluka defaultVillage")
-    .sort({ name: 1 })
+    .select("_id name phoneNumber defaultState defaultDistrict defaultTaluka defaultVillage updatedAt")
     .lean();
   if (!dealers.length) return [];
 
   const [wallets, plants] = await Promise.all([
     DealerWallet.find({ dealer: { $in: dealers.map((d) => d._id) } })
-      .select("dealer availableAmount entries")
+      .select("dealer availableAmount entries updatedAt")
       .lean(),
     PlantCms.find({}).select("name subtypes.name").lean(),
   ]);
   const walletByDealer = new Map(wallets.map((w) => [idKey(w.dealer), w]));
   const nameMaps = buildNameMaps(plants);
 
-  return dealers.map((dealer) =>
-    buildDealerListRow(dealer, walletByDealer.get(idKey(dealer._id)), nameMaps)
-  );
+  return dealers
+    .map((dealer) => buildDealerListRow(dealer, walletByDealer.get(idKey(dealer._id)), nameMaps))
+    .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
 }
