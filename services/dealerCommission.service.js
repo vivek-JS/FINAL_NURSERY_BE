@@ -511,7 +511,7 @@ export async function fetchDealerOrders(dealerId, { startDate, endDate } = {}) {
 
   return Order.find(query)
     .select(
-      "orderId orderStatus orderPaymentStatus paymentCompleted numberOfPlants additionalPlants remainingPlants returnedPlants damagedPlants plantName plantSubtype commissionRatePerPlant rate payment dispatchHistory orderFor farmer createdAt orderBookingDate deliveryDate"
+      "orderId orderStatus orderPaymentStatus paymentCompleted numberOfPlants additionalPlants remainingPlants returnedPlants damagedPlants plantName plantSubtype commissionRatePerPlant rate payment dispatchHistory orderFor farmer createdAt orderBookingDate deliveryDate deliveryChallanInvoiceNumber officialDeliveryChallanNumber officialNonBillableDeliveryChallanNumber"
     )
     .populate("farmer", "name village")
     .sort({ createdAt: -1 })
@@ -749,9 +749,20 @@ export function buildCommissionSheet(
     });
     if (m.netDeliveredQuantity <= 0) continue;
 
+    const dcNumber =
+      String(order.officialDeliveryChallanNumber || "").trim() ||
+      String(order.officialNonBillableDeliveryChallanNumber || "").trim() ||
+      String(order.deliveryChallanInvoiceNumber || "").trim() ||
+      (order.dispatchHistory || []).map((h) => String(h?.invoiceNumber || "").trim()).find(Boolean) ||
+      "";
+
     rows.push({
       orderId: m.orderId,
       orderMongoId: m.orderMongoId,
+      dcNumber,
+      status: m.status,
+      expectedCommission: m.expectedCommission,
+      actualCommission: m.actualCommission,
       date,
       farmerName: m.farmerName,
       village: m.village,
@@ -792,6 +803,8 @@ export function buildCommissionSheet(
       paidAmount: sum(rows, "paidAmount"),
       balanceAmount: sum(rows, "balanceAmount"),
       totalIncentive,
+      expectedCommission: sum(rows, "expectedCommission"),
+      actualCommission: sum(rows, "actualCommission"),
       heldIncentive,
       payableIncentive: roundMoney(totalIncentive - heldIncentive),
     },

@@ -241,6 +241,7 @@ describe("dealerCommission", () => {
         baseOrder({
           numberOfPlants: 2800,
           commissionRatePerPlant: 1,
+          officialDeliveryChallanNumber: "DC-2800",
           dispatchHistory: dispatchedOn("2026-12-23T06:00:00Z", 2800),
           payment: [
             { paymentStatus: "COLLECTED", paidAmount: 22000, modeOfPayment: "1341", paymentDate: "2026-12-14" },
@@ -275,6 +276,11 @@ describe("dealerCommission", () => {
     assert.deepEqual(rows[1].payments.map((p) => p.amount), [6000, 22000]);
     assert.equal(totals.totalIncentive, 2600);
     assert.equal(totals.payableIncentive, 2600);
+    assert.equal(rows[1].dcNumber, "DC-2800");
+    assert.equal(rows[1].expectedCommission, 1400);
+    assert.equal(rows[1].actualCommission, 1400);
+    assert.equal(totals.expectedCommission, 2600);
+    assert.equal(totals.actualCommission, 2600);
   });
 
   it("sheet date and rate change at midnight IST on 1 Oct 2026", () => {
