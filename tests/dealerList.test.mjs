@@ -4,6 +4,7 @@ import {
   buildNameMaps,
   groupWalletByVariety,
   buildDealerListRow,
+  countDealerOrders,
 } from "../services/dealerList.service.js";
 
 const plants = [
@@ -36,6 +37,29 @@ describe("dealerList", () => {
         ["Watermelon", "Simbha", 10000, 0, 10000],
       ]
     );
+  });
+
+  it("does not invent a variety name when the subtype id was not loaded", () => {
+    const maps = buildNameMaps([{ _id: "p1", name: "Banana", subtypes: [{ name: "G9" }] }]);
+    const [row] = groupWalletByVariety(
+      [{ plantType: "p1", subType: "s1", quantity: 10, bookedQuantity: 0 }],
+      maps
+    );
+    assert.equal(row.variety, "Unknown variety");
+  });
+
+  it("counts an order once when the dealer is both dealer and salesperson", () => {
+    const counts = countDealerOrders(
+      [
+        { dealer: "d1", salesPerson: "d1", orderStatus: "COMPLETED" },
+        { dealer: "d1", salesPerson: "staff", orderStatus: "DISPATCHED" },
+        { dealer: "d1", salesPerson: "d1", orderStatus: "CANCELLED" },
+        { salesPerson: "d2", orderStatus: "PARTIALLY_COMPLETED" },
+      ],
+      ["d1", "d2"]
+    );
+    assert.deepEqual(counts.get("d1"), { totalOrders: 2, deliveredOrders: 1 });
+    assert.deepEqual(counts.get("d2"), { totalOrders: 1, deliveredOrders: 1 });
   });
 
   it("labels a variety missing from the catalogue instead of dropping its plants", () => {
