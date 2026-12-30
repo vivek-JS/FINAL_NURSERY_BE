@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   allocateVirtualCover,
   applyVirtualOut,
+  excessCardsAfterVirtualCover,
   excessDisplayCards,
   remainingCards,
 } from "../utility/virtualCover.js";
@@ -288,6 +289,30 @@ test("book cards use excess, so cover comes off and an own-bed out does not come
   assert.equal(cards[0].remaining, 114348);
   assert.equal(cards[1].key, "2026-12-17");
   assert.equal(cards[1].remaining, 91531);
+});
+
+test("virtual-cover book cards use post-cover virtualExcess, not raw bookable", () => {
+  const sowings = [
+    {
+      batchId: "b1",
+      requestNumber: "SR-1",
+      plantReadyDate: "2026-12-01",
+      bookableExcess: 100000,
+      plantsSowed: 100000,
+      orderCoveredPlants: 0,
+      sowingBufferPct: 0,
+    },
+  ];
+  const raw = excessDisplayCards(sowings, "2026-12-30", new Map(), { daysBefore: 3, daysAfter: 10 });
+  assert.equal(raw.find((card) => card.isReady)?.remaining, 100000);
+  const capped = excessCardsAfterVirtualCover(
+    sowings,
+    [{ batchId: "b1", requestNumber: "SR-1", virtualExcess: 0 }],
+    "2026-12-30",
+    new Map(),
+    { daysBefore: 3, daysAfter: 10 }
+  );
+  assert.equal(capped.find((card) => card.isReady)?.remaining ?? 0, 0);
 });
 
 test("book cards use sowing-entry bookableExcess when present", () => {
