@@ -147,6 +147,11 @@ async function routeInbound(raw) {
     import("../folioExpenseInbound.service.js"),
   ]);
 
+  // A bare "1" is also a hardening choice. An open commission list must see it first.
+  const { handleCommissionWhatsappInboundMessage } = await import("../whatsappCommissionInbound.service.js");
+  const commissionDm = await handleCommissionWhatsappInboundMessage(msg).catch(logError("Commission inbound"));
+  if (commissionDm?.handled) return;
+
   if (/^gh\b/i.test(String(msg.body || "").trim())) {
     console.log(`[WhatsApp inbound] dm gh len=${String(msg.body || "").trim().length}`);
   }
@@ -190,10 +195,6 @@ async function routeInbound(raw) {
   if (dailyStatsDm?.handled) return;
   const folio = await handleFolioExpenseInboundMessage(msg).catch(logError("Folio expense inbound"));
   if (folio?.handled) return;
-
-  const { handleCommissionWhatsappInboundMessage } = await import("../whatsappCommissionInbound.service.js");
-  const commission = await handleCommissionWhatsappInboundMessage(msg).catch(logError("Commission inbound"));
-  if (commission?.handled) return;
 
   try {
     const { handleHealthChallengeInbound } = await import(

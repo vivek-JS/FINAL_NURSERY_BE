@@ -157,13 +157,29 @@ export function formatCommissionDetail({
 }
 
 export function formatCommissionDealerList({ startDate, endDate, dealers }) {
-  const lines = [`Commission ${formatCommissionRange(startDate, endDate)}`, "----------"];
-  (dealers || []).forEach((dealer, index) => {
-    lines.push(`${index + 1}) ${dealer.name}`);
-    lines.push(`   Expected ${formatInr(dealer.expectedCommission)}  Actual ${formatInr(dealer.actualCommission)}`);
-  });
-  lines.push("----------", "Reply with the number or name");
-  return lines.join("\n");
+  return formatCommissionDealerListChunks({ startDate, endDate, dealers }).join("\n");
+}
+
+/** Keep each WhatsApp message short enough that the numbered list is not cut off. */
+export function formatCommissionDealerListChunks({ startDate, endDate, dealers, chunkSize = 8 }) {
+  const list = Array.isArray(dealers) ? dealers : [];
+  const size = Math.max(1, Number(chunkSize) || 8);
+  const chunks = [];
+  for (let start = 0; start < list.length; start += size) {
+    const lines = [];
+    if (start === 0) {
+      lines.push(`Commission ${formatCommissionRange(startDate, endDate)}`, "----------");
+    }
+    list.slice(start, start + size).forEach((dealer, offset) => {
+      lines.push(`${start + offset + 1}) ${dealer.name}`);
+      lines.push(`   Expected ${formatInr(dealer.expectedCommission)}  Actual ${formatInr(dealer.actualCommission)}`);
+    });
+    if (start + size >= list.length) {
+      lines.push("----------", "Reply with the number or name");
+    }
+    chunks.push(lines.join("\n"));
+  }
+  return chunks;
 }
 
 export function formatDealerChoices(dealers, prompt = "Which dealer?") {

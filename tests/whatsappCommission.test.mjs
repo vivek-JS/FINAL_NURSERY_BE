@@ -6,6 +6,7 @@ import {
   formatCommissionDay,
   formatCommissionDetail,
   formatCommissionDealerList,
+  formatCommissionDealerListChunks,
   formatCommissionSummary,
   matchDealerName,
   parseCommissionChoice,
@@ -108,6 +109,26 @@ describe("whatsapp commission command", () => {
     });
     assert.match(text, /Commission 1-Oct-2026 to 6-Dec-2026/);
     assert.match(text, /1\) Gurukrupa Sales Mangrual/);
+  });
+
+  it("keeps list numbers in order when the dealer list is split", () => {
+    const dealers = Array.from({ length: 10 }, (_, index) => ({
+      name: `Dealer ${index + 1}`,
+      expectedCommission: 1000 - index,
+      actualCommission: 0,
+    }));
+    const chunks = formatCommissionDealerListChunks({
+      startDate: "2026-10-01",
+      endDate: "2026-12-30",
+      dealers,
+      chunkSize: 8,
+    });
+    assert.equal(chunks.length, 2);
+    assert.match(chunks[0], /1\) Dealer 1/);
+    assert.match(chunks[0], /8\) Dealer 8/);
+    assert.match(chunks[1], /9\) Dealer 9/);
+    assert.match(chunks[1], /10\) Dealer 10/);
+    assert.match(chunks[1], /Reply with the number or name/);
   });
 
   it("puts the date range on the PDF header", () => {

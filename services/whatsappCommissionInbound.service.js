@@ -12,7 +12,7 @@ import { getAdminNumbersFromEnv } from "./whatsappAlertService.js";
 import { sendWhatsAppMedia } from "./whatsapp/transport.js";
 import {
   commissionPeriod,
-  formatCommissionDealerList,
+  formatCommissionDealerListChunks,
   formatCommissionDetail,
   formatCommissionRange,
   formatCommissionSummary,
@@ -26,6 +26,10 @@ import {
 
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const sessions = new Map();
+
+function sessionKeys(msg, phone) {
+  return [...new Set([phone, phoneKey(msg?.from), phoneKey(msg?.chatJid), String(msg?.chatJid || "").trim()].filter(Boolean))];
+}
 
 function phoneDigits(value) {
   const digits = String(value || "").replace(/\D/g, "");
@@ -70,22 +74,35 @@ async function isAdminDm(msg) {
   return Boolean(resolved && allowed.has(phoneDigits(resolved)));
 }
 
-function sessionKey(msg, phone) {
-  return phone || phoneKey(msg?.from) || phoneKey(msg?.chatJid) || String(msg?.chatJid || "");
-}
-
-function readSession(key) {
-  const session = sessions.get(key);
-  if (!session) return null;
-  if (Date.now() - session.at > SESSION_TTL_MS) {
-    sessions.delete(key);
-    return null;
+function readSession(keys) {
+  for (const key of keys) {
+    const session = sessions.get(key);
+    if (!session) continue;
+    if (Date.now() - session.at > SESSION_TTL_MS) {
+      sessions.delete(key);
+      continue;
+    }
+    return session;
   }
-  return session;
+  return null;
 }
 
-function writeSession(key, session) {
-  sessions.set(key, { ...session, at: Date.now() });
+function writeSession(keys, session) {
+  const stored = { ...session, at: Date.now() };
+  keys.forEach((key) => sessions.set(key, stored));
+}
+
+function clearSession(keys) {
+  keys.forEach((key) => sessions.delete(key));
+}
+
+function sessionWantsReply(session, text) {
+  if (!session) return false;
+  if (session.step === "pick") {
+    if (parseCommissionListPick(text)) return true;
+    return Boolean(matchDealerName(text, session.dealers).dealer || matchDealerName(text, session.dealers).needsChoice);
+  }
+  return parseCommissionChoice(text) != null;
 }
 
 async function reply(msg, text) {
@@ -107,9 +124,9 @@ async function loadSheet(dealerId, dealerName, period) {
   return { ...sheet, dealerName: dealerName || sheet.dealerName || "Dealer" };
 }
 
-async function sendSummary(msg, key, dealer, period) {
+async function sendSummary(msg, keys, dealer, period) {
   const sheet = await loadSheet(dealer.id, dealer.name, period);
-  writeSession(key, { step: "detail", dealer, period, sheet });
+  writeSession(keys, { step: "detail", dealer, period, sheet });
   await reply(
     msg,
     formatCommissionSummary({
@@ -122,9 +139,9 @@ async function sendSummary(msg, key, dealer, period) {
   );
 }
 
-async function sendDetail(msg, key, session) {
+async function sendDetail(msg, keys, session) {
   const sheet = session.sheet || (await loadSheet(session.dealer.id, session.dealer.name, session.period));
-  writeSession(key, { ...session, step: "pdf", sheet });
+  writeSession(keys, { ...session, step: "pdf", sheet });
   await reply(
     msg,
     formatCommissionDetail({
@@ -155,38 +172,40 @@ async function sendPdf(msg, session) {
   }
 }
 
-async function resolveNamedDealer(msg, key, name, period, dealers) {
+async function resolveNamedDealer(msg, keys, name, period, dealers) {
   const match = matchDealerName(name, dealers);
   if (match.dealer) {
-    await sendSummary(msg, key, match.dealer, period);
+    await sendSummary(msg, keys, match.dealer, period);
     return;
   }
   if (match.needsChoice) {
-    writeSession(key, { step: "pick", dealers: match.choices, period });
+    writeSession(keys, { step: "pick", dealers: match.choices, period });
     await reply(msg, formatDealerChoices(match.choices));
     return;
   }
   await reply(msg, formatNoDealerMatch(name, match.closest));
 }
 
-async function startCommand(msg, key, command) {
+async function startCommand(msg, keys, command) {
   const period = commissionPeriod();
   if (!command.name) {
     const dealers = await listDealerCommissionSummaries(period);
     if (!dealers.length) {
-      sessions.delete(key);
+      clearSession(keys);
       await reply(msg, `No dealer commission from ${formatCommissionRange(period.startDate, period.endDate)}.`);
       return;
     }
-    writeSession(key, { step: "pick", dealers, period });
-    await reply(msg, formatCommissionDealerList({ ...period, dealers }));
+    writeSession(keys, { step: "pick", dealers, period });
+    for (const chunk of formatCommissionDealerListChunks({ ...period, dealers })) {
+      await reply(msg, chunk);
+    }
     return;
   }
   const dealers = await loadDealers();
-  await resolveNamedDealer(msg, key, command.name, period, dealers);
+  await resolveNamedDealer(msg, keys, command.name, period, dealers);
 }
 
-async function handleSession(msg, key, session, text) {
+async function handleSession(msg, keys, session, text) {
   if (session.step === "pick") {
     const index = parseCommissionListPick(text);
     if (index) {
@@ -195,41 +214,39 @@ async function handleSession(msg, key, session, text) {
         await reply(msg, "Reply with a number from the list.");
         return true;
       }
-      await sendSummary(msg, key, dealer, session.period);
+      await sendSummary(msg, keys, dealer, session.period);
       return true;
     }
-    await resolveNamedDealer(msg, key, text, session.period, session.dealers);
+    await resolveNamedDealer(msg, keys, text, session.period, session.dealers);
     return true;
   }
 
   const choice = parseCommissionChoice(text);
   if (session.step === "detail") {
     if (choice === 1) {
-      await sendDetail(msg, key, session);
+      await sendDetail(msg, keys, session);
       return true;
     }
     if (choice === 2) {
-      sessions.delete(key);
+      clearSession(keys);
       await reply(msg, "OK.");
       return true;
     }
-    await reply(msg, "Need detailed?\n1 Yes\n2 No");
-    return true;
+    return false;
   }
 
   if (session.step === "pdf") {
     if (choice === 1) {
-      sessions.delete(key);
+      clearSession(keys);
       await sendPdf(msg, session);
       return true;
     }
     if (choice === 2) {
-      sessions.delete(key);
+      clearSession(keys);
       await reply(msg, "OK.");
       return true;
     }
-    await reply(msg, "Need PDF?\n1 Yes\n2 No");
-    return true;
+    return false;
   }
 
   return false;
@@ -242,17 +259,17 @@ export async function handleCommissionWhatsappInboundMessage(msg) {
   if (!text) return { handled: false };
 
   const phone = await senderPhone(msg);
-  const key = sessionKey(msg, phone);
+  const keys = sessionKeys(msg, phone);
   const command = parseCommissionCommand(text);
   if (command) {
-    sessions.delete(key);
-    await startCommand(msg, key, command);
+    clearSession(keys);
+    await startCommand(msg, keys, command);
     return { handled: true, reason: command.name ? "dealer" : "list" };
   }
 
-  const session = readSession(key);
-  if (!session) return { handled: false };
+  const session = readSession(keys);
+  if (!session || !sessionWantsReply(session, text)) return { handled: false };
 
-  const handled = await handleSession(msg, key, session, text);
+  const handled = await handleSession(msg, keys, session, text);
   return { handled, reason: handled ? session.step : "ignored" };
 }
