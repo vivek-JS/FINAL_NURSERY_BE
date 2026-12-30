@@ -12,6 +12,17 @@ const toCampaignAck = (status) => status - 1;
 const logError = (scope) => (err) =>
   console.error(`[WhatsApp] ${scope} handler error:`, err?.message || err);
 
+/** One-line preview for ops logs (captions included). Set WHATSAPP_INBOUND_LOG_PREVIEW=false to disable. */
+function inboundTextPreview(body) {
+  if (process.env.WHATSAPP_INBOUND_LOG_PREVIEW === "false") return "";
+  const text = String(body || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
+  if (!text) return "";
+  return text.replace(/\b\d{10}\b/g, (m) => `${m.slice(0, 2)}***${m.slice(-2)}`);
+}
+
 /** Log-only AI trial for messages no rule could read. It never replies, and routing does not wait for it. */
 function logUnreadForAiTrial(msg) {
   if (process.env.WHATSAPP_HARDENING_AI_TRIAL !== "true") return;
@@ -23,7 +34,11 @@ function logUnreadForAiTrial(msg) {
 async function routeInbound(raw) {
   const msg = await toInboundMessage(raw, { socket: getActiveSocket(), sendText: sendWhatsAppText });
   if (String(msg.chatJid || "").endsWith("@g.us")) {
-    console.log(`[WhatsApp inbound] group=${msg.chatJid} from=${msg.from} fromMe=${msg.fromMe} type=${msg.type} len=${String(msg.body || "").length}`);
+    const preview = inboundTextPreview(msg.body);
+    const previewBit = preview ? ` preview=${JSON.stringify(preview)}` : "";
+    console.log(
+      `[WhatsApp inbound] group=${msg.chatJid} from=${msg.from} fromMe=${msg.fromMe} type=${msg.type} len=${String(msg.body || "").length}${previewBit}`
+    );
   }
   if (msg.fromMe || msg.isStatus) return;
 

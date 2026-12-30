@@ -4,6 +4,7 @@ import { canonicalNamedBucket } from "../modules/sowingEntries/leftoverSowing.se
 import {
   foldSowingName,
   formatSowingCountQuestion,
+  looksLikeSowingRemainingUpdate,
   looksLikeSowingStockLead,
   parseSowingCountReply,
   parseSowingMoveCommand,
@@ -127,6 +128,11 @@ test("update sets remaining; bare date qty stays null", () => {
   });
   // variety first + date = vehicle load, not update
   assert.equal(parseSowingRemainingUpdate("impact 26/11 56000"), null);
+  assert.equal(
+    looksLikeSowingRemainingUpdate(`Gh 15 नंबर 16/12 6800
+RB तैवान 30/10 1600`),
+    false
+  );
   assert.equal(parseSowingRemainingUpdate("taiwan 26/11 400"), null);
   assert.equal(parseSowingRemainingUpdate("pandurang/15no 16/11 400"), null);
   assert.equal(parseSowingStockCommand("update taiwan 26/11 400"), null);

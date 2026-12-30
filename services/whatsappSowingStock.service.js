@@ -309,11 +309,14 @@ function parseImplicitRemainingLocate(rest) {
 
 /** True when the line is an update remaining command (lead or date/name-first). */
 export function looksLikeSowingRemainingUpdate(text) {
-  const line = String(text || "")
+  const lines = String(text || "")
     .split(/\n/)
     .map((row) => row.trim())
-    .filter(Boolean)[0];
+    .filter(Boolean);
+  const line = lines[0];
   if (!line) return false;
+  // Multi-line messages are vehicle loads (Gh … / RB … lines). Only explicit u/update/set on line 1 counts.
+  if (lines.length > 1) return UPDATE_LEAD_RE.test(clean(line));
   if (UPDATE_LEAD_RE.test(clean(line))) return true;
   return Boolean(parseSowingRemainingUpdate(line));
 }
