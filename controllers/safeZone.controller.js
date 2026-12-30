@@ -5,8 +5,8 @@ import PlantSlot from "../models/slots.model.js";
 import Order from "../models/order.model.js";
 import { IST_OFFSET, deliveryDateToIstMoment } from "../utility/istSlotDate.js";
 import SowingEntry from "../models/sowingEntry.model.js";
-import { attachExcess, attachSowingRemaining, buildSafeZone, orderCoverSowings, orderSafeCover, parseSafeZoneTill, readyOnDay, safeZoneDeliveryMatch, safeZoneOrders, sowingDayFigures, sowingEntryRemaining } from "../utility/safeZone.js";
-import { bookableExcess } from "../modules/sowingEntries/collectionExcess.js";
+import { attachExcess, attachSowingRemaining, buildSafeZone, orderCoverSowings, orderSafeCover, parseSafeZoneTill, readyOnDay, safeZoneDeliveryMatch, safeZoneOrders, sowingDayFigures, sowingEntryRemaining, expectedReadyPlants } from "../utility/safeZone.js";
+import { bookableExcessWithOrders } from "../modules/sowingEntries/collectionExcess.js";
 import { coverYmd, excessCardsAfterVirtualCover } from "../utility/virtualCover.js";
 import { excessWindowForPlant, isGreenhouseSubtype, loadBedExcessAdjustments, pairPandurangRows } from "../utility/bedExcessSplit.js";
 import { computeVirtualForVariety, dispatchedOrdersByVariety } from "../modules/sowingEntries/virtualSowingState.service.js";
@@ -176,18 +176,10 @@ async function excessByVariety(plantIds, subtypeId, tillYmd) {
 }
 
 const REMAINING_SELECT =
-  "sourceBatchId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName nurseryCode plantsSowed plantsReceived destroyedPlants dispatchedPlants dispatchedOrders remainingPlants readyPlantsReceived orderCoveredPlants bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality plantsMarkedSellable noMortalityReserve isIrrelevant stockPlan stockCount";
+  "sourceBatchId sowingRequestId plantId subtypeId requestNumber sowDay sowingDate sowingName plantReadyDate shedName nurseryCode plantsSowed plantsReceived destroyedPlants dispatchedPlants dispatchedOrders remainingPlants readyPlantsReceived orderCoveredPlants orderCovers linkedOrderIds bufferPlants sowingBufferPct mortalityMovedToExcess excessMovedToMortality plantsMarkedSellable noMortalityReserve isIrrelevant stockPlan stockCount";
 
-function bookablePlantsForCover(doc, remaining) {
-  const stamped = bookableExcess(doc);
-  if (stamped > 0) return stamped;
-  const pending =
-    doc?.readyPlantsReceived === false || /^pending/i.test(String(doc?.shedName || ""));
-  if (!pending) return stamped;
-  const rem = Math.max(remaining, Math.max(0, Math.floor(Number(doc?.remainingPlants) || 0)));
-  const cover = Math.max(0, Math.floor(Number(doc?.orderCoveredPlants) || 0));
-  return Math.max(0, rem - cover);
-}
+const LINKED_ORDER_SELECT =
+  "numberOfPlants additionalPlants orderStatus sowingDoneRequestId sowingCoverSources sowingPartialCover";
 
 function todayYmd() {
   return moment().utcOffset(IST_OFFSET).format("YYYY-MM-DD");
@@ -271,7 +263,7 @@ export const getSafeZone = async (req, res) => {
   }
 };
 
-async function remainingSowingRows(plantIds, subtypeId) {
+async function remainingSowingRows(plantIds, subtypeId, adjustByBatch = new Map()) {
   if (!plantIds?.length) return new Map();
   const subtypeFilter = oid(subtypeId);
   const docs = await SowingEntry.find({
@@ -281,12 +273,21 @@ async function remainingSowingRows(plantIds, subtypeId) {
   })
     .select(REMAINING_SELECT)
     .lean();
+  const orderIds = [
+    ...new Set(docs.flatMap((doc) => (doc.linkedOrderIds || []).map((id) => String(id)))),
+  ].filter((id) => mongoose.Types.ObjectId.isValid(id));
+  const orders = orderIds.length
+    ? await Order.find({ _id: { $in: orderIds.map((id) => new mongoose.Types.ObjectId(id)) } })
+        .select(LINKED_ORDER_SELECT)
+        .lean()
+    : [];
   const grouped = new Map();
   for (const doc of docs) {
     const remaining = sowingEntryRemaining(doc);
-    const bookable = bookablePlantsForCover(doc, remaining);
+    const adjust = adjustByBatch.get(String(doc.sourceBatchId || "")) || {};
+    const bookable = bookableExcessWithOrders(doc, orders, adjust);
     if (remaining < 1 && bookable < 1) continue;
-    const expectedReady = sowingDayFigures(doc).expectedReady;
+    const expectedReady = expectedReadyPlants(doc);
     const dispatchedPlants = Math.max(0, Math.floor(Number(doc.dispatchedPlants) || 0));
     const key = `${doc.plantId}|${doc.subtypeId}`;
     const rows = grouped.get(key) || [];
@@ -337,10 +338,10 @@ export const getVirtualCover = async (req, res) => {
     if (loaded.error) {
       return res.status(loaded.status || 400).json({ success: false, message: loaded.error });
     }
-    const [sowings, dispatchedByVariety, adjustByBatch] = await Promise.all([
-      remainingSowingRows(loaded.plantIds, req.query.subtypeId),
+    const adjustByBatch = await loadBedExcessAdjustments(loaded.plantIds);
+    const [sowings, dispatchedByVariety] = await Promise.all([
+      remainingSowingRows(loaded.plantIds, req.query.subtypeId, adjustByBatch),
       dispatchedOrdersByVariety(loaded.plantIds, req.query.subtypeId),
-      loadBedExcessAdjustments(loaded.plantIds),
     ]);
     const byVariety = new Map();
     for (const line of loaded.lines) {

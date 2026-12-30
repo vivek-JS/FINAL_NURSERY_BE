@@ -1,6 +1,8 @@
 import { deliveryDateToIstMoment, slotDayStartMoment } from "../../utility/istSlotDate.js";
 import { excessReadyInWindow } from "../../utility/excessCoverWindow.js";
+import { attributedOrderPlants } from "./linkedOrdersForEntry.js";
 import { toSowingEntryListItem } from "./mapSowingEntry.js";
+import { excessFieldsForBatch } from "../../utility/sowingBatchExcessStamp.js";
 
 const intQty = (v) => Math.max(0, Math.floor(Number(v) || 0));
 
@@ -72,6 +74,26 @@ export function releasedPlantsForEntry(entry, sources = []) {
  */
 export function bookableExcess(doc) {
   return intQty(toSowingEntryListItem(doc).excessPlants);
+}
+
+/**
+ * Same excess as GET /sowing/entries/collection: linked-order cover + bed dispatch adjustments.
+ */
+export function bookableExcessWithOrders(doc, orders = [], adjust = {}) {
+  const attributed = attributedOrderPlants(doc, orders);
+  const base = toSowingEntryListItem(doc, attributed);
+  const fields = excessFieldsForBatch(
+    {
+      ...doc,
+      isIrrelevant: false,
+      plantsSowed: base.sowedQuantity,
+      orderCoveredPlants: base.bookedPlants,
+      coveredOutFromOtherStock: intQty(adjust.coveredOutFromOtherStock),
+      otherOrderOutFromThisBed: intQty(adjust.otherOrderOutFromThisBed),
+    },
+    doc?.sowingBufferPct || 0
+  );
+  return intQty(fields.shownExcess);
 }
 
 /**
