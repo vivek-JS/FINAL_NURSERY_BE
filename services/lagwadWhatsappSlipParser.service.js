@@ -117,6 +117,22 @@ function istTodayYmd() {
   return `${year}-${month}-${day}`;
 }
 
+/** Own line: 28/12, 28/11/26, 28-12-2026 → YYYY-MM-DD (lagwad inward date). */
+export function parseStandaloneLagwadDateLine(line) {
+  const body = String(line || "").trim();
+  const m = body.match(/^(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?$/);
+  if (!m) return null;
+  const dd = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  let yy =
+    m[3] != null && String(m[3]).length
+      ? parseInt(m[3], 10)
+      : parseInt(istTodayYmd().slice(0, 4), 10);
+  if (yy < 100) yy += 2000;
+  if (dd < 1 || dd > 31 || mm < 1 || mm > 12) return null;
+  return `${yy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+}
+
 /** Ready SB vehicle unload at shed — Cup / Ellepot counts (no R1/R2/R3). */
 export function looksLikeReadyLagwadUnloadMessage(text) {
   const raw = String(text || "").trim();
@@ -135,6 +151,7 @@ export function parseReadyLagwadUnloadSlip(text) {
 
   let laboursLadies = 0;
   let rawShed = "";
+  let inwardDate = "";
   let cup = 0;
   let ellipot = 0;
   let reportedTotal = 0;
@@ -142,6 +159,11 @@ export function parseReadyLagwadUnloadSlip(text) {
   for (const line of lines) {
     if (!laboursLadies && /^\d{1,3}$/.test(line)) {
       laboursLadies = toInt(line);
+      continue;
+    }
+    const dayIso = parseStandaloneLagwadDateLine(line);
+    if (dayIso) {
+      inwardDate = dayIso;
       continue;
     }
     const cupM = line.match(CUP_QTY_RE);
@@ -171,7 +193,7 @@ export function parseReadyLagwadUnloadSlip(text) {
 
   return {
     slipKind: "ready_sb_unload",
-    inwardDate: istTodayYmd(),
+    inwardDate: inwardDate || istTodayYmd(),
     defaultBatch: "SB",
     laboursLadies: Math.max(laboursLadies, 1),
     laboursGents: 0,

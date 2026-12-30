@@ -155,6 +155,7 @@ test("matches jammed batch codes like 12RB and RB12 with RB_12", () => {
 const READY_SB_UNLOAD = `5
 प्रतापगड 
 Ready SB गाडी खाली केली 
+28/12
 Cup  =11760
 Ellipot =19440
    Total  =31200`;
@@ -170,4 +171,6 @@ test("Ready SB vehicle unload is lagwad slip (Cup / Ellipot)", () => {
   assert.equal(res.items[0].batchNumber, "SB");
   assert.deepEqual(res.items[0].sizeSplit, { R1: 11760, R2: 0, R3: 19440 });
   assert.equal(res.calculatedTotal, 31200);
+  const y = new Date().getFullYear();
+  assert.equal(res.inwardDate, `${y}-12-28`);
 });
