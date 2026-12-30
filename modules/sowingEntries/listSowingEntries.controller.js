@@ -166,7 +166,9 @@ function withBedExcess(row, base, adjustByBatch) {
   );
   return {
     ...base,
-    formulaExcess: fields.signedExcess,
+    // Collection grid must match the bookable stamp (same as excessOf / dispatch free).
+    formulaExcess: Math.max(0, Math.floor(Number(base.excessPlants) || 0)),
+    bedFormulaExcess: fields.signedExcess,
     coveredOutFromThis,
     otherOrderOut,
     coveredOutFromOther,

@@ -14,7 +14,8 @@ const T = {
   expired: "जुना ड्राफ्ट संपला. पुन्हा पाठवा.",
   not_allowed: "याची परवानगी नाही.",
   balance_na: "बाकी रक्कम अजून उपलब्ध नाही.",
-  media_na: "Phase 1 मध्ये फक्त मजकूर/order नमुना.",
+  media_na: "Invoice फोटो, मजकूर किंवा आवाज पाठवा. Video चालत नाही.",
+  invoice_fail: "Invoice वाचता आले नाही. स्पष्ट फोटो किंवा PDF पाठवा.",
   voice_fail: "आवाज समजला नाही. Purchase order मजकुरात पाठवा.",
   party_created: (code, status) => `पार्टी नोंदली. कोड: ${code}. स्थिती: ${status}.`,
   fallback: `समजले नाही. Purchase साठी मजकूर किंवा आवाज चालेल:
@@ -23,6 +24,7 @@ Merchant: <नाव>
 Invoice: <नंबर>
 Delivery: dd-mm-yyyy
 <item> - <qty> <unit> - <rate> - <expiry> - <batch optional>
+Invoice फोटो किंवा PDF पाठवा — catalog शी close match होईल.
 माल आल्यावर RECEIVE / माल आला + PO किंवा invoice. नंतर होय.`,
 };
 

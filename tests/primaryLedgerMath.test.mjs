@@ -133,7 +133,25 @@ describe("primary ledger math", () => {
     assert.equal(second.sow.size, "R2");
     assert.equal(second.receipts[0].bottlesLeft, 990);
     assert.equal(second.receipts[1].bottlesLeft, 10);
-    assert.equal(applySow(first, { bottles: 40, expectedPlants: 1, size: "R2" }).error, "Not enough R2 bottles on hand");
+    const short = applySow(first, { bottles: 40, expectedPlants: 1, size: "R2" });
+    assert.equal(short.error, undefined);
+    assert.equal(short.sow.bottlesUsed, 40);
+    assert.equal(short.sow.bottlesTaken, 30);
+    assert.equal(short.receipts[1].bottlesLeft, 0);
+    assert.equal(short.bottlesLeft, 990);
     assert.equal(applySow(ledger, { bottles: 1, expectedPlants: 1, size: "R4" }).error, "Choose R1, R2, or R3");
+  });
+
+  it("records lagwad even when that size has no bottles on hand", () => {
+    const sown = applySow(
+      { receipts: [], bottlesLeft: 0, bottlesSown: 0, expectedPlants: 0, mortalityExpectedPlants: 0 },
+      { bottles: 634, expectedPlants: 6552, size: "R1", sowDate: "2026-12-27", readyDays: 30 }
+    );
+    assert.equal(sown.error, undefined);
+    assert.equal(sown.sow.bottlesUsed, 634);
+    assert.equal(sown.sow.bottlesTaken, 0);
+    assert.equal(sown.sow.expectedPlants, 6552);
+    assert.equal(sown.bottlesLeft, 0);
+    assert.equal(sown.bottlesSown, 634);
   });
 });

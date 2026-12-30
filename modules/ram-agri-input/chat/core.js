@@ -76,8 +76,9 @@ export async function handleChatMessage(input) {
   const senderKey = buildSenderKey(channel, input.senderId);
   const text = String(input.transcript || input.content || "").trim();
   const type = input.type || "text";
+  const invoiceTurn = String(type).toLowerCase() === "invoice";
 
-  if (isUnsupportedMediaType(type)) {
+  if (!invoiceTurn && isUnsupportedMediaType(type)) {
     return out(reply("media_na"), { status: "C11" });
   }
 
@@ -92,7 +93,7 @@ export async function handleChatMessage(input) {
   }
 
   let session = await loadSession(senderKey);
-  const hash = contentHash(input.senderId, text);
+  const hash = contentHash(input.senderId, invoiceTurn ? `invoice:${input.externalId || text}` : text);
   const dup = await findRecentDuplicateContent(input.senderId, hash);
   if (dup && !session && !detectCommand(text.split(/\r?\n/)[0])) {
     return out(reply("duplicate", dup.replyPayload?.docNo || "—"), { status: "C10" });
@@ -150,13 +151,32 @@ export async function handleChatMessage(input) {
 
   let draft = session?.draft || {};
   let intent = session?.intent || "";
+  let invoiceNote = "";
 
-  const onboard = parseOnboardBlock(text);
-  const sellB = parseSellBlock(text);
-  const poB = parsePurchaseBlock(text);
-  const recB = parseReceiveBlock(text);
+  if (invoiceTurn) {
+    if (input.invoiceError) {
+      const r = String(input.invoiceError);
+      await persistReply(input, r, hash, {});
+      return out(r, { status: "OCR_FAIL" });
+    }
+    if (!input.invoiceExtract) {
+      const r = "Invoice वाचता आले नाही. स्पष्ट फोटो किंवा PDF पाठवा.";
+      await persistReply(input, r, hash, {});
+      return out(r, { status: "OCR_FAIL" });
+    }
+    draft = mergePurchaseDraft(session?.intent === "PURCHASE" ? session.draft : {}, input.invoiceExtract);
+    intent = "PURCHASE";
+    invoiceNote = String(input.invoiceSummary || "").trim();
+  }
 
-  if (onboard) {
+  const onboard = invoiceTurn ? null : parseOnboardBlock(text);
+  const sellB = invoiceTurn ? null : parseSellBlock(text);
+  const poB = invoiceTurn ? null : parsePurchaseBlock(text);
+  const recB = invoiceTurn ? null : parseReceiveBlock(text);
+
+  if (invoiceTurn) {
+    /* draft already filled from OCR close-match; staff still confirms */
+  } else if (onboard) {
     draft = onboard;
     intent = "ONBOARD";
   } else if (sellB) {
@@ -333,7 +353,7 @@ export async function handleChatMessage(input) {
     draft = normalizePurchaseDraft(draft);
     const preview = await buildPurchasePreview(draft);
     if (preview.status !== "ok") {
-      const r = purchaseErrorReply(preview);
+      const r = [invoiceNote, purchaseErrorReply(preview)].filter(Boolean).join("\n\n");
       const awaiting =
         preview.status === "P00"
           ? preview.missing?.[0]
@@ -355,7 +375,7 @@ export async function handleChatMessage(input) {
       return out(r, { draft: nextDraft });
     }
     const fmt = formatPurchaseSummary(preview);
-    const r = `${reply("summary", fmt.partyLabel, fmt.lines, fmt.total)}\nहोय — जतन करा`;
+    const r = `${[invoiceNote, reply("summary", fmt.partyLabel, fmt.lines, fmt.total)].filter(Boolean).join("\n\n")}\nहोय — जतन करा`;
     await saveSession(senderKey, {
       sender: input.senderId,
       channel,

@@ -1,7 +1,8 @@
-import { isRamAgriInputEnabled, isPhoneAllowedForRamAgri } from "../../shared/config.js";
+import { getRamAgriAllowedPhones, isRamAgriInputEnabled, isPhoneAllowedForRamAgri } from "../../shared/config.js";
 import { enqueueRamAgriInbound } from "./queue.js";
 import { buildSenderKey, loadSession } from "../../chat/session.js";
 import { transcribeVoice } from "../../llm/speech.js";
+import { readPurchaseInvoice } from "../../purchase/invoiceOcr.service.js";
 import { sendWhatsAppText } from "../../../../services/whatsapp/transport.js";
 
 function phone10FromJid(from) {
@@ -15,6 +16,14 @@ function messageId(msg) {
 
 function isVoiceMessage(type) {
   return ["ptt", "audio", "voice"].includes(String(type || "").toLowerCase());
+}
+
+function isInvoiceMedia(type, mimetype) {
+  const t = String(type || "").toLowerCase();
+  if (t === "image") return true;
+  if (t !== "document") return false;
+  const mime = String(mimetype || "").toLowerCase();
+  return !mime || mime === "application/pdf" || mime.startsWith("image/");
 }
 
 function looksLikeRamAgri(text) {
@@ -73,6 +82,49 @@ export async function handleRamAgriWhatsappInbound(msg) {
       }
       return { handled: true, reason: "voice_failed" };
     }
+  } else if (isInvoiceMedia(type)) {
+    const staffAllowlist = getRamAgriAllowedPhones().length > 0;
+    const acceptInvoice =
+      Boolean(session) ||
+      looksLikeRamAgri(body) ||
+      looksLikePurchaseTalk(body) ||
+      (!body && staffAllowlist);
+    if (!acceptInvoice) return { handled: false, reason: "not_ram_agri" };
+    const jid = String(msg.chatJid || msg.from || "");
+    let invoiceExtract = null;
+    let invoiceSummary = "";
+    let invoiceError = "";
+    try {
+      const media = typeof msg.downloadMedia === "function" ? await msg.downloadMedia() : null;
+      if (!media?.buffer?.length) {
+        invoiceError = "Invoice फाइल मिळाली नाही. फोटो किंवा PDF पुन्हा पाठवा.";
+      } else if (!isInvoiceMedia(type, media.mimetype)) {
+        invoiceError = "Invoice साठी फोटो किंवा PDF पाठवा.";
+      } else {
+        const read = await readPurchaseInvoice(media.buffer, media.mimetype);
+        if (!read?.lines?.length && !read?.invoiceNo) {
+          invoiceError = "हे invoice दिसत नाही. Purchase bill चा स्पष्ट फोटो पाठवा.";
+        } else {
+          invoiceExtract = read.draft;
+          invoiceSummary = read.summary;
+        }
+      }
+    } catch (err) {
+      invoiceError = err?.message || "Invoice वाचता आले नाही. स्पष्ट फोटो पाठवा.";
+    }
+    const payload = {
+      channel: "whatsapp",
+      senderId: phone,
+      externalId: messageId(msg),
+      type: "invoice",
+      content: body || "invoice",
+      invoiceExtract,
+      invoiceSummary,
+      invoiceError,
+      replyToJid: jid,
+    };
+    await enqueueRamAgriInbound(payload);
+    return { handled: true, reason: "queued" };
   } else {
     if (!body && (type === "text" || type === "chat")) return { handled: false, reason: "empty" };
     const rai = looksLikeRamAgri(body) || Boolean(session);

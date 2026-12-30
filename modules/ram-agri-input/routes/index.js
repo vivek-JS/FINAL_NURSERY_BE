@@ -1,4 +1,5 @@
 import express from "express";
+import multer from "multer";
 import { postChat } from "../channels/web/controller.js";
 import { postAndroidChat } from "../channels/android/controller.js";
 import {
@@ -29,6 +30,7 @@ import {
   postPurchaseOrder,
   postReceivePurchaseOrder,
   patchPurchaseOrder,
+  postReadInvoice,
 } from "../purchase/purchase.controller.js";
 import { isRamAgriInputEnabled } from "../shared/config.js";
 
@@ -42,6 +44,22 @@ function gate(req, res, next) {
 }
 
 router.use(gate);
+
+const invoiceUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 12 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    const ok = ["image/jpeg", "image/jpg", "image/png", "image/webp", "application/pdf"].includes(file.mimetype);
+    cb(ok ? null : new Error("Only JPG/PNG/WEBP/PDF allowed for supplier invoice"), ok);
+  },
+});
+
+function invoiceUploadSingle(req, res, next) {
+  invoiceUpload.single("invoice")(req, res, (err) => {
+    if (err) return res.status(400).json({ success: false, message: err.message || "Invoice upload failed" });
+    return next();
+  });
+}
 
 router.post("/chat/web", postChat);
 router.post("/chat/android", postAndroidChat);
@@ -70,6 +88,7 @@ router.get("/stock", listStockHandler);
 router.get("/stock/movements", listMovementsHandler);
 
 router.get("/purchase-orders", listPurchaseOrdersHandler);
+router.post("/purchase-orders/read-invoice", invoiceUploadSingle, postReadInvoice);
 router.post("/purchase-orders/preview", postPurchasePreview);
 router.post("/purchase-orders", postPurchaseOrder);
 router.post("/purchase-orders/:id/receive", postReceivePurchaseOrder);

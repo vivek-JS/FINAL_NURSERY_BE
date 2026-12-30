@@ -54,25 +54,6 @@ export async function resolvePrimaryBatch(batchNumber) {
   return batches.find((batch) => batchNumbersMatch(batch.batchNumber, batchNumber)) || null;
 }
 
-function onHand(ledger, size) {
-  return (ledger?.receipts || [])
-    .filter((row) => row.size === size)
-    .reduce((sum, row) => sum + Math.max(0, Math.floor(Number(row.bottlesLeft) || 0)), 0);
-}
-
-function bottlesComingBack(ledger, slip, size) {
-  if (!slip || slip.kind !== "lagwad" || !ledger) return 0;
-  let back = 0;
-  for (const line of slip.lines || []) {
-    if (line.size !== size || !line.sowId) continue;
-    const sow = ledger.sows.id(line.sowId);
-    if (sow && Math.floor(Number(sow.plantsSent) || 0) === 0) {
-      back += Math.floor(Number(sow.bottlesUsed) || 0);
-    }
-  }
-  return back;
-}
-
 async function findOpenLabLine(batchId, size, bottles, releaseIds = [], skipIds = []) {
   const outward = await PlantOutward.findOne({ batchId }).select("outward").lean();
   const ledger = await PrimaryBatchLedger.findOne({ batchId }).select("receipts.labOutwardId").lean();
@@ -131,11 +112,6 @@ export async function assertPrimarySlipApplicable(parsed, batchId, releasing = n
   if (parsed.kind === "lagwad") {
     if ((parsed.laboursLadies || 0) + (parsed.laboursGents || 0) < 1) {
       throw new AppError("Enter ladies or gents", 400);
-    }
-    const ledger = await PrimaryBatchLedger.findOne({ batchId });
-    for (const line of parsed.lines) {
-      const have = onHand(ledger, line.size) + bottlesComingBack(ledger, releasing, line.size);
-      if (have < line.bottles) throw new AppError(`Not enough ${line.size} bottles on hand`, 400);
     }
     return;
   }
@@ -227,8 +203,10 @@ async function reverseLagwadLine(batchId, sowId) {
   if (!sow) return;
   if (Math.floor(Number(sow.plantsSent) || 0) > 0) throw new AppError(BLOCKED.lagwad, 400);
   const bottles = Math.floor(Number(sow.bottlesUsed) || 0);
-  returnBottles(ledger.receipts, bottles, sow.size);
-  ledger.bottlesLeft = Math.floor(Number(ledger.bottlesLeft) || 0) + bottles;
+  const deducted =
+    sow.bottlesTaken != null ? Math.max(0, Math.floor(Number(sow.bottlesTaken) || 0)) : bottles;
+  if (deducted > 0) returnBottles(ledger.receipts, deducted, sow.size);
+  ledger.bottlesLeft = Math.floor(Number(ledger.bottlesLeft) || 0) + deducted;
   ledger.bottlesSown = Math.max(0, Math.floor(Number(ledger.bottlesSown) || 0) - bottles);
   ledger.expectedPlants = Math.max(0, Math.floor(Number(ledger.expectedPlants) || 0) - Math.floor(Number(sow.expectedPlants) || 0));
   ledger.mortalityExpectedPlants = Math.max(

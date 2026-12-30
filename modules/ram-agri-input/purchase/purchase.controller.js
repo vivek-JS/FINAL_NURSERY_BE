@@ -11,6 +11,7 @@ import {
   receivePurchaseOrderGoods,
   updatePurchaseOrder,
 } from "./purchase.service.js";
+import { readPurchaseInvoice } from "./invoiceOcr.service.js";
 
 function staffOnly(req, res) {
   if (!isRamAgriStaff(req.user)) {
@@ -37,6 +38,19 @@ export async function getPurchaseOrderHandler(req, res) {
     return res.status(200).json({ success: true, data });
   } catch (e) {
     return res.status(e.status || 500).json(toApiError(e));
+  }
+}
+
+export async function postReadInvoice(req, res) {
+  try {
+    if (!staffOnly(req, res)) return;
+    if (!req.file?.buffer?.length) {
+      return res.status(400).json({ success: false, message: "Invoice photo or PDF required" });
+    }
+    const data = await readPurchaseInvoice(req.file.buffer, req.file.mimetype);
+    return res.status(200).json({ success: true, data });
+  } catch (e) {
+    return res.status(e.status || 400).json(toApiError(e));
   }
 }
 

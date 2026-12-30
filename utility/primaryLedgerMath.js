@@ -45,13 +45,13 @@ export function addCalendarDays(day, days) {
 
 /**
  * Spend bottles of one size only. R1 is never taken from an R2 or R3 receipt.
- * Null when that size cannot cover the count.
+ * Null when that size cannot cover the count, unless allowShort is set.
  */
-export function takeBottles(receipts, bottles, size) {
+export function takeBottles(receipts, bottles, size, { allowShort = false } = {}) {
   const need = Math.floor(Number(bottles) || 0);
   if (need < 1 || !SIZES.includes(size)) return null;
   let left = need;
-  const next = receipts.map((row) => ({ ...row }));
+  const next = (receipts || []).map((row) => ({ ...row }));
   for (const row of next) {
     if (left <= 0) break;
     if (row.size !== size) continue;
@@ -61,8 +61,8 @@ export function takeBottles(receipts, bottles, size) {
     row.bottlesLeft = have - take;
     left -= take;
   }
-  if (left > 0) return null;
-  return { receipts: next, size };
+  if (left > 0 && !allowShort) return null;
+  return { receipts: next, size, taken: need - left };
 }
 
 export function normalizeSize(size) {
@@ -96,22 +96,24 @@ export function applySow(ledger, { bottles, expectedPlants, size, sowDate, ready
   const taken = takeBottles(
     (ledger.receipts || []).map((row) => ({ ...row })),
     count,
-    sowSize
+    sowSize,
+    { allowShort: true }
   );
-  if (!taken) return { error: `Not enough ${sowSize} bottles on hand` };
+  const deducted = Math.max(0, Math.floor(Number(taken?.taken) || 0));
   const mortality = mortalityExpectedPlants(expected);
   const days = Math.max(1, Math.floor(Number(readyDays) || 1));
   const day = sowDate instanceof Date ? sowDate : parseDay(sowDate) || istToday();
   if (!day) return { error: "Sow date is invalid" };
   return {
-    receipts: taken.receipts,
-    bottlesLeft: Math.max(0, Math.floor(Number(ledger.bottlesLeft) || 0) - count),
+    receipts: taken?.receipts || (ledger.receipts || []).map((row) => ({ ...row })),
+    bottlesLeft: Math.max(0, Math.floor(Number(ledger.bottlesLeft) || 0) - deducted),
     bottlesSown: Math.floor(Number(ledger.bottlesSown) || 0) + count,
     expectedPlants: Math.floor(Number(ledger.expectedPlants) || 0) + expected,
     mortalityExpectedPlants: Math.floor(Number(ledger.mortalityExpectedPlants) || 0) + mortality,
     sow: {
       sowDate: day,
       bottlesUsed: count,
+      bottlesTaken: deducted,
       trays: count / BOTTLES_PER_TRAY,
       size: sowSize,
       expectedPlants: expected,

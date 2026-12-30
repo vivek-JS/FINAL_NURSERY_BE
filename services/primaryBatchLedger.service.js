@@ -261,8 +261,8 @@ async function loadSowPair(batchId) {
     "primaryPlantReadyDays primaryR2PlantReadyDays primaryR3PlantReadyDays batchNumber"
   );
   if (!batch) throw new AppError("Batch not found", 404);
-  const ledger = await PrimaryBatchLedger.findOne({ batchId });
-  if (!ledger) throw new AppError(`Not enough bottles on hand for ${batch.batchNumber || "this batch"}`, 400);
+  const ledger = await loadOrCreateLedger(batchId);
+  if (!ledger) throw new AppError("Could not open primary ledger", 400);
   return { batch, ledger };
 }
 
