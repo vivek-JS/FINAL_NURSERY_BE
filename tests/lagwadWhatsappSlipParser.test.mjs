@@ -162,6 +162,7 @@ Ellipot =19440
    Total  =31200`;
 
 test("Ready SB vehicle unload is lagwad slip (Cup / Ellipot)", () => {
+  const y = new Date().getFullYear();
   assert.equal(looksLikeReadyLagwadUnloadMessage(READY_SB_UNLOAD), true);
   assert.equal(looksLikeLagwadSlipMessage(READY_SB_UNLOAD), true);
   const res = parseReadyLagwadUnloadSlip(READY_SB_UNLOAD);
@@ -173,6 +174,5 @@ test("Ready SB vehicle unload is lagwad slip (Cup / Ellipot)", () => {
   assert.equal(res.items[0].batchNumber, "SB_2812");
   assert.deepEqual(res.items[0].sizeSplit, { R1: 11760, R2: 0, R3: 19440 });
   assert.equal(res.calculatedTotal, 31200);
-  const y = new Date().getFullYear();
   assert.equal(res.inwardDate, `${y}-12-28`);
 });
