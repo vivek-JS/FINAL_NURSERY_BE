@@ -121,13 +121,21 @@ export async function toInboundMessage(raw, { socket, sendText }) {
   const quotedContent = ctx?.quotedMessage ? normalizeMessageContent(ctx.quotedMessage) : null;
   const quotedType = quotedContent ? getContentType(quotedContent) : undefined;
 
+  const body = extractText(content, type);
   return {
     id: { id: key.id, _serialized: key.id },
     from,
     chatJid,
     author: sender.author,
     senderPhone: sender.senderPhone,
-    body: extractText(content, type),
+    body,
+    /** Image/video/document caption (same as body for those types; explicit for handlers). */
+    caption:
+      type === "imageMessage" ||
+      type === "videoMessage" ||
+      type === "documentMessage"
+        ? body
+        : "",
     fromMe: Boolean(key.fromMe),
     isStatus: isJidStatusBroadcast(chatJid),
     hasMedia: MEDIA_TYPES.has(type),
@@ -163,7 +171,7 @@ export async function toInboundMessage(raw, { socket, sendText }) {
     },
     reply: (text) => sendOrThrow(sendText, chatJid, text, { quoted: raw }),
     downloadMedia: async () => {
-      if (type !== "imageMessage" && type !== "audioMessage") return null;
+      if (type !== "imageMessage" && type !== "audioMessage" && type !== "documentMessage") return null;
       const { downloadMediaMessage } = await import("baileys");
       const buffer = await downloadMediaMessage(
         raw,
@@ -176,9 +184,15 @@ export async function toInboundMessage(raw, { socket, sendText }) {
       );
       if (!Buffer.isBuffer(buffer)) return null;
       const audioMime = content?.audioMessage?.mimetype || "audio/ogg";
+      const docMime = content?.documentMessage?.mimetype || "application/pdf";
       return {
         buffer,
-        mimetype: type === "audioMessage" ? audioMime : content?.imageMessage?.mimetype || "image/jpeg",
+        mimetype:
+          type === "audioMessage"
+            ? audioMime
+            : type === "documentMessage"
+              ? docMime
+              : content?.imageMessage?.mimetype || "image/jpeg",
       };
     },
   };

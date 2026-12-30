@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  aiReadingSafeForLoad,
+  buildCrateFollowTextFromAiReading,
   inventedQuantities,
   maskPhones,
   normalizeAiReading,
@@ -45,4 +47,24 @@ test("AI output is cleaned and an unknown intent is refused", () => {
 test("the trial does nothing unless it is switched on", async () => {
   delete process.env.WHATSAPP_HARDENING_AI_TRIAL;
   assert.equal(await runHardeningAiTrial({ id: "x", body: "पुरंदर 2800 टाका", chatJid: "1@g.us" }), null);
+});
+
+test("AI load fallback rebuilds crate-follow text", () => {
+  const reading = normalizeAiReading({
+    intent: "LOAD",
+    lines: [{ variety: "15 नंबर", sowingDate: "17/12", qty: 5600 }],
+    confidence: "high",
+  });
+  assert.equal(buildCrateFollowTextFromAiReading(reading), "15 नंबर 17/12 5600");
+  const withGh = normalizeAiReading({
+    intent: "LOAD",
+    lines: [{ variety: "GH 15 नंबर", sowingDate: "17/12", qty: 5600 }],
+    confidence: "high",
+  });
+  assert.equal(buildCrateFollowTextFromAiReading(withGh), "gh GH 15 नंबर 17/12 5600");
+  assert.equal(aiReadingSafeForLoad(reading, "Gh 15 नंबर 17/12 5600").ok, true);
+  assert.equal(
+    aiReadingSafeForLoad({ ...reading, confidence: "medium" }, "Gh 15 नंबर 17/12 5600").reason,
+    "confidence"
+  );
 });

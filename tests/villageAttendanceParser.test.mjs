@@ -4,6 +4,7 @@ import {
   looksLikeVillageAttendanceMessage,
   parseVillageAttendanceMessage,
 } from "../services/villageAttendanceParser.service.js";
+import { parseCrateFollowMessage } from "../services/secondaryHardeningDispatch/parser.js";
 
 const SECONDARY_SAMPLE = `गड  
 नशिराबाद -04
@@ -163,4 +164,9 @@ test("youtube facebook instagram and farmer-visit stats are not village attendan
   assert.equal(res.villages.length, 0);
   assert.equal(res.totalLadies, 0);
   assert.equal(res.totalWorkers, 0);
+});
+
+test("हजेरी primary sheets are not dispatch load lines", () => {
+  assert.equal(looksLikeVillageAttendanceMessage(PRIMARY_SAMPLE), true);
+  assert.equal(parseCrateFollowMessage(PRIMARY_SAMPLE), null);
 });

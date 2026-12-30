@@ -20,6 +20,9 @@ const whatsappHardeningAiTrialSchema = new mongoose.Schema(
     wouldMatch: { type: [mongoose.Schema.Types.Mixed], default: [] },
     /** AI quantities not written as digits in the message: invented, or spelled out like चार हजार. Check these first. */
     inventedQty: { type: [Number], default: [] },
+    /** trial = log only; load_fallback = rules missed, AI retried load path */
+    mode: { type: String, enum: ["trial", "load_fallback"], default: "trial" },
+    loadFallback: { type: mongoose.Schema.Types.Mixed, default: null },
     createdAt: { type: Date, default: Date.now },
   },
   { versionKey: false }

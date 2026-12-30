@@ -147,6 +147,25 @@ function chatKeyOf(msg) {
   return String(msg.chatJid || msg.from || "").trim();
 }
 
+/** Text or image/video caption — group load photos almost always use caption, not body. */
+function inboundMessageText(msg) {
+  return String(msg?.body || msg?.caption || "").trim();
+}
+
+/** Reply “डिस्पॅच सापडला नाही” only for real shed/batch/sowing load lines — not stray parses. */
+export function shouldWarnNoDispatchMatch(parsed) {
+  if (parsed?.kind !== "load" || !parsed.lines?.length) return false;
+  return parsed.lines.some((line) => {
+    if (line?.shed || line?.batchNumber) return true;
+    const pickQty = (line?.picks || []).reduce((sum, pick) => sum + (Number(pick?.qty) || 0), 0);
+    const qty = Math.max(Number(line?.qty) || 0, pickQty);
+    if (qty < 1) return false;
+    const label = `${line?.variety || ""} ${line?.plant || ""}`;
+    if (/लेड[ीि]|ladies|हजेरी|प्रायमरी|primary|मुले|gents/i.test(label)) return false;
+    return Boolean(line?.variety || line?.plant || pickQty > 0);
+  });
+}
+
 /** Last-10 phone, else the participant JID. Group `from` is the group, so do not use it. */
 function sessionSenderOf(msg) {
   const phone = String(msg?.senderPhone || "").replace(/\D/g, "");
@@ -733,7 +752,7 @@ export async function handleHardeningLoadInboundMessage(msg) {
   if (!isEnabled()) return { handled: false, reason: "disabled" };
   if (!msg || msg.fromMe || msg.isStatus) return { handled: false, reason: "ignored" };
 
-  const text = String(msg.body || "").trim();
+  const text = inboundMessageText(msg);
   // Primary lagwad/receive/dispatch slips are not vehicle loads. "Primary 9" / "Ladies 21" look like crate lines.
   if (looksLikePrimarySlip(text)) return { handled: false, reason: "primary_slip" };
   const { looksLikeSowingSlipMessage } = await import("../sowingWhatsappSlipParser.service.js");
@@ -743,6 +762,10 @@ export async function handleHardeningLoadInboundMessage(msg) {
   }
   const { looksLikeLagwadSlipMessage } = await import("../lagwadWhatsappSlipParser.service.js");
   if (looksLikeLagwadSlipMessage(text)) return { handled: false, reason: "lagwad_slip" };
+  const { looksLikeVillageAttendanceMessage } = await import("../villageAttendanceParser.service.js");
+  const { looksLikeHardeningDailyStatsMessage } = await import("../hardeningDailyStatsParser.service.js");
+  if (looksLikeVillageAttendanceMessage(text)) return { handled: false, reason: "attendance" };
+  if (looksLikeHardeningDailyStatsMessage(text)) return { handled: false, reason: "daily_stats" };
   const chatJid = chatKeyOf(msg);
   const sessionKey = sessionKeyOf(msg);
   const isGroup = chatJid.endsWith("@g.us");
@@ -856,9 +879,15 @@ export async function handleHardeningLoadInboundMessage(msg) {
     }
     return { handled: true, reason: "load_photo", transportId: sessionEarly.transportId };
   }
-  if (msg.type === "image" && !text && !sessionEarly?.transportId) {
-    await replyChat(msg, "फोटो कोणत्या गाडीची?\nD पाठवा, मग फोटो.");
-    return { handled: true, reason: "photo_needs_vehicle" };
+  if (msg.type === "image" && !sessionEarly?.transportId) {
+    const photoLoad = text ? parseCrateFollowMessage(text) : null;
+    const captionIsLoad = photoLoad?.kind === "load" && photoLoad.lines?.length;
+    if (!text || !captionIsLoad) {
+      if (!text) {
+        await replyChat(msg, "फोटो कोणत्या गाडीची?\nD पाठवा, मग फोटो.");
+        return { handled: true, reason: "photo_needs_vehicle" };
+      }
+    }
   }
 
   // "cancel D" / "cancel D 1215" — cancel that vehicle and stop anyone filling it.
@@ -1142,9 +1171,19 @@ export async function handleHardeningLoadInboundMessage(msg) {
     ) {
       const autoMatched = await handleAutoMatchBatchQtyMessage(msg, text, senderPhone);
       if (autoMatched?.handled) return autoMatched;
-      const body = String(text || msg.caption || "").trim();
+      const body = inboundMessageText(msg);
       const parsedNoD = body ? parseCrateFollowMessage(body) : null;
-      if (parsedNoD?.kind === "load" && parsedNoD.lines?.length) {
+      const { attemptHardeningAiLoadFallback } = await import("./aiLoadFallback.js");
+      const aiLoad = await attemptHardeningAiLoadFallback({
+        msg,
+        text: body,
+        parsedNoD,
+        senderPhone,
+        runDirectLoad: handleDirectDispatchLoad,
+        runAutoMatch: handleAutoMatchBatchQtyMessage,
+      });
+      if (aiLoad?.handled) return aiLoad;
+      if (shouldWarnNoDispatchMatch(parsedNoD)) {
         await replyChat(
           msg,
           "❌ या संख्येचा डिस्पॅच सापडला नाही.\nD <टोकन> पाठवा किंवा तात्पुरती एन्ट्रीसाठी सुरुवातीला E लावा (उदा. E पुरंदर 312 111)."
@@ -2700,7 +2739,7 @@ async function handleShortOrDriverReturn(msg, text, { isReturnGroup }) {
  */
 async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
   const chatJid = sessionKeyOf(msg);
-  const body = String(text || msg.caption || "").trim();
+  const body = String(text || inboundMessageText(msg) || "").trim();
   if (!body) return { handled: false };
 
   const parsed = parseCrateFollowMessage(body);
@@ -2928,7 +2967,7 @@ async function handleAutoMatchBatchQtyMessage(msg, text, senderPhone) {
 
 async function handleUnlinkedShedLoadMessage(msg, text, senderPhone) {
   const chatJid = chatKeyOf(msg);
-  const body = String(text || msg.caption || "").trim();
+  const body = inboundMessageText(msg) || String(text || "").trim();
   if (!body && msg.type !== "image") return { handled: false };
 
   const parsed = body ? parseCrateFollowMessage(body) : null;
