@@ -482,26 +482,32 @@ export function excessDisplayCards(rows, today, adjustByBatch, window) {
   );
 }
 
-/** Book cards after virtual out + cover — each sowing uses `virtualExcess`, not raw bookable. */
+/**
+ * Book cards on the virtual-cover API: bookable excess minus open-order cover on that bed.
+ * Virtual out (dispatched orders) is tracked separately and must not zero ready chips.
+ */
 export function excessCardsAfterVirtualCover(sowingRows, perSowing, today, adjustByBatch, window) {
   const byBatch = new Map();
   const byReq = new Map();
+  const byEntry = new Map();
   for (const row of perSowing || []) {
+    if (row.entryId) byEntry.set(String(row.entryId), row);
     if (row.batchId) byBatch.set(String(row.batchId), row);
     if (row.requestNumber) byReq.set(String(row.requestNumber), row);
   }
   const capped = (sowingRows || []).map((row) => {
     const per =
+      (row.entryId && byEntry.get(String(row.entryId))) ||
       (row.batchId && byBatch.get(String(row.batchId))) ||
       (row.requestNumber && byReq.get(String(row.requestNumber)));
-    const cap = intQty(per?.virtualExcess);
+    const reserved = intQty(per?.virtualCover);
     const stamped =
       row.bookableExcess != null && row.bookableExcess !== ""
         ? intQty(row.bookableExcess)
         : batchBookableExcess(row, row.sowingBufferPct || 0);
     return {
       ...row,
-      bookableExcess: Math.min(stamped, cap),
+      bookableExcess: Math.max(0, stamped - reserved),
     };
   });
   return excessDisplayCards(capped, today, adjustByBatch, window);
