@@ -91,6 +91,7 @@ export function batchNumbersMatch(a, b) {
 }
 
 export function looksLikeLagwadSlipMessage(text) {
+  if (looksLikeReadyLagwadUnloadMessage(text)) return true;
   const raw = String(text || "").trim();
   if (raw.length < 15) return false;
   const hasRSize = /\bR[123]\s*[-–:=]\s*\d+/i.test(raw);
@@ -98,6 +99,102 @@ export function looksLikeLagwadSlipMessage(text) {
   const hasHeader = LAGWAD_HEADER_RE.test(raw);
   const hasBatch = /\bbatch\b/i.test(raw);
   return hasHeader || hasBatch;
+}
+
+const READY_SB_RE = /ready\s*sb/i;
+const VEHICLE_UNLOADED_RE = /गाडी\s*खाली\s*केली/;
+const CUP_QTY_RE = /\bcup\s*=\s*([\d,]+)/i;
+const ELLIPOT_QTY_RE = /\bell+i?o?pot\s*=\s*([\d,]+)/i;
+
+function istTodayYmd() {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(new Date());
+  const [day, month, year] = parts.split("/");
+  return `${year}-${month}-${day}`;
+}
+
+/** Ready SB vehicle unload at shed — Cup / Ellepot counts (no R1/R2/R3). */
+export function looksLikeReadyLagwadUnloadMessage(text) {
+  const raw = String(text || "").trim();
+  if (raw.length < 20) return false;
+  if (!READY_SB_RE.test(raw) || !VEHICLE_UNLOADED_RE.test(raw)) return false;
+  return CUP_QTY_RE.test(raw) || ELLIPOT_QTY_RE.test(raw);
+}
+
+export function parseReadyLagwadUnloadSlip(text) {
+  const raw = String(text || "").trim();
+  if (!looksLikeReadyLagwadUnloadMessage(raw)) return null;
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/\*/g, "").trim())
+    .filter(Boolean);
+
+  let laboursLadies = 0;
+  let rawShed = "";
+  let cup = 0;
+  let ellipot = 0;
+  let reportedTotal = 0;
+
+  for (const line of lines) {
+    if (!laboursLadies && /^\d{1,3}$/.test(line)) {
+      laboursLadies = toInt(line);
+      continue;
+    }
+    const cupM = line.match(CUP_QTY_RE);
+    if (cupM) {
+      cup = toInt(cupM[1]);
+      continue;
+    }
+    const ellM = line.match(ELLIPOT_QTY_RE);
+    if (ellM) {
+      ellipot = toInt(ellM[1]);
+      continue;
+    }
+    const totM = line.match(TOTAL_LINE_RE);
+    if (totM) {
+      reportedTotal = toInt(totM[1]);
+      continue;
+    }
+    if (READY_SB_RE.test(line) && VEHICLE_UNLOADED_RE.test(line)) continue;
+    if (!rawShed && !/total|एकूण|cup|ell?i?pot/i.test(line)) {
+      rawShed = line.replace(/^\d{1,2}\s*[).:-]\s*/, "").trim();
+    }
+  }
+
+  const calculatedTotal = cup + ellipot;
+  if (calculatedTotal < 1 || !rawShed) return null;
+  if (!reportedTotal) reportedTotal = calculatedTotal;
+
+  return {
+    slipKind: "ready_sb_unload",
+    inwardDate: istTodayYmd(),
+    defaultBatch: "SB",
+    laboursLadies: Math.max(laboursLadies, 1),
+    laboursGents: 0,
+    reportedTotal,
+    calculatedTotal,
+    items: [
+      {
+        rawLine: rawShed,
+        rawShed,
+        batchNumber: "SB",
+        sizeSplit: { R1: cup, R2: 0, R3: ellipot },
+        sizeLabels: { R1: "Cup", R3: "Ellipot" },
+        reportedTotal: calculatedTotal,
+        totalPlants: calculatedTotal,
+        readyUnload: true,
+      },
+    ],
+  };
+}
+
+/** Standard आजची लागवड slip or ready SB unload. */
+export function parseAnyLagwadSlip(text) {
+  return parseReadyLagwadUnloadSlip(text) || parseLagwadSlip(text);
 }
 
 export function parseLagwadSlip(text) {
@@ -261,8 +358,15 @@ export function formatLagwadSaveReply(parsed, pendingItems = []) {
   );
   const rows = pendingItems.length ? pendingItems : parsed?.items || [];
   const names = [...new Set(rows.map((it) => String(it.pollyhouse || it.rawShed || "").trim()).filter(Boolean))];
-  const lines = ["✅ लागवड नोंद सेव्ह झाली"];
+  const ready = parsed?.slipKind === "ready_sb_unload";
+  const lines = [ready ? "✅ Ready SB लागवड — नोंद सेव्ह (मंजुरी बाकी)" : "✅ लागवड नोंद सेव्ह झाली"];
   if (names.length) lines.push(names.join(", "));
+  if (ready && rows[0]?.sizeSplit) {
+    const cup = Number(rows[0].sizeSplit.R1) || 0;
+    const ell = Number(rows[0].sizeSplit.R3) || 0;
+    if (cup > 0) lines.push(`Cup ${cup.toLocaleString("en-IN")}`);
+    if (ell > 0) lines.push(`Ellipot ${ell.toLocaleString("en-IN")}`);
+  }
   if (total > 0) lines.push(`${total.toLocaleString("en-IN")} रोपे`);
   return lines.join("\n");
 }

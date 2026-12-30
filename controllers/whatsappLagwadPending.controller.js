@@ -3,7 +3,7 @@ import PlantCms from "../models/plantCms.model.js";
 import Shade from "../models/shadeSchema.model.js";
 import WhatsAppLagwadPending from "../models/whatsappLagwadPending.model.js";
 import { secondaryDirectLagwad } from "./plantOutward.controller.js";
-import { parseLagwadSlip } from "../services/lagwadWhatsappSlipParser.service.js";
+import { parseAnyLagwadSlip } from "../services/lagwadWhatsappSlipParser.service.js";
 import { buildLagwadPendingItems } from "../services/whatsappLagwadInbound.service.js";
 import { splitLagwadQtyForSlot } from "../utility/lagwadSlotPlantsSplit.js";
 import { refreshPlantOutwardExpected } from "../services/stockExpectedRefresh.service.js";
@@ -119,17 +119,19 @@ export async function parseLagwadMessageToPending(req, res) {
     if (!text) {
       return res.status(400).json({ success: false, message: "Please paste a lagwad message" });
     }
-    const parsed = parseLagwadSlip(text);
-    if (!parsed.items.length) {
+    const parsed = parseAnyLagwadSlip(text);
+    if (!parsed?.items?.length) {
       return res.status(400).json({
         success: false,
-        message: "Could not find lagwad rows. Use numbered sheds (1) पुरंदर) or Shade name with R1 / R2 / R3.",
+        message:
+          "Could not find lagwad rows. Use आजची लागवड (R1/R2/R3) or Ready SB गाडी खाली केली with Cup/Ellipot.",
       });
     }
     const items = await buildLagwadPendingItems(parsed);
     const inwardDate = parsed.inwardDate || new Date().toISOString().slice(0, 10);
     const doc = await WhatsAppLagwadPending.create({
       status: "pending",
+      slipKind: parsed.slipKind || "standard",
       groupJid: "erp-manual",
       senderPhone: req.user?.name || req.user?.email || "ERP",
       rawMessage: text,
@@ -166,6 +168,8 @@ export async function approveWhatsAppPendingLagwad(req, res) {
     const finalDate = String(inwardDate || doc.inwardDate || new Date().toISOString().slice(0, 10)).trim();
     const ladies = Number(laboursLadies ?? doc.laboursLadies) || 0;
     const gents = Number(laboursGents ?? doc.laboursGents) || 0;
+    const markReadyLagwad = doc.slipKind === "ready_sb_unload";
+    const sizeRemarks = { R1: "Cup", R3: "Ellipot" };
 
     const editedItems = Array.isArray(items) && items.length ? items : doc.items.toObject();
     const updatedItems = [];
@@ -195,8 +199,10 @@ export async function approveWhatsAppPendingLagwad(req, res) {
         defaultedToBananaG9: Boolean(raw.defaultedToBananaG9),
         sizeSplit: { R1: r1, R2: r2, R3: r3 },
         totalPlants,
-        ...expectedOfSplit({ R1: r1, R2: r2, R3: r3 }),
-        mortalityPct: 10,
+        ...(markReadyLagwad
+          ? { expectedPlants: totalPlants, expectedMortality: 0 }
+          : expectedOfSplit({ R1: r1, R2: r2, R3: r3 })),
+        mortalityPct: markReadyLagwad ? 0 : 10,
         cavity,
         recorded: Boolean(raw.recorded),
         recordError: "",
@@ -209,17 +215,25 @@ export async function approveWhatsAppPendingLagwad(req, res) {
         } else {
           const trays = Math.ceil(totalPlants / cavity);
           const readyDate = new Date(finalDate);
-          readyDate.setDate(readyDate.getDate() + 30);
+          if (!markReadyLagwad) readyDate.setDate(readyDate.getDate() + 30);
+          const dispatchDay = markReadyLagwad
+            ? finalDate
+            : readyDate.toISOString().slice(0, 10);
           const body = {
             sizeSplit: { R1: r1, R2: r2, R3: r3 },
             cavity,
             numberOfTrays: trays,
             secondaryInwardDate: finalDate,
-            dateOfDispatch: readyDate.toISOString().slice(0, 10),
+            dateOfDispatch: dispatchDay,
             pollyhouse,
-            laboursLadies: ladies,
+            laboursLadies: Math.max(ladies + gents, 1),
             laboursGents: gents,
-            remarks: "Approved from WhatsApp lagwad slip",
+            remarks: markReadyLagwad
+              ? "WhatsApp Ready SB गाडी खाली"
+              : "Approved from WhatsApp lagwad slip",
+            ...(markReadyLagwad
+              ? { markReadyLagwad: true, sizeRemarks }
+              : {}),
           };
           const result = await runSecondaryDirectLagwad(batchId, body, req.user);
           if (result.ok) {

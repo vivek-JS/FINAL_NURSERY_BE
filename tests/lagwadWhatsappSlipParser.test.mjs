@@ -4,7 +4,9 @@ import {
   batchNumbersMatch,
   formatLagwadSaveReply,
   looksLikeLagwadSlipMessage,
+  looksLikeReadyLagwadUnloadMessage,
   parseLagwadSlip,
+  parseReadyLagwadUnloadSlip,
 } from "../services/lagwadWhatsappSlipParser.service.js";
 import { parseCrateFollowMessage } from "../services/secondaryHardeningDispatch/parser.js";
 
@@ -148,4 +150,24 @@ test("matches jammed batch codes like 12RB and RB12 with RB_12", () => {
   assert.equal(batchNumbersMatch("12RB", "RB_13"), false);
   assert.equal(batchNumbersMatch("12CB", "CB_12"), true);
   assert.equal(batchNumbersMatch("12CB", "RB_12"), false);
+});
+
+const READY_SB_UNLOAD = `5
+प्रतापगड 
+Ready SB गाडी खाली केली 
+Cup  =11760
+Ellipot =19440
+   Total  =31200`;
+
+test("Ready SB vehicle unload is lagwad slip (Cup / Ellipot)", () => {
+  assert.equal(looksLikeReadyLagwadUnloadMessage(READY_SB_UNLOAD), true);
+  assert.equal(looksLikeLagwadSlipMessage(READY_SB_UNLOAD), true);
+  const res = parseReadyLagwadUnloadSlip(READY_SB_UNLOAD);
+  assert.equal(res.slipKind, "ready_sb_unload");
+  assert.equal(res.laboursLadies, 5);
+  assert.equal(res.items.length, 1);
+  assert.equal(res.items[0].rawShed, "प्रतापगड");
+  assert.equal(res.items[0].batchNumber, "SB");
+  assert.deepEqual(res.items[0].sizeSplit, { R1: 11760, R2: 0, R3: 19440 });
+  assert.equal(res.calculatedTotal, 31200);
 });

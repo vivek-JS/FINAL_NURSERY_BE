@@ -12,7 +12,7 @@ import {
   batchNumbersMatch,
   formatLagwadSaveReply,
   looksLikeLagwadSlipMessage,
-  parseLagwadSlip,
+  parseAnyLagwadSlip,
 } from "./lagwadWhatsappSlipParser.service.js";
 import { alertAdmins } from "./whatsappAlertService.js";
 import { sendWhatsAppText } from "./whatsapp/transport.js";
@@ -145,17 +145,20 @@ export async function buildLagwadPendingItems(parsed) {
     const r1 = Number(it.sizeSplit?.R1) || 0;
     const r2 = Number(it.sizeSplit?.R2) || 0;
     const r3 = Number(it.sizeSplit?.R3) || 0;
-    const expected = ["R1", "R2", "R3"].reduce(
-      (sum, code) => {
-        const qty = code === "R1" ? r1 : code === "R2" ? r2 : r3;
-        const split = splitLagwadQtyForSlot(qty, 10);
-        return {
-          expectedPlants: sum.expectedPlants + split.actualPlants,
-          expectedMortality: sum.expectedMortality + split.expectedMortality,
-        };
-      },
-      { expectedPlants: 0, expectedMortality: 0 }
-    );
+    const readyUnload = Boolean(it.readyUnload);
+    const expected = readyUnload
+      ? { expectedPlants: r1 + r2 + r3, expectedMortality: 0 }
+      : ["R1", "R2", "R3"].reduce(
+          (sum, code) => {
+            const qty = code === "R1" ? r1 : code === "R2" ? r2 : r3;
+            const split = splitLagwadQtyForSlot(qty, 10);
+            return {
+              expectedPlants: sum.expectedPlants + split.actualPlants,
+              expectedMortality: sum.expectedMortality + split.expectedMortality,
+            };
+          },
+          { expectedPlants: 0, expectedMortality: 0 }
+        );
 
     return {
       rawLine: it.rawLine || "",
@@ -173,7 +176,7 @@ export async function buildLagwadPendingItems(parsed) {
       totalPlants: r1 + r2 + r3,
       expectedPlants: expected.expectedPlants,
       expectedMortality: expected.expectedMortality,
-      mortalityPct: 10,
+      mortalityPct: readyUnload ? 0 : 10,
       cavity: DEFAULT_CAVITY,
       recorded: false,
       recordError: "",
@@ -200,14 +203,15 @@ export async function handleLagwadSlipInboundMessage(msg) {
   }
   markSeen(msgId);
 
-  const parsed = parseLagwadSlip(text);
-  if (!parsed.items.length) return { handled: false, reason: "no_items" };
+  const parsed = parseAnyLagwadSlip(text);
+  if (!parsed?.items?.length) return { handled: false, reason: "no_items" };
 
   const items = await buildLagwadPendingItems(parsed);
   const inwardDate = parsed.inwardDate || new Date().toISOString().slice(0, 10);
 
   const doc = await WhatsAppLagwadPending.create({
     status: "pending",
+    slipKind: parsed.slipKind || "standard",
     whatsappMessageId: msgId || undefined,
     groupJid: from,
     senderPhone: msg._data?.notifyName || "",
@@ -222,8 +226,9 @@ export async function handleLagwadSlipInboundMessage(msg) {
 
   console.log(`[LagwadInbound] saved pending id=${doc._id} items=${items.length} date=${inwardDate}`);
 
+  const readyTitle = parsed.slipKind === "ready_sb_unload" ? "Ready SB unload" : "Lagwad";
   const lines = [
-    `🌱 *WhatsApp Lagwad — Pending Approval*`,
+    `🌱 *WhatsApp ${readyTitle} — Pending Approval*`,
     `Date: ${inwardDate} | Total: ${(parsed.calculatedTotal || 0).toLocaleString("en-IN")}`,
     ...items.map(
       (it) =>

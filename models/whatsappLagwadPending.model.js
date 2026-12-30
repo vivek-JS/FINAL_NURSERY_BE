@@ -41,6 +41,8 @@ const whatsappLagwadPendingSchema = new mongoose.Schema(
     groupJid: { type: String, default: "" },
     senderPhone: { type: String, default: "" },
     rawMessage: { type: String, default: "" },
+    /** standard = आजची लागवड R1/R2/R3; ready_sb_unload = Ready SB गाडी खाली Cup/Ellipot */
+    slipKind: { type: String, default: "standard", index: true },
     inwardDate: { type: String, default: "" }, // YYYY-MM-DD
     laboursLadies: { type: Number, default: 0 },
     laboursGents: { type: Number, default: 0 },

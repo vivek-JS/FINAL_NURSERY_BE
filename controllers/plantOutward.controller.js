@@ -4525,7 +4525,10 @@ const secondaryDirectLagwad = catchAsync(async (req, res, next) => {
     secondaryPlantReadyDays,
     createBatchIfMissing,
     importSource,
+    markReadyLagwad: markReadyLagwadRaw,
+    sizeRemarks,
   } = req.body ?? {};
+  const markReadyLagwad = markReadyLagwadRaw === true || String(markReadyLagwadRaw || "").toLowerCase() === "true";
   const secondaryInwardDate = secondaryInwardDateRaw
     ? istCalendarDayUtc(secondaryInwardDateRaw)
     : null;
@@ -4646,6 +4649,14 @@ const secondaryDirectLagwad = catchAsync(async (req, res, next) => {
             : Math.max(1, Math.ceil(sr.plants / cavityNum));
         const bottlesNum = traysNum;
 
+        const sizeLabel = sizeRemarks && typeof sizeRemarks === "object" ? String(sizeRemarks[sr.size] || "").trim() : "";
+        const rowRemarks = [
+          remarksStr || `Direct lagwad · ${sr.size}`,
+          sizeLabel,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        const bypassNow = markReadyLagwad ? new Date() : null;
         const secondaryInwardEntry = {
           secondaryInwardDate,
           numberOfBottles: bottlesNum,
@@ -4658,10 +4669,20 @@ const secondaryDirectLagwad = catchAsync(async (req, res, next) => {
           laboursEngaged,
           transferStatus: "available",
           dateOfDispatch: rowDispatchDate ?? job.dateOfDispatch,
-          remarks: remarksStr || `Direct lagwad · ${sr.size}`,
+          remarks: rowRemarks,
           ...(importTag ? { importSource: importTag } : {}),
-          ...(sizeDaysUsed > 0 ? { readyDays: sizeDaysUsed } : {}),
-          ...(rowExpectedReady ? { expectedReadyDate: rowExpectedReady } : {}),
+          ...(sizeDaysUsed > 0 && !markReadyLagwad ? { readyDays: sizeDaysUsed } : {}),
+          ...(rowExpectedReady && !markReadyLagwad ? { expectedReadyDate: rowExpectedReady } : {}),
+          ...(markReadyLagwad
+            ? {
+                readinessBypassAt: bypassNow,
+                readinessBypassReason: "WhatsApp Ready SB unload",
+                mortalityPct: 0,
+                expectedPlants: sr.plants,
+                expectedMortality: 0,
+                expectedReadyDate: bypassNow,
+              }
+            : {}),
         };
 
         plantOutward.secondaryInward.push(secondaryInwardEntry);
