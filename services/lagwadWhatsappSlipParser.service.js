@@ -133,6 +133,16 @@ export function parseStandaloneLagwadDateLine(line) {
   return `${yy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
 }
 
+/** Ready SB unload batch from lagwad day: 2026-12-28 → SB_2812 (day + month). */
+export function readySbBatchFromInwardDate(inwardDate) {
+  const m = String(inwardDate || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return "SB";
+  const dd = parseInt(m[3], 10);
+  const mm = parseInt(m[2], 10);
+  if (!dd || !mm) return "SB";
+  return `SB_${dd}${mm}`;
+}
+
 /** Ready SB vehicle unload at shed — Cup / Ellepot counts (no R1/R2/R3). */
 export function looksLikeReadyLagwadUnloadMessage(text) {
   const raw = String(text || "").trim();
@@ -191,10 +201,13 @@ export function parseReadyLagwadUnloadSlip(text) {
   if (calculatedTotal < 1 || !rawShed) return null;
   if (!reportedTotal) reportedTotal = calculatedTotal;
 
+  const inward = inwardDate || istTodayYmd();
+  const batchNumber = readySbBatchFromInwardDate(inward);
+
   return {
     slipKind: "ready_sb_unload",
-    inwardDate: inwardDate || istTodayYmd(),
-    defaultBatch: "SB",
+    inwardDate: inward,
+    defaultBatch: batchNumber,
     laboursLadies: Math.max(laboursLadies, 1),
     laboursGents: 0,
     reportedTotal,
@@ -203,7 +216,7 @@ export function parseReadyLagwadUnloadSlip(text) {
       {
         rawLine: rawShed,
         rawShed,
-        batchNumber: "SB",
+        batchNumber,
         sizeSplit: { R1: cup, R2: 0, R3: ellipot },
         sizeLabels: { R1: "Cup", R3: "Ellipot" },
         reportedTotal: calculatedTotal,

@@ -7,6 +7,7 @@ import {
   looksLikeReadyLagwadUnloadMessage,
   parseLagwadSlip,
   parseReadyLagwadUnloadSlip,
+  readySbBatchFromInwardDate,
 } from "../services/lagwadWhatsappSlipParser.service.js";
 import { parseCrateFollowMessage } from "../services/secondaryHardeningDispatch/parser.js";
 
@@ -168,7 +169,8 @@ test("Ready SB vehicle unload is lagwad slip (Cup / Ellipot)", () => {
   assert.equal(res.laboursLadies, 5);
   assert.equal(res.items.length, 1);
   assert.equal(res.items[0].rawShed, "प्रतापगड");
-  assert.equal(res.items[0].batchNumber, "SB");
+  assert.equal(readySbBatchFromInwardDate(`${y}-12-28`), "SB_2812");
+  assert.equal(res.items[0].batchNumber, "SB_2812");
   assert.deepEqual(res.items[0].sizeSplit, { R1: 11760, R2: 0, R3: 19440 });
   assert.equal(res.calculatedTotal, 31200);
   const y = new Date().getFullYear();
