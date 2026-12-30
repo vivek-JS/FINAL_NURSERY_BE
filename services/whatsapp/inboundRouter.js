@@ -191,6 +191,10 @@ async function routeInbound(raw) {
   const folio = await handleFolioExpenseInboundMessage(msg).catch(logError("Folio expense inbound"));
   if (folio?.handled) return;
 
+  const { handleCommissionWhatsappInboundMessage } = await import("../whatsappCommissionInbound.service.js");
+  const commission = await handleCommissionWhatsappInboundMessage(msg).catch(logError("Commission inbound"));
+  if (commission?.handled) return;
+
   try {
     const { handleHealthChallengeInbound } = await import(
       "../../modules/health-challenge/inbound.js"

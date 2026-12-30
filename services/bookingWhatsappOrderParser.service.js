@@ -154,7 +154,7 @@ export function looseKey(value) {
   return x
 }
 
-function similarity(a, b) {
+export function similarity(a, b) {
   const ka = looseKey(a)
   const kb = looseKey(b)
   if (!ka || !kb) return 0

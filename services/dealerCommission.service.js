@@ -4,6 +4,7 @@ import PlantCms from "../models/plantCms.model.js";
 import CMS from "../models/cms.model.js";
 import DealerCommissionRate from "../models/dealerCommissionRate.model.js";
 import DealerCommissionSettlement from "../models/dealerCommissionSettlement.model.js";
+import User from "../models/user.model.js";
 
 export const DEFAULT_COMMISSION_RATE = 1;
 
@@ -869,6 +870,58 @@ export async function fetchDealerCommissionSheet(dealerId, { startDate, endDate 
       endDate,
     }),
   };
+}
+
+export const COMMISSION_SHEET_START = "2026-10-01";
+
+export function dealersWithCommission(rows) {
+  return (Array.isArray(rows) ? rows : [])
+    .filter((row) => Number(row?.expectedCommission) > 0)
+    .sort(
+      (a, b) =>
+        Number(b.expectedCommission) - Number(a.expectedCommission) ||
+        String(a.name || "").localeCompare(String(b.name || ""))
+    );
+}
+
+async function mapPool(items, limit, worker) {
+  const list = Array.isArray(items) ? items : [];
+  const out = new Array(list.length);
+  let next = 0;
+  async function run() {
+    while (next < list.length) {
+      const index = next;
+      next += 1;
+      out[index] = await worker(list[index], index);
+    }
+  }
+  const workers = Array.from({ length: Math.min(limit, list.length) || 0 }, () => run());
+  await Promise.all(workers);
+  return out;
+}
+
+/** Dealer sheet totals for a dispatch-date period. Dealers with expected commission 0 are left out. */
+export async function listDealerCommissionSummaries({ startDate, endDate } = {}) {
+  const dealers = await User.find({
+    $or: [{ jobTitle: "DEALER" }, { role: "DEALER" }],
+    isDisabled: { $ne: true },
+  })
+    .select("name")
+    .lean();
+
+  const rows = await mapPool(dealers, 4, async (dealer) => {
+    const sheet = await fetchDealerCommissionSheet(dealer._id, { startDate, endDate });
+    return {
+      id: String(dealer._id),
+      name: dealer.name || "Dealer",
+      expectedCommission: Number(sheet?.totals?.expectedCommission) || 0,
+      actualCommission: Number(sheet?.totals?.actualCommission) || 0,
+      orders: Number(sheet?.totals?.orders) || 0,
+      balanceAmount: Number(sheet?.totals?.balanceAmount) || 0,
+    };
+  });
+
+  return dealersWithCommission(rows);
 }
 
 export async function syncCommissionRatesFromPlants(updatedBy = null) {
