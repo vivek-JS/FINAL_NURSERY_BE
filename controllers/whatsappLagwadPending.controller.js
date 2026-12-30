@@ -169,7 +169,6 @@ export async function approveWhatsAppPendingLagwad(req, res) {
     const ladies = Number(laboursLadies ?? doc.laboursLadies) || 0;
     const gents = Number(laboursGents ?? doc.laboursGents) || 0;
     const markReadyLagwad = doc.slipKind === "ready_sb_unload";
-    const sizeRemarks = { R1: "Cup", R3: "Ellipot" };
 
     const editedItems = Array.isArray(items) && items.length ? items : doc.items.toObject();
     const updatedItems = [];
@@ -177,9 +176,27 @@ export async function approveWhatsAppPendingLagwad(req, res) {
 
     for (let i = 0; i < editedItems.length; i += 1) {
       const raw = editedItems[i];
-      const r1 = Math.max(0, Math.floor(Number(raw.sizeSplit?.R1) || 0));
-      const r2 = Math.max(0, Math.floor(Number(raw.sizeSplit?.R2) || 0));
-      const r3 = Math.max(0, Math.floor(Number(raw.sizeSplit?.R3) || 0));
+      let r1 = Math.max(0, Math.floor(Number(raw.sizeSplit?.R1) || 0));
+      let r2 = Math.max(0, Math.floor(Number(raw.sizeSplit?.R2) || 0));
+      let r3 = Math.max(0, Math.floor(Number(raw.sizeSplit?.R3) || 0));
+      let readyUnloadNote = String(raw.readyUnloadNote || "").trim();
+      if (markReadyLagwad) {
+        let cupQ = Math.max(0, Math.floor(Number(raw.cupQty) || 0));
+        let ellQ = Math.max(0, Math.floor(Number(raw.ellipotQty) || 0));
+        if (!cupQ && !ellQ && r3 > 0) {
+          cupQ = r1;
+          ellQ = r3;
+        }
+        if (!readyUnloadNote && (cupQ > 0 || ellQ > 0)) {
+          const parts = [];
+          if (cupQ > 0) parts.push(`Cup ${cupQ.toLocaleString("en-IN")}`);
+          if (ellQ > 0) parts.push(`Ellipot ${ellQ.toLocaleString("en-IN")}`);
+          readyUnloadNote = parts.join(" · ");
+        }
+        r1 = r1 + r2 + r3;
+        r2 = 0;
+        r3 = 0;
+      }
       const totalPlants = r1 + r2 + r3;
       const cavity = Math.max(1, Math.floor(Number(raw.cavity) || DEFAULT_CAVITY));
       const pollyhouse = String(raw.pollyhouse || raw.rawShed || "").trim();
@@ -198,6 +215,9 @@ export async function approveWhatsAppPendingLagwad(req, res) {
         subtypeName: raw.subtypeName || "",
         defaultedToBananaG9: Boolean(raw.defaultedToBananaG9),
         sizeSplit: { R1: r1, R2: r2, R3: r3 },
+        cupQty: Math.max(0, Math.floor(Number(raw.cupQty) || 0)),
+        ellipotQty: Math.max(0, Math.floor(Number(raw.ellipotQty) || 0)),
+        readyUnloadNote,
         totalPlants,
         ...(markReadyLagwad
           ? { expectedPlants: totalPlants, expectedMortality: 0 }
@@ -229,11 +249,9 @@ export async function approveWhatsAppPendingLagwad(req, res) {
             laboursLadies: Math.max(ladies + gents, 1),
             laboursGents: gents,
             remarks: markReadyLagwad
-              ? "WhatsApp Ready SB गाडी खाली"
+              ? ["WhatsApp Ready SB गाडी खाली", readyUnloadNote].filter(Boolean).join(" · ")
               : "Approved from WhatsApp lagwad slip",
-            ...(markReadyLagwad
-              ? { markReadyLagwad: true, sizeRemarks }
-              : {}),
+            ...(markReadyLagwad ? { markReadyLagwad: true } : {}),
           };
           const result = await runSecondaryDirectLagwad(batchId, body, req.user);
           if (result.ok) {

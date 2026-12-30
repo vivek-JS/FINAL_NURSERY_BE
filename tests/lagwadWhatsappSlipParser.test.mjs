@@ -172,7 +172,11 @@ test("Ready SB vehicle unload is lagwad slip (Cup / Ellipot)", () => {
   assert.equal(res.items[0].rawShed, "प्रतापगड");
   assert.equal(readySbBatchFromInwardDate(`${y}-12-28`), "SB_2812");
   assert.equal(res.items[0].batchNumber, "SB_2812");
-  assert.deepEqual(res.items[0].sizeSplit, { R1: 11760, R2: 0, R3: 19440 });
+  assert.deepEqual(res.items[0].sizeSplit, { R1: 31200, R2: 0, R3: 0 });
+  assert.equal(res.items[0].cupQty, 11760);
+  assert.equal(res.items[0].ellipotQty, 19440);
+  assert.match(res.items[0].readyUnloadNote, /Cup.*11,760/);
+  assert.match(res.items[0].readyUnloadNote, /Ellipot.*19,440/);
   assert.equal(res.calculatedTotal, 31200);
   assert.equal(res.inwardDate, `${y}-12-28`);
 });

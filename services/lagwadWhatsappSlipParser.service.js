@@ -203,6 +203,10 @@ export function parseReadyLagwadUnloadSlip(text) {
 
   const inward = inwardDate || istTodayYmd();
   const batchNumber = readySbBatchFromInwardDate(inward);
+  const noteParts = [];
+  if (cup > 0) noteParts.push(`Cup ${cup.toLocaleString("en-IN")}`);
+  if (ellipot > 0) noteParts.push(`Ellipot ${ellipot.toLocaleString("en-IN")}`);
+  const readyUnloadNote = noteParts.join(" · ");
 
   return {
     slipKind: "ready_sb_unload",
@@ -217,8 +221,11 @@ export function parseReadyLagwadUnloadSlip(text) {
         rawLine: rawShed,
         rawShed,
         batchNumber,
-        sizeSplit: { R1: cup, R2: 0, R3: ellipot },
-        sizeLabels: { R1: "Cup", R3: "Ellipot" },
+        /** All plants on R1 — Cup/Ellipot are remarks only, not R3. */
+        sizeSplit: { R1: calculatedTotal, R2: 0, R3: 0 },
+        cupQty: cup,
+        ellipotQty: ellipot,
+        readyUnloadNote,
         reportedTotal: calculatedTotal,
         totalPlants: calculatedTotal,
         readyUnload: true,
@@ -396,11 +403,20 @@ export function formatLagwadSaveReply(parsed, pendingItems = []) {
   const ready = parsed?.slipKind === "ready_sb_unload";
   const lines = [ready ? "✅ Ready SB लागवड — नोंद सेव्ह (मंजुरी बाकी)" : "✅ लागवड नोंद सेव्ह झाली"];
   if (names.length) lines.push(names.join(", "));
-  if (ready && rows[0]?.sizeSplit) {
-    const cup = Number(rows[0].sizeSplit.R1) || 0;
-    const ell = Number(rows[0].sizeSplit.R3) || 0;
-    if (cup > 0) lines.push(`Cup ${cup.toLocaleString("en-IN")}`);
-    if (ell > 0) lines.push(`Ellipot ${ell.toLocaleString("en-IN")}`);
+  if (ready) {
+    const note = String(rows[0]?.readyUnloadNote || "").trim();
+    if (note) lines.push(note);
+    else {
+      const cup = Number(rows[0]?.cupQty ?? rows[0]?.sizeSplit?.R1) || 0;
+      const ell = Number(rows[0]?.ellipotQty) || 0;
+      if (cup > 0 || ell > 0) {
+        lines.push(
+          [cup > 0 ? `Cup ${cup.toLocaleString("en-IN")}` : "", ell > 0 ? `Ellipot ${ell.toLocaleString("en-IN")}` : ""]
+            .filter(Boolean)
+            .join(" · ")
+        );
+      }
+    }
   }
   if (total > 0) lines.push(`${total.toLocaleString("en-IN")} रोपे`);
   return lines.join("\n");
