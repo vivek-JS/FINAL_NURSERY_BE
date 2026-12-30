@@ -291,7 +291,7 @@ test("book cards use excess, so cover comes off and an own-bed out does not come
   assert.equal(cards[1].remaining, 91531);
 });
 
-test("virtual-cover book cards subtract open-order cover, not virtual out", () => {
+test("virtual-cover book cards use hand excess without virtual-cover FIFO subtract", () => {
   const sowings = [
     {
       batchId: "b1",
@@ -303,16 +303,14 @@ test("virtual-cover book cards subtract open-order cover, not virtual out", () =
       sowingBufferPct: 0,
     },
   ];
-  const raw = excessDisplayCards(sowings, "2026-12-30", new Map(), { daysBefore: 3, daysAfter: 10 });
-  assert.equal(raw.find((card) => card.isReady)?.remaining, 100000);
-  const capped = excessCardsAfterVirtualCover(
+  const cards = excessCardsAfterVirtualCover(
     sowings,
     [{ batchId: "b1", requestNumber: "SR-1", virtualExcess: 0, virtualCover: 15000 }],
     "2026-12-30",
     new Map(),
     { daysBefore: 3, daysAfter: 10 }
   );
-  assert.equal(capped.find((card) => card.isReady)?.remaining, 85000);
+  assert.equal(cards.find((card) => card.isReady)?.remaining, 100000);
 });
 
 test("book cards use sowing-entry bookableExcess when present", () => {

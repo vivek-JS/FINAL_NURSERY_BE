@@ -77,19 +77,25 @@ export function bookableExcess(doc) {
 }
 
 /**
- * Same excess as GET /sowing/entries/collection: linked-order cover + bed dispatch adjustments.
+ * Same Excess column as GET /sowing/entries (excessPlants), with linked-order cover.
+ * Dispatch bed adjustments apply only when non-zero (formulaExcess path on the list).
  */
 export function bookableExcessWithOrders(doc, orders = [], adjust = {}) {
   const attributed = attributedOrderPlants(doc, orders);
   const base = toSowingEntryListItem(doc, attributed);
+  const coveredOutFromOther = intQty(adjust.coveredOutFromOtherStock);
+  const otherOrderOut = intQty(adjust.otherOrderOutFromThisBed);
+  if (!coveredOutFromOther && !otherOrderOut) {
+    return intQty(base.excessPlants);
+  }
   const fields = excessFieldsForBatch(
     {
       ...doc,
       isIrrelevant: false,
       plantsSowed: base.sowedQuantity,
       orderCoveredPlants: base.bookedPlants,
-      coveredOutFromOtherStock: intQty(adjust.coveredOutFromOtherStock),
-      otherOrderOutFromThisBed: intQty(adjust.otherOrderOutFromThisBed),
+      coveredOutFromOtherStock: coveredOutFromOther,
+      otherOrderOutFromThisBed: otherOrderOut,
     },
     doc?.sowingBufferPct || 0
   );
