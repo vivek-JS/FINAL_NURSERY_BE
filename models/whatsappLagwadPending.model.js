@@ -26,6 +26,7 @@ const lagwadPendingItemSchema = new mongoose.Schema(
     cupQty: { type: Number, default: 0 },
     ellipotQty: { type: Number, default: 0 },
     readyUnloadNote: { type: String, default: "" },
+    readyUnloadKind: { type: String, default: "" },
     recorded: { type: Boolean, default: false },
     recordError: { type: String, default: "" },
   },

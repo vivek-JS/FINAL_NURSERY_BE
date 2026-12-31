@@ -133,14 +133,55 @@ export function parseStandaloneLagwadDateLine(line) {
   return `${yy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
 }
 
-/** Ready SB unload batch from lagwad day: 2026-12-28 → SB_2812 (day + month). */
-export function readySbBatchFromInwardDate(inwardDate) {
+/** Ready SB unload batch: 2026-12-28 + cup → SB_2812_cup, + ellipot → SB_2812_ellipot */
+export function readySbBatchFromInwardDate(inwardDate, kind = "") {
   const m = String(inwardDate || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return "SB";
+  if (!m) return kind ? `SB_${kind}` : "SB";
   const dd = parseInt(m[3], 10);
   const mm = parseInt(m[2], 10);
-  if (!dd || !mm) return "SB";
-  return `SB_${dd}${mm}`;
+  if (!dd || !mm) return kind ? `SB_${kind}` : "SB";
+  const base = `SB_${dd}${mm}`;
+  const k = String(kind || "")
+    .trim()
+    .toLowerCase();
+  if (k === "cup") return `${base}_cup`;
+  if (k === "ellipot" || k === "ellepot") return `${base}_ellipot`;
+  return base;
+}
+
+function readySbUnloadLineItems(rawShed, inwardDate, cup, ellipot) {
+  const items = [];
+  if (cup > 0) {
+    items.push({
+      rawLine: rawShed,
+      rawShed,
+      batchNumber: readySbBatchFromInwardDate(inwardDate, "cup"),
+      readyUnloadKind: "cup",
+      sizeSplit: { R1: cup, R2: 0, R3: 0 },
+      cupQty: cup,
+      ellipotQty: 0,
+      readyUnloadNote: `Cup ${cup.toLocaleString("en-IN")}`,
+      reportedTotal: cup,
+      totalPlants: cup,
+      readyUnload: true,
+    });
+  }
+  if (ellipot > 0) {
+    items.push({
+      rawLine: rawShed,
+      rawShed,
+      batchNumber: readySbBatchFromInwardDate(inwardDate, "ellipot"),
+      readyUnloadKind: "ellipot",
+      sizeSplit: { R1: ellipot, R2: 0, R3: 0 },
+      cupQty: 0,
+      ellipotQty: ellipot,
+      readyUnloadNote: `Ellipot ${ellipot.toLocaleString("en-IN")}`,
+      reportedTotal: ellipot,
+      totalPlants: ellipot,
+      readyUnload: true,
+    });
+  }
+  return items;
 }
 
 /** Ready SB vehicle unload at shed — Cup / Ellepot counts (no R1/R2/R3). */
@@ -202,35 +243,18 @@ export function parseReadyLagwadUnloadSlip(text) {
   if (!reportedTotal) reportedTotal = calculatedTotal;
 
   const inward = inwardDate || istTodayYmd();
-  const batchNumber = readySbBatchFromInwardDate(inward);
-  const noteParts = [];
-  if (cup > 0) noteParts.push(`Cup ${cup.toLocaleString("en-IN")}`);
-  if (ellipot > 0) noteParts.push(`Ellipot ${ellipot.toLocaleString("en-IN")}`);
-  const readyUnloadNote = noteParts.join(" · ");
+  const lineItems = readySbUnloadLineItems(rawShed, inward, cup, ellipot);
+  if (!lineItems.length) return null;
 
   return {
     slipKind: "ready_sb_unload",
     inwardDate: inward,
-    defaultBatch: batchNumber,
+    defaultBatch: readySbBatchFromInwardDate(inward),
     laboursLadies: Math.max(laboursLadies, 1),
     laboursGents: 0,
     reportedTotal,
     calculatedTotal,
-    items: [
-      {
-        rawLine: rawShed,
-        rawShed,
-        batchNumber,
-        /** All plants on R1 — Cup/Ellipot are remarks only, not R3. */
-        sizeSplit: { R1: calculatedTotal, R2: 0, R3: 0 },
-        cupQty: cup,
-        ellipotQty: ellipot,
-        readyUnloadNote,
-        reportedTotal: calculatedTotal,
-        totalPlants: calculatedTotal,
-        readyUnload: true,
-      },
-    ],
+    items: lineItems,
   };
 }
 

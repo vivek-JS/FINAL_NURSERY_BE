@@ -181,21 +181,39 @@ export async function approveWhatsAppPendingLagwad(req, res) {
       let r3 = Math.max(0, Math.floor(Number(raw.sizeSplit?.R3) || 0));
       let readyUnloadNote = String(raw.readyUnloadNote || "").trim();
       if (markReadyLagwad) {
-        let cupQ = Math.max(0, Math.floor(Number(raw.cupQty) || 0));
-        let ellQ = Math.max(0, Math.floor(Number(raw.ellipotQty) || 0));
-        if (!cupQ && !ellQ && r3 > 0) {
-          cupQ = r1;
-          ellQ = r3;
+        const batchKey = String(raw.batchNumber || "").toLowerCase();
+        const splitLine =
+          /_cup$/i.test(batchKey) ||
+          /_ell?i?pot$/i.test(batchKey) ||
+          /^(cup|ell?i?pot)$/i.test(String(raw.readyUnloadKind || ""));
+        if (splitLine) {
+          r1 = r1 + r2 + r3;
+          r2 = 0;
+          r3 = 0;
+          if (!readyUnloadNote) {
+            if (/_cup$/i.test(batchKey) || raw.readyUnloadKind === "cup") {
+              readyUnloadNote = r1 > 0 ? `Cup ${r1.toLocaleString("en-IN")}` : "";
+            } else {
+              readyUnloadNote = r1 > 0 ? `Ellipot ${r1.toLocaleString("en-IN")}` : "";
+            }
+          }
+        } else {
+          let cupQ = Math.max(0, Math.floor(Number(raw.cupQty) || 0));
+          let ellQ = Math.max(0, Math.floor(Number(raw.ellipotQty) || 0));
+          if (!cupQ && !ellQ && r3 > 0) {
+            cupQ = r1;
+            ellQ = r3;
+          }
+          if (!readyUnloadNote && (cupQ > 0 || ellQ > 0)) {
+            const parts = [];
+            if (cupQ > 0) parts.push(`Cup ${cupQ.toLocaleString("en-IN")}`);
+            if (ellQ > 0) parts.push(`Ellipot ${ellQ.toLocaleString("en-IN")}`);
+            readyUnloadNote = parts.join(" · ");
+          }
+          r1 = r1 + r2 + r3;
+          r2 = 0;
+          r3 = 0;
         }
-        if (!readyUnloadNote && (cupQ > 0 || ellQ > 0)) {
-          const parts = [];
-          if (cupQ > 0) parts.push(`Cup ${cupQ.toLocaleString("en-IN")}`);
-          if (ellQ > 0) parts.push(`Ellipot ${ellQ.toLocaleString("en-IN")}`);
-          readyUnloadNote = parts.join(" · ");
-        }
-        r1 = r1 + r2 + r3;
-        r2 = 0;
-        r3 = 0;
       }
       const totalPlants = r1 + r2 + r3;
       const cavity = Math.max(1, Math.floor(Number(raw.cavity) || DEFAULT_CAVITY));
@@ -218,6 +236,7 @@ export async function approveWhatsAppPendingLagwad(req, res) {
         cupQty: Math.max(0, Math.floor(Number(raw.cupQty) || 0)),
         ellipotQty: Math.max(0, Math.floor(Number(raw.ellipotQty) || 0)),
         readyUnloadNote,
+        readyUnloadKind: String(raw.readyUnloadKind || "").trim(),
         totalPlants,
         ...(markReadyLagwad
           ? { expectedPlants: totalPlants, expectedMortality: 0 }

@@ -168,15 +168,27 @@ test("Ready SB vehicle unload is lagwad slip (Cup / Ellipot)", () => {
   const res = parseReadyLagwadUnloadSlip(READY_SB_UNLOAD);
   assert.equal(res.slipKind, "ready_sb_unload");
   assert.equal(res.laboursLadies, 5);
-  assert.equal(res.items.length, 1);
+  assert.equal(res.items.length, 2);
   assert.equal(res.items[0].rawShed, "प्रतापगड");
   assert.equal(readySbBatchFromInwardDate(`${y}-12-28`), "SB_2812");
-  assert.equal(res.items[0].batchNumber, "SB_2812");
-  assert.deepEqual(res.items[0].sizeSplit, { R1: 31200, R2: 0, R3: 0 });
-  assert.equal(res.items[0].cupQty, 11760);
-  assert.equal(res.items[0].ellipotQty, 19440);
+  assert.equal(readySbBatchFromInwardDate(`${y}-12-28`, "cup"), "SB_2812_cup");
+  assert.equal(readySbBatchFromInwardDate(`${y}-12-28`, "ellipot"), "SB_2812_ellipot");
+  assert.equal(res.items[0].batchNumber, "SB_2812_cup");
+  assert.equal(res.items[1].batchNumber, "SB_2812_ellipot");
+  assert.deepEqual(res.items[0].sizeSplit, { R1: 11760, R2: 0, R3: 0 });
+  assert.deepEqual(res.items[1].sizeSplit, { R1: 19440, R2: 0, R3: 0 });
   assert.match(res.items[0].readyUnloadNote, /Cup.*11,760/);
-  assert.match(res.items[0].readyUnloadNote, /Ellipot.*19,440/);
+  assert.match(res.items[1].readyUnloadNote, /Ellipot.*19,440/);
   assert.equal(res.calculatedTotal, 31200);
   assert.equal(res.inwardDate, `${y}-12-28`);
+});
+
+test("Ready SB unload without labour line still parses", () => {
+  const body = `प्रतापगड 
+Ready SB गाडी खाली केली 
+28/12
+Cup  =11760
+Ellipot =19440
+Total  =31200`;
+  assert.equal(parseReadyLagwadUnloadSlip(body)?.items?.length, 2);
 });
