@@ -177,6 +177,7 @@ export async function buildLagwadPendingItems(parsed) {
       ellipotQty: Math.max(0, Math.floor(Number(it.ellipotQty) || 0)),
       readyUnloadNote: String(it.readyUnloadNote || "").trim(),
       readyUnloadKind: String(it.readyUnloadKind || "").trim(),
+      inwardLabel: String(it.inwardLabel || "").trim(),
       totalPlants: r1 + r2 + r3,
       expectedPlants: expected.expectedPlants,
       expectedMortality: expected.expectedMortality,

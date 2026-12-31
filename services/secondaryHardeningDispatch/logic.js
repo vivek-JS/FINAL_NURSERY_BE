@@ -2726,6 +2726,14 @@ export function isEllepotStockLabel(value) {
   return /ell+i?e?pot/i.test(String(value || ""));
 }
 
+/** Ready SB Cup inward label (spoken cup / कप). */
+export function isCupStockLabel(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return false;
+  if (/^(?:cup|कप)$/i.test(raw)) return true;
+  return /\bcup\b/i.test(raw) || /\bकप\b/.test(raw);
+}
+
 function inwardCountsForStock(line, shedName) {
   if (!line || line.isReturn) return 0;
   if (/^waste$/i.test(String(line.label || "").trim())) return 0;
@@ -2754,6 +2762,40 @@ async function listEllepotBatchesAtShed(shed) {
       if (qty < 1) continue;
       const tagged = String(line.label || "").trim() || String(line.remarks || "");
       if (!isEllepotStockLabel(tagged)) continue;
+      plants += qty;
+    }
+    if (plants < 1) continue;
+    const batchNumber = String(batch.batchNumber || "").trim();
+    choices.push({
+      batchNumber,
+      batchId: String(batch._id),
+      plants,
+      label: batchNumber,
+    });
+  }
+  choices.sort((a, b) => b.plants - a.plants || String(a.batchNumber).localeCompare(String(b.batchNumber)));
+  return choices;
+}
+
+/** Cup-tagged inward lines at this shed (Ready SB unload). */
+async function listCupBatchesAtShed(shed) {
+  const shedName = String(shed || "").trim();
+  const batches = await activeBatchCatalog();
+  const docs = await PlantOutward.find({ batchId: { $in: batches.map((batch) => batch._id) } })
+    .select(
+      "batchId secondaryInward.pollyhouse secondaryInward.availableQuantity secondaryInward.isReturn secondaryInward.label secondaryInward.remarks"
+    )
+    .lean();
+  const byBatch = new Map(docs.map((doc) => [String(doc.batchId), doc]));
+  const choices = [];
+  for (const batch of batches) {
+    const po = byBatch.get(String(batch._id));
+    let plants = 0;
+    for (const line of po?.secondaryInward || []) {
+      const qty = inwardCountsForStock(line, shedName);
+      if (qty < 1) continue;
+      const tagged = String(line.label || "").trim() || String(line.remarks || "");
+      if (!isCupStockLabel(tagged)) continue;
       plants += qty;
     }
     if (plants < 1) continue;
@@ -2808,13 +2850,14 @@ export async function listBatchesMatchingPrefix({ prefix, shed = "", stockLabel 
   if (!mixedPrefix || !shedName) return prefixChoices;
 
   const ellepot = await listEllepotBatchesAtShed(shedName);
-  if (!ellepot.length) return prefixChoices;
-  if (isEllepotStockLabel(stockLabel)) return ellepot;
+  const cup = await listCupBatchesAtShed(shedName);
+  if (isCupStockLabel(stockLabel)) return cup.length ? cup : prefixChoices;
+  if (isEllepotStockLabel(stockLabel)) return ellepot.length ? ellepot : prefixChoices;
 
   const want = Math.max(0, Math.floor(Number(qty) || 0));
   const prefixCovers = withStock.some((row) => row.plants >= want);
   if (want > 0 && !prefixCovers) {
-    const covering = ellepot.filter((row) => row.plants >= want);
+    const covering = [...cup, ...ellepot].filter((row) => row.plants >= want);
     if (covering.length === 1) return covering;
   }
   return prefixChoices;

@@ -133,30 +133,36 @@ export function parseStandaloneLagwadDateLine(line) {
   return `${yy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
 }
 
-/** Ready SB unload batch: 2026-12-28 + cup → SB_2812_cup, + ellipot → SB_2812_ellipot */
-export function readySbBatchFromInwardDate(inwardDate, kind = "") {
+/** Ready SB lagwad batch from date only: 2026-12-28 → SB_2812 (Cup/Ellipot are inward labels). */
+export function readySbBatchFromInwardDate(inwardDate) {
   const m = String(inwardDate || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return kind ? `SB_${kind}` : "SB";
+  if (!m) return "SB";
   const dd = parseInt(m[3], 10);
   const mm = parseInt(m[2], 10);
-  if (!dd || !mm) return kind ? `SB_${kind}` : "SB";
-  const base = `SB_${dd}${mm}`;
+  if (!dd || !mm) return "SB";
+  return `SB_${dd}${mm}`;
+}
+
+/** Stored on secondaryInward.label — used by load/dispatch stockLabel match. */
+export function readySbInwardLabel(kind) {
   const k = String(kind || "")
     .trim()
     .toLowerCase();
-  if (k === "cup") return `${base}_cup`;
-  if (k === "ellipot" || k === "ellepot") return `${base}_ellipot`;
-  return base;
+  if (k === "cup") return "Cup";
+  if (k === "ellipot" || k === "ellepot") return "Ellipot";
+  return "";
 }
 
 function readySbUnloadLineItems(rawShed, inwardDate, cup, ellipot) {
+  const batchNumber = readySbBatchFromInwardDate(inwardDate);
   const items = [];
   if (cup > 0) {
     items.push({
       rawLine: rawShed,
       rawShed,
-      batchNumber: readySbBatchFromInwardDate(inwardDate, "cup"),
+      batchNumber,
       readyUnloadKind: "cup",
+      inwardLabel: readySbInwardLabel("cup"),
       sizeSplit: { R1: cup, R2: 0, R3: 0 },
       cupQty: cup,
       ellipotQty: 0,
@@ -170,8 +176,9 @@ function readySbUnloadLineItems(rawShed, inwardDate, cup, ellipot) {
     items.push({
       rawLine: rawShed,
       rawShed,
-      batchNumber: readySbBatchFromInwardDate(inwardDate, "ellipot"),
+      batchNumber,
       readyUnloadKind: "ellipot",
+      inwardLabel: readySbInwardLabel("ellipot"),
       sizeSplit: { R1: ellipot, R2: 0, R3: 0 },
       cupQty: 0,
       ellipotQty: ellipot,

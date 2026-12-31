@@ -180,39 +180,18 @@ export async function approveWhatsAppPendingLagwad(req, res) {
       let r2 = Math.max(0, Math.floor(Number(raw.sizeSplit?.R2) || 0));
       let r3 = Math.max(0, Math.floor(Number(raw.sizeSplit?.R3) || 0));
       let readyUnloadNote = String(raw.readyUnloadNote || "").trim();
+      let inwardLabel = String(raw.inwardLabel || "").trim();
       if (markReadyLagwad) {
-        const batchKey = String(raw.batchNumber || "").toLowerCase();
-        const splitLine =
-          /_cup$/i.test(batchKey) ||
-          /_ell?i?pot$/i.test(batchKey) ||
-          /^(cup|ell?i?pot)$/i.test(String(raw.readyUnloadKind || ""));
-        if (splitLine) {
-          r1 = r1 + r2 + r3;
-          r2 = 0;
-          r3 = 0;
-          if (!readyUnloadNote) {
-            if (/_cup$/i.test(batchKey) || raw.readyUnloadKind === "cup") {
-              readyUnloadNote = r1 > 0 ? `Cup ${r1.toLocaleString("en-IN")}` : "";
-            } else {
-              readyUnloadNote = r1 > 0 ? `Ellipot ${r1.toLocaleString("en-IN")}` : "";
-            }
-          }
-        } else {
-          let cupQ = Math.max(0, Math.floor(Number(raw.cupQty) || 0));
-          let ellQ = Math.max(0, Math.floor(Number(raw.ellipotQty) || 0));
-          if (!cupQ && !ellQ && r3 > 0) {
-            cupQ = r1;
-            ellQ = r3;
-          }
-          if (!readyUnloadNote && (cupQ > 0 || ellQ > 0)) {
-            const parts = [];
-            if (cupQ > 0) parts.push(`Cup ${cupQ.toLocaleString("en-IN")}`);
-            if (ellQ > 0) parts.push(`Ellipot ${ellQ.toLocaleString("en-IN")}`);
-            readyUnloadNote = parts.join(" · ");
-          }
-          r1 = r1 + r2 + r3;
-          r2 = 0;
-          r3 = 0;
+        r1 = r1 + r2 + r3;
+        r2 = 0;
+        r3 = 0;
+        const kind = String(raw.readyUnloadKind || "").toLowerCase();
+        if (!inwardLabel) {
+          if (kind === "cup") inwardLabel = "Cup";
+          else if (kind === "ellipot" || kind === "ellepot") inwardLabel = "Ellipot";
+        }
+        if (!readyUnloadNote && inwardLabel && r1 > 0) {
+          readyUnloadNote = `${inwardLabel} ${r1.toLocaleString("en-IN")}`;
         }
       }
       const totalPlants = r1 + r2 + r3;
@@ -237,6 +216,7 @@ export async function approveWhatsAppPendingLagwad(req, res) {
         ellipotQty: Math.max(0, Math.floor(Number(raw.ellipotQty) || 0)),
         readyUnloadNote,
         readyUnloadKind: String(raw.readyUnloadKind || "").trim(),
+        inwardLabel,
         totalPlants,
         ...(markReadyLagwad
           ? { expectedPlants: totalPlants, expectedMortality: 0 }
@@ -270,7 +250,7 @@ export async function approveWhatsAppPendingLagwad(req, res) {
             remarks: markReadyLagwad
               ? ["WhatsApp Ready SB गाडी खाली", readyUnloadNote].filter(Boolean).join(" · ")
               : "Approved from WhatsApp lagwad slip",
-            ...(markReadyLagwad ? { markReadyLagwad: true } : {}),
+            ...(markReadyLagwad ? { markReadyLagwad: true, inwardLabel } : {}),
           };
           const result = await runSecondaryDirectLagwad(batchId, body, req.user);
           if (result.ok) {

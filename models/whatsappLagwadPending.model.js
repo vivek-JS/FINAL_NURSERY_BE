@@ -27,6 +27,7 @@ const lagwadPendingItemSchema = new mongoose.Schema(
     ellipotQty: { type: Number, default: 0 },
     readyUnloadNote: { type: String, default: "" },
     readyUnloadKind: { type: String, default: "" },
+    inwardLabel: { type: String, default: "" },
     recorded: { type: Boolean, default: false },
     recordError: { type: String, default: "" },
   },

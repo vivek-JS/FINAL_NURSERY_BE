@@ -1195,12 +1195,14 @@ const SHED_BATCH_QTY_RE = new RegExp(
 );
 const BATCH_QTY_TOKEN = `${NAMED_BATCH_TOKEN}|${MIX_BATCH_TOKEN}|${BARE_PREFIX_TOKEN}|(\\d{2,6})`;
 
-/** "SB_ellepot" and "SBellepot" are batch SB with the Ellepot stock label. */
+/** "SB_ellepot" / "SB_cup" glued to batch token → batch + stock label words. */
 function splitBatchEllepotLabel(text) {
-  return String(text || "").replace(
-    /\b(RB|CB|SB|MB|VS)(?:[_\-\s]*)(ell+i?e?pot)\b/gi,
-    (_, prefix, label) => `${String(prefix).toUpperCase()} ${label}`
-  );
+  return String(text || "")
+    .replace(
+      /\b(RB|CB|SB|MB|VS)(?:[_\-\s]*)(ell+i?e?pot)\b/gi,
+      (_, prefix, label) => `${String(prefix).toUpperCase()} ${label}`
+    )
+    .replace(/\b(RB|CB|SB|MB|VS)(?:[_\-\s]*)(cup|कप)\b/gi, (_, prefix, label) => `${String(prefix).toUpperCase()} ${label}`);
 }
 
 /** "1811गटुटू" — letters glued to the batch number are the stock label. */

@@ -4527,7 +4527,9 @@ const secondaryDirectLagwad = catchAsync(async (req, res, next) => {
     importSource,
     markReadyLagwad: markReadyLagwadRaw,
     sizeRemarks,
+    inwardLabel: inwardLabelRaw,
   } = req.body ?? {};
+  const inwardLabel = String(inwardLabelRaw || "").trim().slice(0, 80);
   const markReadyLagwad = markReadyLagwadRaw === true || String(markReadyLagwadRaw || "").toLowerCase() === "true";
   const secondaryInwardDate = secondaryInwardDateRaw
     ? istCalendarDayUtc(secondaryInwardDateRaw)
@@ -4670,6 +4672,7 @@ const secondaryDirectLagwad = catchAsync(async (req, res, next) => {
           transferStatus: "available",
           dateOfDispatch: rowDispatchDate ?? job.dateOfDispatch,
           remarks: rowRemarks,
+          ...(inwardLabel && markReadyLagwad ? { label: inwardLabel } : {}),
           ...(importTag ? { importSource: importTag } : {}),
           ...(sizeDaysUsed > 0 && !markReadyLagwad ? { readyDays: sizeDaysUsed } : {}),
           ...(rowExpectedReady && !markReadyLagwad ? { expectedReadyDate: rowExpectedReady } : {}),
