@@ -8,7 +8,8 @@ const pctOf = (value) => {
 const intQty = (v) => Math.max(0, Math.floor(Number(v) || 0));
 
 /**
- * Excess for one bed. Covered-out-from-this-bed is not subtracted again.
+ * Bookable excess for one bed: expected ready minus cover only.
+ * Vehicle out (same bed or cross-bed) does not adjust this; use Out / Rem for physical stock.
  * The result may be negative; callers that stamp bookable stock floor it.
  */
 export function bedExcess({
@@ -20,7 +21,9 @@ export function bedExcess({
 } = {}) {
   const ready = Math.floor(Number(expectedReady) || 0);
   void coveredOutFromCoveredStock;
-  return ready - intQty(covered) + intQty(coveredOutFromOtherStock) - intQty(otherOrderOutFromThisBed);
+  void coveredOutFromOtherStock;
+  void otherOrderOutFromThisBed;
+  return ready - intQty(covered);
 }
 
 function dispatchTerms(batch) {

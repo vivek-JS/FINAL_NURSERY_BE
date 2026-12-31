@@ -12,27 +12,19 @@ import {
 import { boardExcessForVariety } from "../utility/capacityBoardExcess.js";
 
 const rows = [
-  [1000, 800, 0, 0, 0, 200],
-  [1000, 800, 200, 0, 0, 200],
-  [1000, 800, 0, 200, 0, 400],
-  [1000, 800, 100, 100, 0, 300],
-  [1000, 800, 0, 100, 100, 200],
-  [1000, 800, 200, 100, 100, 200],
-  [1000, 800, 800, 0, 0, 200],
-  [1000, 800, 0, 800, 0, 1000],
-  [1000, 800, 0, 0, 200, 0],
-  [1000, 0, 0, 0, 0, 1000],
+  [1000, 800, 200],
+  [1000, 0, 1000],
 ];
 
-test("bed excess matches the ten ready, cover, and out cases", () => {
-  for (const [expectedReady, covered, fromCoveredStock, fromOther, otherOut, expected] of rows) {
+test("bed excess is expected ready minus cover only (out terms ignored)", () => {
+  for (const [expectedReady, covered, expected] of rows) {
     assert.equal(
       bedExcess({
         expectedReady,
         covered,
-        coveredOutFromCoveredStock: fromCoveredStock,
-        coveredOutFromOtherStock: fromOther,
-        otherOrderOutFromThisBed: otherOut,
+        coveredOutFromCoveredStock: 500,
+        coveredOutFromOtherStock: 500,
+        otherOrderOutFromThisBed: 500,
       }),
       expected
     );
@@ -48,7 +40,7 @@ test("dispatch terms default to zero so a covered bed with no out is unchanged",
   assert.equal(fields.shownExcess, 200);
 });
 
-test("other-order out can take excess below zero", () => {
+test("other-order out does not change bookable excess", () => {
   const fields = excessFieldsForBatch(
     {
       plantsSowed: 1000,
@@ -58,8 +50,8 @@ test("other-order out can take excess below zero", () => {
     },
     0
   );
-  assert.equal(fields.signedExcess, -200);
-  assert.equal(fields.shownExcess, 0);
+  assert.equal(fields.signedExcess, 200);
+  assert.equal(fields.shownExcess, 200);
 });
 
 test("own-bed dispatch of a covered order does not change excess", () => {
@@ -307,8 +299,8 @@ test("board excess uses the dispatch source, then the ready window", () => {
     adjust,
     [{ id: "5010", readyYmd: "2026-12-05", plants: 300, slotId: "gap" }]
   );
-  // 1000 - 200 out = 800 on 3 Dec, which is one day nearer to 5 Dec than 9 Dec.
-  assert.equal(excessBySlot.get("now"), 500);
+  // 1000 bookable on 3 Dec (out ignored for excess); still nearest donor window to 5 Dec gap.
+  assert.equal(excessBySlot.get("now"), 700);
   assert.equal(byFutureReady.get("2026-12-09"), 500);
   assert.equal(placedBySlot.get("gap"), 300);
 });

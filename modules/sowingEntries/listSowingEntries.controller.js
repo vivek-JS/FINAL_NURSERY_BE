@@ -147,7 +147,7 @@ function listFilter(query) {
   return filter;
 }
 
-/** Excess = expected ready − cover + cover that left elsewhere − out whose cover is elsewhere. */
+/** Excess = expected ready − cover (dispatch out is shown in Out / Rem only). */
 function withBedExcess(row, base, adjustByBatch) {
   const adjust = adjustByBatch.get(String(row?.sourceBatchId || "")) || {};
   const coveredOutFromOther = Math.max(0, Math.floor(Number(adjust.coveredOutFromOtherStock) || 0));
@@ -159,8 +159,6 @@ function withBedExcess(row, base, adjustByBatch) {
       isIrrelevant: false,
       plantsSowed: base.sowedQuantity,
       orderCoveredPlants: base.bookedPlants,
-      coveredOutFromOtherStock: coveredOutFromOther,
-      otherOrderOutFromThisBed: otherOrderOut,
     },
     row?.sowingBufferPct || 0
   );
