@@ -3,6 +3,7 @@ import AppError from "../utility/appError.js";
 import generateResponse from "../utility/responseFormat.js";
 import { canUsePrimaryShed, normalizeJob } from "../utility/primaryShedNotice.js";
 import {
+  editPrimaryLagwad,
   listPrimaryBoard,
   listPrimaryLagwadEntries,
   receiveLabLine,
@@ -57,6 +58,23 @@ export const postAcceptPrimarySlip = catchAsync(async (req, res, next) => {
     lines: req.body?.lines,
   });
   res.status(200).json({ success: true, message: "Accepted", pending: slip });
+});
+
+export const patchPrimaryLagwad = catchAsync(async (req, res, next) => {
+  if (!canSeePrimaryLagwad(req.user)) {
+    return next(new AppError("Primary lagwad is only for admin or primary", 403));
+  }
+  const data = await editPrimaryLagwad({
+    sowId: req.params.id,
+    sowIds: req.body?.sowIds,
+    batchId: req.body?.batchId,
+    shed: req.body?.shed,
+    sowDate: req.body?.sowDate,
+    laboursLadies: req.body?.laboursLadies,
+    laboursGents: req.body?.laboursGents,
+    lines: req.body?.lines,
+  });
+  res.status(200).json(generateResponse("Success", "Lagwad updated", data));
 });
 
 export const postRejectPrimarySlip = catchAsync(async (req, res, next) => {

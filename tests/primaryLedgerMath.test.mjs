@@ -9,6 +9,7 @@ import {
   plantsNotSent,
   readyDaysForSize,
   stockBySize,
+  returnBottles,
   takeBottles,
   traySplit,
 } from "../utility/primaryLedgerMath.js";
@@ -140,6 +141,22 @@ describe("primary ledger math", () => {
     assert.equal(short.receipts[1].bottlesLeft, 0);
     assert.equal(short.bottlesLeft, 990);
     assert.equal(applySow(ledger, { bottles: 1, expectedPlants: 1, size: "R4" }).error, "Choose R1, R2, or R3");
+  });
+
+  it("returns sown bottles to the last receipt of that size", () => {
+    const returned = returnBottles(
+      [
+        { bottles: 30, bottlesLeft: 0, size: "R1" },
+        { bottles: 20, bottlesLeft: 10, size: "R1" },
+        { bottles: 30, bottlesLeft: 30, size: "R2" },
+      ],
+      25,
+      "R1"
+    );
+    assert.equal(returned.returned, 25);
+    assert.equal(returned.receipts[0].bottlesLeft, 15);
+    assert.equal(returned.receipts[1].bottlesLeft, 20);
+    assert.equal(returned.receipts[2].bottlesLeft, 30);
   });
 
   it("records lagwad even when that size has no bottles on hand", () => {

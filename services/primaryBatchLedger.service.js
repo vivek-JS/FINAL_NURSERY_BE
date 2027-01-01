@@ -7,11 +7,16 @@ import PrimaryBatchLedger from "../models/primaryBatchLedger.model.js";
 import WhatsAppPrimarySlip from "../models/whatsappPrimarySlip.model.js";
 import {
   BOTTLES_PER_TRAY,
+  addCalendarDays,
   applySend,
   applySow,
+  mortalityExpectedPlants,
+  parseDay,
   plantsNotSent,
   readyDaysForSize,
+  returnBottles,
   stockBySize,
+  takeBottles,
   traySplit,
   normalizeSize,
 } from "../utility/primaryLedgerMath.js";
@@ -246,6 +251,31 @@ function planSow(ledger, batch, jobs, { ladies, gents, sowDate }) {
   return { working, created };
 }
 
+function receiptObjects(ledger) {
+  return (ledger.receipts || []).map((row) => (typeof row.toObject === "function" ? row.toObject() : { ...row }));
+}
+
+function recomputeLedger(ledger) {
+  const receipts = receiptObjects(ledger);
+  ledger.bottlesLeft = receipts.reduce((sum, row) => sum + Math.max(0, Math.floor(Number(row.bottlesLeft) || 0)), 0);
+  ledger.bottlesSown = (ledger.sows || []).reduce((sum, row) => sum + Math.max(0, Math.floor(Number(row.bottlesUsed) || 0)), 0);
+  ledger.expectedPlants = (ledger.sows || []).reduce(
+    (sum, row) => sum + Math.max(0, Math.floor(Number(row.expectedPlants) || 0)),
+    0
+  );
+  ledger.mortalityExpectedPlants = (ledger.sows || []).reduce(
+    (sum, row) => sum + Math.max(0, Math.floor(Number(row.mortalityExpectedPlants) || 0)),
+    0
+  );
+  ledger.plantsSent = (ledger.sows || []).reduce((sum, row) => sum + Math.max(0, Math.floor(Number(row.plantsSent) || 0)), 0);
+}
+
+function wholeCount(value, name) {
+  const n = Math.floor(Number(String(value ?? "").replace(/,/g, "")));
+  if (!Number.isFinite(n) || n < 1) throw new AppError(`Enter ${name}`, 400);
+  return n;
+}
+
 function writeSow(ledger, planned) {
   ledger.receipts = planned.working.receipts;
   ledger.bottlesLeft = planned.working.bottlesLeft;
@@ -397,6 +427,179 @@ export async function sendPlants({ batchId, sowId, plants }) {
   } finally {
     session.endSession();
   }
+}
+
+/**
+ * Correct an accepted primary lagwad. R1, R2, and R3 stay on the same sowing.
+ * Bottles go back to lab receipts, then the new bottle counts are taken again.
+ */
+export async function editPrimaryLagwad({
+  sowId,
+  sowIds,
+  batchId,
+  shed,
+  sowDate,
+  laboursLadies,
+  laboursGents,
+  lines,
+}) {
+  assertId(sowId, "Sowing row");
+  const ids = [...new Set((Array.isArray(sowIds) && sowIds.length ? sowIds : [sowId]).map(String))];
+  for (const id of ids) assertId(id, "Sowing row");
+
+  const source = await PrimaryBatchLedger.findOne({ "sows._id": sowId });
+  if (!source) throw new AppError("Sowing row not found", 404);
+  const sows = ids.map((id) => {
+    const sow = source.sows.id(id);
+    if (!sow) throw new AppError("Sowing row not found", 404);
+    return sow;
+  });
+
+  const nextBatchId = batchId || source.batchId;
+  assertId(nextBatchId, "Batch");
+  const batch = await DispatchBatch.findById(nextBatchId).select(
+    "primaryPlantReadyDays primaryR2PlantReadyDays primaryR3PlantReadyDays batchNumber"
+  );
+  if (!batch) throw new AppError("Batch not found", 404);
+
+  const moving = String(nextBatchId) !== String(source.batchId);
+  if (moving && sows.some((sow) => Math.floor(Number(sow.plantsSent) || 0) > 0)) {
+    throw new AppError("This sowing has already been sent. Keep the same batch.", 400);
+  }
+
+  const crew = labourCounts(laboursLadies, laboursGents, true);
+  const day = parseDay(sowDate);
+  if (!day) throw new AppError("Lagwad date is invalid", 400);
+  const shedName = String(shed || "").trim();
+  if (!shedName) throw new AppError("Choose a shed", 400);
+
+  const lineById = new Map(
+    (Array.isArray(lines) ? lines : []).map((line) => [String(line?.id || line?.sowId || ""), line])
+  );
+
+  const ledger = await PrimaryBatchLedger.findById(source._id);
+  if (!ledger) throw new AppError("Sowing row not found", 404);
+  let target = ledger;
+  if (moving) {
+    target = await loadOrCreateLedger(nextBatchId);
+    if (!target) throw new AppError("Could not open primary ledger", 400);
+  }
+
+  try {
+
+    const snapshots = [];
+    for (const id of ids) {
+      const sow = ledger.sows.id(id);
+      if (!sow) throw new AppError("Sowing row not found", 404);
+      const line = lineById.get(id) || {};
+      const size = normalizeSize(line.size || sow.size);
+      if (size !== sow.size) throw new AppError("Size cannot change on an edit", 400);
+      const bottles = wholeCount(line.bottles ?? sow.bottlesUsed, "bottles");
+      const plants = wholeCount(line.plants ?? sow.expectedPlants, "plants");
+      const mortality = mortalityExpectedPlants(plants);
+      const sent = Math.floor(Number(sow.plantsSent) || 0);
+      if (mortality < sent) {
+        throw new AppError(`${size} already sent ${sent} plants. Expected plants cannot go below that.`, 400);
+      }
+      snapshots.push({
+        id,
+        size,
+        bottles,
+        plants,
+        mortality,
+        sent,
+        taken: Math.floor(Number(sow.bottlesTaken) || 0),
+        data: typeof sow.toObject === "function" ? sow.toObject() : { ...sow },
+      });
+    }
+
+    let receipts = receiptObjects(ledger);
+    for (const row of snapshots) {
+      const given = returnBottles(receipts, row.taken, row.size);
+      receipts = given.receipts;
+    }
+    ledger.receipts = receipts;
+    if (moving) {
+      for (const row of snapshots) ledger.sows.pull(row.id);
+      recomputeLedger(ledger);
+      receipts = receiptObjects(target);
+    }
+
+    for (const row of snapshots) {
+      const taken = takeBottles(receipts, row.bottles, row.size, { allowShort: true });
+      receipts = taken?.receipts || receipts;
+      const deducted = Math.max(0, Math.floor(Number(taken?.taken) || 0));
+      const readyDays = readyDaysForSize(batch, row.size);
+      const nextSow = {
+        ...row.data,
+        _id: row.data._id,
+        sowDate: day,
+        bottlesUsed: row.bottles,
+        bottlesTaken: deducted,
+        trays: row.bottles / BOTTLES_PER_TRAY,
+        size: row.size,
+        expectedPlants: row.plants,
+        mortalityExpectedPlants: row.mortality,
+        readyDate: addCalendarDays(day, readyDays),
+        plantsSent: row.sent,
+        laboursLadies: crew.ladies,
+        laboursGents: crew.gents,
+      };
+      if (moving) target.sows.push(nextSow);
+      else {
+        const sow = ledger.sows.id(row.id);
+        sow.sowDate = nextSow.sowDate;
+        sow.bottlesUsed = nextSow.bottlesUsed;
+        sow.bottlesTaken = nextSow.bottlesTaken;
+        sow.trays = nextSow.trays;
+        sow.expectedPlants = nextSow.expectedPlants;
+        sow.mortalityExpectedPlants = nextSow.mortalityExpectedPlants;
+        sow.readyDate = nextSow.readyDate;
+        sow.laboursLadies = nextSow.laboursLadies;
+        sow.laboursGents = nextSow.laboursGents;
+      }
+    }
+
+    if (moving) {
+      target.receipts = receipts;
+      recomputeLedger(target);
+      await saveLedger(ledger);
+      await saveLedger(target);
+    } else {
+      ledger.receipts = receipts;
+      recomputeLedger(ledger);
+      await saveLedger(ledger);
+    }
+
+    const objectIds = ids.map((id) => new mongoose.Types.ObjectId(id));
+    const slips = await WhatsAppPrimarySlip.find({ "lines.sowId": { $in: objectIds } });
+    for (const slip of slips) {
+      slip.shed = shedName;
+      slip.batchId = batch._id;
+      slip.batchNumber = batch.batchNumber || slip.batchNumber;
+      slip.sowDate = String(sowDate).slice(0, 10);
+      slip.laboursLadies = crew.ladies;
+      slip.laboursGents = crew.gents;
+      for (const line of slip.lines || []) {
+        const match = snapshots.find((row) => String(row.id) === String(line.sowId));
+        if (!match) continue;
+        line.plants = match.plants;
+        line.bottles = match.bottles;
+      }
+      slip.totalPlants = (slip.lines || []).reduce((sum, line) => sum + Math.floor(Number(line.plants) || 0), 0);
+      slip.totalBottles = (slip.lines || []).reduce((sum, line) => sum + Math.floor(Number(line.bottles) || 0), 0);
+      slip.trays = slip.totalBottles > 0 ? slip.totalBottles / 30 : 0;
+      const people = crew.ladies + crew.gents;
+      slip.plantsPerPerson = people > 0 && slip.totalPlants > 0 ? Math.round(slip.totalPlants / people) : 0;
+      await slip.save();
+    }
+  } catch (err) {
+    if (err?.name === "VersionError") throw new AppError("Stock changed. Refresh and try again.", 409);
+    throw err;
+  }
+
+  notifyPrimaryShed("sow").catch(() => {});
+  return listPrimaryLagwadEntries();
 }
 
 /** One row per primary sow, with the lab bottles it used and any secondary inward that came from it. */

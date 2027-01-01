@@ -47,6 +47,26 @@ export function addCalendarDays(day, days) {
  * Spend bottles of one size only. R1 is never taken from an R2 or R3 receipt.
  * Null when that size cannot cover the count, unless allowShort is set.
  */
+/** Put sown bottles back onto receipts of that size, last receipt first. */
+export function returnBottles(receipts, bottles, size) {
+  const giveBack = Math.max(0, Math.floor(Number(bottles) || 0));
+  const next = (receipts || []).map((row) => ({ ...row }));
+  if (giveBack < 1 || !SIZES.includes(size)) return { receipts: next, returned: 0 };
+  let left = giveBack;
+  for (let i = next.length - 1; i >= 0 && left > 0; i -= 1) {
+    const row = next[i];
+    if (row.size !== size) continue;
+    const have = Math.max(0, Math.floor(Number(row.bottlesLeft) || 0));
+    const cap = Math.max(have, Math.floor(Number(row.bottles) || 0));
+    const room = Math.max(0, cap - have);
+    if (room < 1) continue;
+    const put = Math.min(room, left);
+    row.bottlesLeft = have + put;
+    left -= put;
+  }
+  return { receipts: next, returned: giveBack - left };
+}
+
 export function takeBottles(receipts, bottles, size, { allowShort = false } = {}) {
   const need = Math.floor(Number(bottles) || 0);
   if (need < 1 || !SIZES.includes(size)) return null;

@@ -100,6 +100,7 @@ import {
   getPrimaryBoard,
   getPendingPrimarySlips,
   getPrimaryLagwadEntries,
+  patchPrimaryLagwad,
   postAcceptPrimarySlip,
   postPrimaryReceive,
   postPrimarySend,
@@ -158,6 +159,7 @@ router.get("/primary/board", requirePrimaryJob, getPrimaryBoard);
 router.get("/primary/lagwad/pending", getPendingPrimarySlips);
 router.post("/primary/lagwad/:id/accept", postAcceptPrimarySlip);
 router.post("/primary/lagwad/:id/reject", postRejectPrimarySlip);
+router.patch("/primary/lagwad/:id", patchPrimaryLagwad);
 router.get("/primary/lagwad", getPrimaryLagwadEntries);
 router.post("/primary/receive", requirePrimaryJob, postPrimaryReceive);
 router.post("/primary/sow", requirePrimaryJob, postPrimarySow);
