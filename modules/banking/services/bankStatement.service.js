@@ -50,6 +50,16 @@ function isClearedByErp(row) {
   return row?.reconciliationStatus === "MATCHED" || Boolean(row?.matchedPaymentId);
 }
 
+function isAutoVerifiedByBank(row) {
+  const remark = String(row?.statementClearRemark || "").toLowerCase();
+  return remark.includes("auto verified");
+}
+
+function clearanceKind(row) {
+  if (!isClearedByErp(row)) return null;
+  return isAutoVerifiedByBank(row) ? "auto" : "erp";
+}
+
 /** Refuse implausibly large pastes rather than letting one request exhaust memory. */
 export const MAX_IMPORT_ROWS = 5000;
 
@@ -198,10 +208,24 @@ export async function todayCreditSummary() {
     .sort({ txnDate: -1, _id: -1 })
     .lean();
 
-  const items = rows.map(presentOpenLine);
-  const creditedAmount = items.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+  const items = rows.map((row) => {
+    const line = presentOpenLine(row);
+    const kind = clearanceKind(row);
+    return {
+      ...line,
+      clearanceKind: kind,
+      autoVerified: kind === "auto",
+      collectedInErp: kind === "erp",
+    };
+  });
+  const sumAmount = (list) => list.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+  const creditedAmount = sumAmount(items);
   const cleared = items.filter(isClearedByErp);
-  const clearedAmount = cleared.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+  const erpCollected = items.filter((row) => row.collectedInErp);
+  const autoVerified = items.filter((row) => row.autoVerified);
+  const clearedAmount = sumAmount(cleared);
+  const erpCollectedAmount = sumAmount(erpCollected);
+  const autoVerifiedAmount = sumAmount(autoVerified);
 
   return {
     date: ymd,
@@ -209,10 +233,16 @@ export async function todayCreditSummary() {
     creditedCount: items.length,
     clearedAmount,
     clearedCount: cleared.length,
+    erpCollectedAmount,
+    erpCollectedCount: erpCollected.length,
+    autoVerifiedAmount,
+    autoVerifiedCount: autoVerified.length,
     leftoverAmount: creditedAmount - clearedAmount,
     leftoverCount: items.length - cleared.length,
     items,
     cleared,
+    erpCollected,
+    autoVerified,
   };
 }
 
