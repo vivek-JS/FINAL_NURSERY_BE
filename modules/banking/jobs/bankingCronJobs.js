@@ -115,6 +115,32 @@ export function initBankingCronJobs() {
   }, 20000);
   log().info("Statement day sync initialized", { noon: "5 12 * * *", archive: "last 62 days on startup" });
 
+  let liveStatementSyncing = false;
+  cron.schedule(
+    "*/15 * * * *",
+    async () => {
+      if (liveStatementSyncing) return;
+      liveStatementSyncing = true;
+      try {
+        const to = new Date();
+        const from = new Date(to.getTime() - 24 * 60 * 60 * 1000);
+        const ymd = (d) => new Date(d.getTime() + 330 * 60 * 1000).toISOString().slice(0, 10);
+        const stored = await fetchAndStoreCorporateStatement(ymd(from), ymd(to), null);
+        const recon = await runEnhancedReconciliation(from, to, { source: "all" });
+        log().info("15-minute statement sync", {
+          inserted: stored?.inserted,
+          matched: recon?.updatedCount,
+        });
+      } catch (e) {
+        log().error("15-minute statement sync failed", { error: e.message });
+      } finally {
+        liveStatementSyncing = false;
+      }
+    },
+    { timezone: cfg.cron.timezone || "Asia/Kolkata" }
+  );
+  log().info("15-minute statement sync initialized", { schedule: "*/15 * * * *" });
+
   if (!cfg.cron.enabled) {
     log().info("Banking cron disabled (ICICI_BANKING_CRON_ENABLED != true)");
     return;

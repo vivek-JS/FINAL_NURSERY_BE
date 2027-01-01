@@ -36,6 +36,10 @@ const bankStatementEntrySchema = new Schema(
     statementVerified: { type: Boolean, default: false, index: true },
     statementVerifiedAt: { type: Date },
     statementVerifiedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    /** Required when an accountant clears a leftover line that is not an ERP receipt. */
+    statementClearRemark: { type: String, trim: true, default: "" },
+    statementClearedAt: { type: Date },
+    statementClearedBy: { type: Schema.Types.ObjectId, ref: "User" },
     rawResponse: { type: Schema.Types.Mixed },
     fetchedAt: { type: Date, default: Date.now },
   },

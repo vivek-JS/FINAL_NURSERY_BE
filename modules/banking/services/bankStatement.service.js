@@ -7,6 +7,29 @@ import { normalizeAmount, normalizeUtr } from "../../../services/iciciBankServic
 
 const log = () => getBankingLogger();
 
+/** Live Bank Recon starts on this India calendar day. */
+export const STATEMENT_LIVE_FROM = "2027-01-01";
+const STATEMENT_LIVE_FROM_DATE = new Date(`${STATEMENT_LIVE_FROM}T00:00:00+05:30`);
+const OPEN_PAGE_SIZE = 50;
+
+function isVerifiedLine(row) {
+  return Boolean(row?.statementVerified) || row?.reconciliationStatus === "MATCHED";
+}
+
+function presentOpenLine(row) {
+  const amount = Number(row.amount) || 0;
+  const verified = isVerifiedLine(row);
+  return {
+    ...row,
+    _id: String(row._id),
+    amount,
+    isCredit: amount > 0,
+    verified,
+    leftover: !verified,
+    clearRemark: row.statementClearRemark || "",
+  };
+}
+
 /** Refuse implausibly large pastes rather than letting one request exhaust memory. */
 export const MAX_IMPORT_ROWS = 5000;
 
@@ -91,6 +114,138 @@ export async function listStatementEntries({
     status: wanted,
     counts: { all, verified, unverified, matched, suspense },
   };
+}
+
+/**
+ * Bank Recon list from 1 Jan 2027.
+ * `credits` = leftover unmatched credits.
+ * `all` = leftover credits, leftover debits, and already verified / cleared lines.
+ */
+export async function listOpenStatementEntries({ view = "credits", limit = OPEN_PAGE_SIZE, skip = 0 } = {}) {
+  const wanted = String(view) === "all" ? "all" : "credits";
+  const pageSize = Math.min(Math.max(Number(limit) || OPEN_PAGE_SIZE, 1), 200);
+  const offset = Math.max(Number(skip) || 0, 0);
+  const since = { txnDate: { $gte: STATEMENT_LIVE_FROM_DATE } };
+  const leftover = {
+    ...since,
+    statementVerified: { $ne: true },
+    reconciliationStatus: { $ne: "MATCHED" },
+  };
+  const filter = wanted === "all" ? since : { ...leftover, amount: { $gt: 0 } };
+
+  const [items, total, leftoverCredits, leftoverAll, last] = await Promise.all([
+    BankStatementEntry.find(filter).sort({ txnDate: -1, _id: -1 }).skip(offset).limit(pageSize).lean().exec(),
+    BankStatementEntry.countDocuments(filter),
+    BankStatementEntry.countDocuments({ ...leftover, amount: { $gt: 0 } }),
+    BankStatementEntry.countDocuments(leftover),
+    BankStatementEntry.findOne(since).sort({ fetchedAt: -1, updatedAt: -1 }).select("fetchedAt updatedAt").lean(),
+  ]);
+
+  return {
+    items: items.map(presentOpenLine),
+    total,
+    limit: pageSize,
+    skip: offset,
+    hasMore: offset + items.length < total,
+    view: wanted,
+    leftoverCredits,
+    leftoverAll,
+    lastSyncAt: last?.fetchedAt || last?.updatedAt || null,
+  };
+}
+
+/**
+ * Clear a leftover statement line. A remark is required.
+ */
+export async function clearStatementLine(entryId, { remark, userId } = {}) {
+  const note = String(remark || "").trim();
+  if (!note) return { ok: false, error: "Remark is required to clear this entry" };
+
+  const entry = await BankStatementEntry.findById(entryId);
+  if (!entry) return { ok: false, error: "Statement line not found" };
+  if (entry.txnDate < STATEMENT_LIVE_FROM_DATE) {
+    return { ok: false, error: "Only statement lines from 1 Jan 2027 can be cleared here" };
+  }
+  if (isVerifiedLine(entry)) {
+    return { ok: true, entry: presentOpenLine(entry.toObject()), alreadyVerified: true };
+  }
+
+  const now = new Date();
+  entry.statementVerified = true;
+  entry.statementVerifiedAt = now;
+  entry.statementVerifiedBy = userId || null;
+  entry.statementClearRemark = note;
+  entry.statementClearedAt = now;
+  entry.statementClearedBy = userId || null;
+  await entry.save();
+
+  log().info("Statement line cleared", { entryId: String(entry._id), amount: entry.amount });
+  return { ok: true, entry: presentOpenLine(entry.toObject()), alreadyVerified: false };
+}
+
+/**
+ * After a receipt is saved from Bank Recon, mark the statement line matched
+ * when the UTR and amount agree.
+ */
+export async function claimStatementLineForReceipt(entryId, { paymentId, utr, amount } = {}) {
+  const entry = await BankStatementEntry.findById(entryId);
+  if (!entry) return { ok: false, error: "Statement line not found" };
+  if (isVerifiedLine(entry) && entry.reconciliationStatus === "MATCHED") {
+    return { ok: true, entry: presentOpenLine(entry.toObject()), alreadyMatched: true };
+  }
+
+  const lineAmount = normalizeAmount(entry.amount);
+  const paid = normalizeAmount(amount);
+  if (Number.isFinite(paid) && Math.abs(lineAmount - paid) >= 0.02) {
+    return { ok: false, error: "Receipt amount does not match this bank line" };
+  }
+
+  const lineKeys = [entry.utr, entry.referenceNumber, entry.transactionId, entry.chequeNumber]
+    .map((v) => normalizeUtr(v))
+    .filter(Boolean);
+  const receiptUtr = normalizeUtr(utr);
+  if (receiptUtr && lineKeys.length && !lineKeys.includes(receiptUtr)) {
+    return { ok: false, error: "Receipt reference does not match this bank line" };
+  }
+
+  entry.reconciliationStatus = "MATCHED";
+  if (paymentId) entry.matchedPaymentId = String(paymentId);
+  await entry.save();
+
+  log().info("Statement line claimed by receipt", {
+    entryId: String(entry._id),
+    paymentId: paymentId ? String(paymentId) : null,
+  });
+  return { ok: true, entry: presentOpenLine(entry.toObject()), alreadyMatched: false };
+}
+
+/** Match a saved bulk receipt to an open credit with the same UTR and amount. */
+export async function matchBulkPaymentToStatement(bulk) {
+  if (!bulk) return { matched: false };
+  const mode = String(bulk.modeOfPayment || "").toLowerCase();
+  if (mode === "cash" || mode === "wallet") return { matched: false };
+
+  const keys = [bulk.utrNumber, bulk.transactionId].map((v) => normalizeUtr(v)).filter((v) => v && v.length >= 4);
+  if (!keys.length) return { matched: false };
+
+  const amount = normalizeAmount(bulk.totalAmount);
+  const line = await BankStatementEntry.findOne({
+    txnDate: { $gte: STATEMENT_LIVE_FROM_DATE },
+    statementVerified: { $ne: true },
+    reconciliationStatus: { $in: ["UNMATCHED", "SUSPENSE"] },
+    amount: { $gte: amount - 0.02, $lte: amount + 0.02 },
+    $or: [
+      { utr: { $in: keys } },
+      { referenceNumber: { $in: keys } },
+      { transactionId: { $in: keys } },
+    ],
+  });
+  if (!line) return { matched: false };
+
+  line.reconciliationStatus = "MATCHED";
+  line.matchedPaymentId = String(bulk._id);
+  await line.save();
+  return { matched: true, statementLineId: String(line._id) };
 }
 
 /**

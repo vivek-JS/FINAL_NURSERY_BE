@@ -22,6 +22,9 @@ import {
   markStatementVerified,
   importStatementRows,
   matchPendingToStatement,
+  listOpenStatementEntries,
+  clearStatementLine,
+  claimStatementLineForReceipt,
 } from "../services/bankStatement.service.js";
 import { checkPaymentAgainstBank } from "../services/paymentBankCheck.service.js";
 import {
@@ -263,6 +266,76 @@ export const getStatement = catchAsync(async (req, res) => {
     hasMore: page.hasMore,
     status: page.status,
     counts: page.counts,
+  });
+});
+
+/** GET /api/banking/statement/open — leftover credits, or all lines from 1 Jan 2027 */
+export const getOpenStatement = catchAsync(async (req, res) => {
+  const { view, limit, skip } = req.query || {};
+  const page = await listOpenStatementEntries({ view, limit, skip });
+  return res.status(200).json({
+    success: true,
+    data: page.items,
+    count: page.items.length,
+    total: page.total,
+    limit: page.limit,
+    skip: page.skip,
+    hasMore: page.hasMore,
+    view: page.view,
+    leftoverCredits: page.leftoverCredits,
+    leftoverAll: page.leftoverAll,
+    lastSyncAt: page.lastSyncAt,
+  });
+});
+
+/** POST /api/banking/statement/fetch-today — pull yesterday and today, then match */
+export const postFetchTodayStatement = catchAsync(async (req, res) => {
+  const to = new Date();
+  const from = new Date(to.getTime() - 24 * 60 * 60 * 1000);
+  const ymd = (d) => new Date(d.getTime() + 330 * 60 * 1000).toISOString().slice(0, 10);
+  const cfg = getIciciCorporateConfig();
+  const stored =
+    cfg.useHttp && !cfg.useStub
+      ? await fetchAndStoreCorporateStatement(ymd(from), ymd(to), req.user?._id)
+      : await fetchAndStoreBankStatement(ymd(from), ymd(to));
+
+  const recon = await runEnhancedReconciliation(from, to, { source: "all", userId: req.user?._id });
+  const { entries, ...summary } = stored || {};
+  return res.status(200).json({
+    success: true,
+    ...summary,
+    fetched: Array.isArray(entries) ? entries.length : 0,
+    matched: recon?.updatedCount || 0,
+    message: summary.message || "Today's statement fetched",
+  });
+});
+
+/** POST /api/banking/statement/:id/clear { remark } */
+export const postClearStatementLine = catchAsync(async (req, res) => {
+  const result = await clearStatementLine(req.params.id, {
+    remark: req.body?.remark,
+    userId: req.user?._id,
+  });
+  if (!result.ok) return res.status(400).json({ success: false, message: result.error });
+  return res.status(200).json({
+    success: true,
+    data: result.entry,
+    alreadyVerified: result.alreadyVerified,
+  });
+});
+
+/** POST /api/banking/statement/:id/claim — receipt saved against this bank line */
+export const postClaimStatementLine = catchAsync(async (req, res) => {
+  const result = await claimStatementLineForReceipt(req.params.id, {
+    paymentId: req.body?.paymentId,
+    utr: req.body?.utr,
+    amount: req.body?.amount,
+  });
+  if (!result.ok) return res.status(400).json({ success: false, message: result.error });
+  return res.status(200).json({
+    success: true,
+    data: result.entry,
+    alreadyMatched: result.alreadyMatched,
   });
 });
 

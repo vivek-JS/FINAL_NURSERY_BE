@@ -9,7 +9,7 @@ import {
   SANDBOX_STATEMENT_TO,
 } from "../modules/banking/services/iciciCorporateStatement.service.js";
 import { bankDay, isSameLine, lineSignature } from "../modules/banking/services/duplicateDetection.service.js";
-import { normaliseStatementRow } from "../services/iciciStatement.service.js";
+import { normaliseStatementRow, parseBankDate } from "../services/iciciStatement.service.js";
 
 describe("CIB_SV statement dates", () => {
   it("sends the date as dd-mm-yyyy, the way the UAT sample does", () => {
@@ -40,6 +40,13 @@ describe("CIB_SV statement dates", () => {
     assert.equal(w.fromDate, "2024-01-15");
     assert.equal(w.toDate, "2024-01-20");
   });
+
+  it("does not clamp live 2027 dates back to the sandbox window", () => {
+    const w = resolveStatementWindow("2027-01-01", "2027-01-01", { isProd: false, useStub: false });
+    assert.equal(w.clamped, false);
+    assert.equal(w.fromDate, "2027-01-01");
+    assert.equal(w.toDate, "2027-01-01");
+  });
 });
 
 describe("CIB_SV Record rows", () => {
@@ -58,8 +65,12 @@ describe("CIB_SV Record rows", () => {
     assert.equal(row.referenceNumber, "373122371894");
     assert.equal(row.transactionId, "C36887466");
     assert.equal(row.balance, 10852.22);
-    assert.equal(row.txnDate.getUTCDate(), 31);
-    assert.equal(row.txnDate.getUTCMonth(), 11);
+    assert.equal(row.txnDate.toISOString(), "2023-12-30T23:33:33.000Z");
+  });
+
+  it("parseBankDate: dd-mm-yyyy HH:mm:ss is IST wall clock", () => {
+    const d = parseBankDate("31-12-2023 05:03:33");
+    assert.equal(d.toISOString(), "2023-12-30T23:33:33.000Z");
   });
 
   it("treats TYPE=DR as a negative amount", () => {

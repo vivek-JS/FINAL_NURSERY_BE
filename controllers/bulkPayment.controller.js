@@ -88,6 +88,19 @@ export const createBulkPayment = catchAsync(async (req, res, next) => {
     paymentStatus: "PENDING",
   });
 
+  try {
+    const { refreshRecentCorporateStatement } = await import(
+      "../modules/banking/services/statementRefresh.service.js"
+    );
+    const { matchBulkPaymentToStatement } = await import(
+      "../modules/banking/services/bankStatement.service.js"
+    );
+    await refreshRecentCorporateStatement(req.user?._id || null, { fromDate: bulk.paymentDate });
+    await matchBulkPaymentToStatement(bulk);
+  } catch (err) {
+    console.error("[Banking] statement match after bulk payment:", err?.message || err);
+  }
+
   const response = generateResponse("Success", "Bulk payment created (PENDING). Accept from Payments page.", bulk);
   res.status(201).json(response);
 });

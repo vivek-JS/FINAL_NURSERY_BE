@@ -114,8 +114,13 @@ async function loadExisting(account, entries) {
  * ₹500 cash deposits on one day stay two lines, and re-syncing adds neither.
  * The unique keys on the collection still guard against two syncs at once.
  */
+const STATEMENT_LIVE_FROM = "2027-01-01";
+
 export async function safeInsertBankTransactions(entries) {
-  const list = (entries || []).filter((e) => e && e.txnDate && Number.isFinite(Number(e.amount)));
+  const list = (entries || []).filter((e) => {
+    if (!e || !e.txnDate || !Number.isFinite(Number(e.amount))) return false;
+    return bankDay(e.txnDate) >= STATEMENT_LIVE_FROM;
+  });
   if (!list.length) return { inserted: 0, skipped: 0, alreadySaved: 0, total: 0, duplicates: [] };
 
   const byAccount = new Map();

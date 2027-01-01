@@ -12,6 +12,8 @@ const log = () => getBankingLogger();
  */
 export const SANDBOX_STATEMENT_FROM = "2024-01-01";
 export const SANDBOX_STATEMENT_TO = "2024-02-10";
+/** Live recon starts here. Do not pull sandbox 2024 lines into this window. */
+export const STATEMENT_LIVE_FROM = "2027-01-01";
 
 function pad2(n) {
   return String(n).padStart(2, "0");
@@ -33,8 +35,11 @@ export function resolveStatementWindow(fromDate, toDate, cfg) {
   const requestedFrom = new Date(fromDate);
   const requestedTo = new Date(toDate);
   const sandbox = !cfg.isProd && !cfg.useStub;
+  const requestedFromYmd = Number.isNaN(requestedFrom.getTime())
+    ? ""
+    : requestedFrom.toISOString().slice(0, 10);
 
-  if (!sandbox) {
+  if (!sandbox || requestedFromYmd >= STATEMENT_LIVE_FROM) {
     return {
       from: requestedFrom,
       to: requestedTo,
