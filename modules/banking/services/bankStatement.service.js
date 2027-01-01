@@ -1,9 +1,12 @@
 import BankStatementEntry, { NOT_STATEMENT_VERIFIED } from "../../../models/bankStatementEntry.model.js";
+import BulkPayment from "../../../models/bulkPayment.model.js";
+import Order from "../../../models/order.model.js";
 import { getBankingLogger } from "../utils/logger.js";
 import { safeInsertBankTransactions } from "./duplicateDetection.service.js";
 import { statementLookupKeys } from "./statementClaim.service.js";
 import { parseStatementCsv } from "../utils/statementCsv.js";
 import { normalizeAmount, normalizeUtr } from "../../../services/iciciBankService.js";
+import { runEnhancedReconciliation } from "./reconciliationEngine.service.js";
 
 const log = () => getBankingLogger();
 
@@ -118,11 +121,18 @@ export async function listStatementEntries({
 
 /**
  * Bank Recon list from 1 Jan 2027.
- * `credits` = leftover unmatched credits.
- * `all` = leftover credits, leftover debits, and already verified / cleared lines.
+ * `credits` = credit lines.
+ * `all` = credits, debits, and already verified / cleared lines.
+ * `unverifiedOnly` keeps leftover unmatched lines.
  */
-export async function listOpenStatementEntries({ view = "credits", limit = OPEN_PAGE_SIZE, skip = 0 } = {}) {
+export async function listOpenStatementEntries({
+  view = "credits",
+  unverifiedOnly = true,
+  limit = OPEN_PAGE_SIZE,
+  skip = 0,
+} = {}) {
   const wanted = String(view) === "all" ? "all" : "credits";
+  const onlyOpen = unverifiedOnly !== false && String(unverifiedOnly) !== "false" && String(unverifiedOnly) !== "0";
   const pageSize = Math.min(Math.max(Number(limit) || OPEN_PAGE_SIZE, 1), 200);
   const offset = Math.max(Number(skip) || 0, 0);
   const since = { txnDate: { $gte: STATEMENT_LIVE_FROM_DATE } };
@@ -131,7 +141,10 @@ export async function listOpenStatementEntries({ view = "credits", limit = OPEN_
     statementVerified: { $ne: true },
     reconciliationStatus: { $ne: "MATCHED" },
   };
-  const filter = wanted === "all" ? since : { ...leftover, amount: { $gt: 0 } };
+  const filter = {
+    ...(onlyOpen ? leftover : since),
+    ...(wanted === "credits" ? { amount: { $gt: 0 } } : {}),
+  };
 
   const [items, total, leftoverCredits, leftoverAll, last] = await Promise.all([
     BankStatementEntry.find(filter).sort({ txnDate: -1, _id: -1 }).skip(offset).limit(pageSize).lean().exec(),
@@ -217,6 +230,149 @@ export async function claimStatementLineForReceipt(entryId, { paymentId, utr, am
     paymentId: paymentId ? String(paymentId) : null,
   });
   return { ok: true, entry: presentOpenLine(entry.toObject()), alreadyMatched: false };
+}
+
+function lineRefKeys(line) {
+  return [line?.utr, line?.referenceNumber, line?.transactionId, line?.chequeNumber]
+    .map((value) => normalizeUtr(value))
+    .filter((value) => value.length >= 6);
+}
+
+function paymentAmount(pay) {
+  return normalizeAmount(pay?.paidAmount ?? pay?.totalAmount);
+}
+
+function paymentKeys(pay) {
+  return statementLookupKeys(pay).map((value) => normalizeUtr(value)).filter((value) => value.length >= 6);
+}
+
+function lineMatchesPayment(line, pay) {
+  if (Math.abs(normalizeAmount(line.amount) - paymentAmount(pay)) >= 0.02) return false;
+  const keys = paymentKeys(pay);
+  if (!keys.length) return false;
+  const refs = new Set(lineRefKeys(line));
+  if (keys.some((key) => refs.has(key))) return true;
+  const narration = normalizeUtr(line.narration);
+  return keys.some((key) => key.length >= 8 && narration.includes(key));
+}
+
+async function loadPaymentsForAutoVerify() {
+  const [bulks, orders] = await Promise.all([
+    BulkPayment.find({ paymentStatus: { $ne: "REJECTED" } })
+      .select("_id totalAmount utrNumber transactionId paymentStatus")
+      .lean(),
+    Order.find({
+      payment: {
+        $elemMatch: {
+          paymentStatus: { $nin: ["REJECTED"] },
+          $or: [
+            { utrNumber: { $exists: true, $nin: [null, ""] } },
+            { transactionId: { $exists: true, $nin: [null, ""] } },
+          ],
+        },
+      },
+    })
+      .select("payment._id payment.paidAmount payment.utrNumber payment.transactionId payment.chequeNumber payment.qrReferenceId payment.paymentStatus")
+      .lean(),
+  ]);
+
+  const payments = bulks.map((bulk) => ({
+    id: String(bulk._id),
+    paidAmount: bulk.totalAmount,
+    utrNumber: bulk.utrNumber,
+    transactionId: bulk.transactionId,
+  }));
+
+  for (const order of orders) {
+    for (const pay of order.payment || []) {
+      if (!pay || pay.paymentStatus === "REJECTED") continue;
+      payments.push({
+        id: String(pay._id),
+        paidAmount: pay.paidAmount,
+        utrNumber: pay.utrNumber,
+        transactionId: pay.transactionId,
+        chequeNumber: pay.chequeNumber,
+        qrReferenceId: pay.qrReferenceId,
+      });
+    }
+  }
+  return payments;
+}
+
+/**
+ * Auto-verify leftover credits from the latest line backward.
+ * A line clears only when one ERP receipt agrees on UTR and amount.
+ */
+export async function autoVerifyOpenStatementFromLatest({ userId } = {}) {
+  const from = STATEMENT_LIVE_FROM_DATE;
+  const to = new Date();
+  let reconMatched = 0;
+  try {
+    const recon = await runEnhancedReconciliation(from, to, { source: "all", userId });
+    reconMatched = Number(recon?.updatedCount || 0);
+  } catch (err) {
+    log().error("Auto verify recon failed", { error: err?.message || String(err) });
+  }
+
+  const lines = await BankStatementEntry.find({
+    txnDate: { $gte: from },
+    amount: { $gt: 0 },
+    statementVerified: { $ne: true },
+    reconciliationStatus: { $ne: "MATCHED" },
+  })
+    .sort({ txnDate: -1, _id: -1 })
+    .exec();
+
+  const payments = await loadPaymentsForAutoVerify();
+  const usedPaymentIds = new Set(
+    (
+      await BankStatementEntry.find({
+        txnDate: { $gte: from },
+        matchedPaymentId: { $nin: [null, ""] },
+      })
+        .select("matchedPaymentId")
+        .lean()
+    ).map((row) => String(row.matchedPaymentId))
+  );
+
+  let verified = 0;
+  let skipped = 0;
+  const now = new Date();
+
+  for (const line of lines) {
+    const hits = payments.filter((pay) => !usedPaymentIds.has(pay.id) && lineMatchesPayment(line, pay));
+    const uniqueIds = [...new Set(hits.map((pay) => pay.id))];
+    if (uniqueIds.length !== 1) {
+      skipped += 1;
+      continue;
+    }
+    const paymentId = uniqueIds[0];
+    line.reconciliationStatus = "MATCHED";
+    line.matchedPaymentId = paymentId;
+    line.statementVerified = true;
+    line.statementVerifiedAt = now;
+    line.statementVerifiedBy = userId || null;
+    line.statementClearRemark = "Auto verified · UTR and amount match";
+    line.statementClearedAt = now;
+    line.statementClearedBy = userId || null;
+    await line.save();
+    usedPaymentIds.add(paymentId);
+    verified += 1;
+  }
+
+  log().info("Auto verify leftover credits", {
+    checked: lines.length,
+    verified,
+    skipped,
+    reconMatched,
+  });
+
+  return {
+    checked: lines.length,
+    verified,
+    skipped,
+    reconMatched,
+  };
 }
 
 /** Match a saved bulk receipt to an open credit with the same UTR and amount. */

@@ -25,6 +25,7 @@ import {
   listOpenStatementEntries,
   clearStatementLine,
   claimStatementLineForReceipt,
+  autoVerifyOpenStatementFromLatest,
 } from "../services/bankStatement.service.js";
 import { checkPaymentAgainstBank } from "../services/paymentBankCheck.service.js";
 import {
@@ -271,8 +272,8 @@ export const getStatement = catchAsync(async (req, res) => {
 
 /** GET /api/banking/statement/open — leftover credits, or all lines from 1 Jan 2027 */
 export const getOpenStatement = catchAsync(async (req, res) => {
-  const { view, limit, skip } = req.query || {};
-  const page = await listOpenStatementEntries({ view, limit, skip });
+  const { view, limit, skip, unverifiedOnly } = req.query || {};
+  const page = await listOpenStatementEntries({ view, limit, skip, unverifiedOnly });
   return res.status(200).json({
     success: true,
     data: page.items,
@@ -300,13 +301,28 @@ export const postFetchTodayStatement = catchAsync(async (req, res) => {
       : await fetchAndStoreBankStatement(ymd(from), ymd(to));
 
   const recon = await runEnhancedReconciliation(from, to, { source: "all", userId: req.user?._id });
+  const auto = await autoVerifyOpenStatementFromLatest({ userId: req.user?._id });
   const { entries, ...summary } = stored || {};
   return res.status(200).json({
     success: true,
     ...summary,
     fetched: Array.isArray(entries) ? entries.length : 0,
-    matched: recon?.updatedCount || 0,
+    matched: (recon?.updatedCount || 0) + (auto?.verified || 0),
+    autoVerified: auto?.verified || 0,
     message: summary.message || "Today's statement fetched",
+  });
+});
+
+/** POST /api/banking/statement/auto-verify — match leftover credits from latest backward */
+export const postAutoVerifyStatement = catchAsync(async (req, res) => {
+  const result = await autoVerifyOpenStatementFromLatest({ userId: req.user?._id });
+  return res.status(200).json({
+    success: true,
+    ...result,
+    message:
+      result.verified > 0
+        ? `Auto verified ${result.verified} matching ${result.verified === 1 ? "entry" : "entries"}`
+        : "No leftover credits matched an ERP receipt",
   });
 });
 

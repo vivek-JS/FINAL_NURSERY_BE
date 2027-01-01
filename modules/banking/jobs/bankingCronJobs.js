@@ -2,6 +2,7 @@ import cron from "node-cron";
 import { getIciciCorporateConfig } from "../config/iciciCorporate.config.js";
 import { fetchAndStoreCorporateStatement } from "../services/iciciCorporateStatement.service.js";
 import { runEnhancedReconciliation } from "../services/reconciliationEngine.service.js";
+import { autoVerifyOpenStatementFromLatest } from "../services/bankStatement.service.js";
 import { pollOpenPayouts } from "../services/iciciPayout.service.js";
 import { trackNeftPayouts } from "../services/iciciNeftStatus.service.js";
 import { fetchStatementIfDue } from "../services/bankAutoCheck.service.js";
@@ -127,9 +128,11 @@ export function initBankingCronJobs() {
         const ymd = (d) => new Date(d.getTime() + 330 * 60 * 1000).toISOString().slice(0, 10);
         const stored = await fetchAndStoreCorporateStatement(ymd(from), ymd(to), null);
         const recon = await runEnhancedReconciliation(from, to, { source: "all" });
+        const auto = await autoVerifyOpenStatementFromLatest();
         log().info("15-minute statement sync", {
           inserted: stored?.inserted,
           matched: recon?.updatedCount,
+          autoVerified: auto?.verified,
         });
       } catch (e) {
         log().error("15-minute statement sync failed", { error: e.message });

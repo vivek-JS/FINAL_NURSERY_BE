@@ -29,6 +29,7 @@ import {
   getStatementAccounts,
   getOpenStatement,
   postFetchTodayStatement,
+  postAutoVerifyStatement,
   postVerifyStatementLine,
   postClearStatementLine,
   postClaimStatementLine,
@@ -93,6 +94,7 @@ router.get("/statement", requirePaymentAccess, getStatement);
 router.get("/statement/accounts", requirePaymentAccess, getStatementAccounts);
 router.get("/statement/open", requirePaymentAccess, getOpenStatement);
 router.post("/statement/fetch-today", requirePaymentAccess, postFetchTodayStatement);
+router.post("/statement/auto-verify", requirePaymentAccess, postAutoVerifyStatement);
 router.post("/statement/import", requirePaymentAccess, postImportStatement);
 router.post("/statement/:id/verify", requirePaymentAccess, postVerifyStatementLine);
 router.post("/statement/:id/clear", requirePaymentAccess, postClearStatementLine);
