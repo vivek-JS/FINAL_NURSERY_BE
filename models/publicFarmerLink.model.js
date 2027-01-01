@@ -80,6 +80,14 @@ const publicFarmerLinkSchema = new Schema(
     clickCount: {
       type: Number,
       default: 0
+    },
+    clickCountToday: {
+      type: Number,
+      default: 0
+    },
+    clickCountDate: {
+      type: String,
+      default: ""
     }
   },
   {

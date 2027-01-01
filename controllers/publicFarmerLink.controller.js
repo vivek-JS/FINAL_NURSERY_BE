@@ -1,11 +1,14 @@
 import PublicFarmerLink from "../models/publicFarmerLink.model.js";
 import FarmerLead from "../models/farmerLead.model.js";
+import User from "../models/user.model.js";
 import catchAsync from "../utility/catchAsync.js";
 import AppError from "../utility/appError.js";
 import generateResponse from "../utility/responseFormat.js";
 import { expandLocationRulesVillages } from "../services/publicLinkLocation.service.js";
 import { saveDailyTargets, upsertFromPublicLink } from "../services/fieldLead.service.js";
 import { fetchLeadFarmerStats } from "../services/leadFarmerStats.service.js";
+import { resolvePublicLinkEmployees } from "../services/publicLinkEmployee.service.js";
+import { getIstTodayYmd, istDayBoundsFromYmd } from "../utility/istOrderDateStats.js";
 
 const normalizeSlug = (value) => {
   if (!value) return "";
@@ -80,34 +83,76 @@ export const getPublicFarmerLinks = catchAsync(async (req, res) => {
   );
 });
 
-/** GET /public-links/live-summary — Ram Live: new farmers and clicks per public link */
+const clicksTodayOf = (link, today) =>
+  link?.clickCountDate === today ? Number(link.clickCountToday || 0) : 0;
+
+/** GET /public-links/live-summary — Ram Live: today's new farmers, clicks, and employee totals */
 export const getPublicLinkLiveSummary = catchAsync(async (req, res) => {
-  const [links, stats] = await Promise.all([
-    PublicFarmerLink.find().select("name slug isActive clickCount").sort({ createdAt: -1 }).lean(),
-    fetchLeadFarmerStats(),
+  const today = getIstTodayYmd();
+  const [links, stats, users] = await Promise.all([
+    PublicFarmerLink.find().select("name slug isActive clickCount clickCountToday clickCountDate assignedUserIds").sort({ createdAt: -1 }).lean(),
+    fetchLeadFarmerStats({ startDate: today, endDate: today }),
+    User.find({ jobTitle: { $in: ["SALES", "PRIMARY", "SECONDARY"] } }).select("name jobTitle role").lean(),
   ]);
+  const usersById = new Map(users.map((user) => [String(user._id), user]));
+  const assignedIds = [...new Set(links.flatMap((link) => (link.assignedUserIds || []).map(String)))].filter(
+    (id) => !usersById.has(id)
+  );
+  if (assignedIds.length) {
+    const extra = await User.find({ _id: { $in: assignedIds } }).select("name jobTitle role").lean();
+    for (const user of extra) usersById.set(String(user._id), user);
+  }
+
   const byLink = new Map((stats.data?.byLink || []).map((row) => [String(row.publicLinkId), row]));
+  const employees = new Map();
   const rows = links.map((link) => {
     const hit = byLink.get(String(link._id)) || {};
-    return {
+    const owners = resolvePublicLinkEmployees(link, usersById, users);
+    const row = {
       id: String(link._id),
       name: link.name,
       slug: link.slug,
       isActive: link.isActive !== false,
-      clicks: Number(link.clickCount || 0),
+      clicks: clicksTodayOf(link, today),
       totalLeads: Number(hit.totalLeads || 0),
       newFarmers: Number(hit.newFarmers || 0),
       repeatFarmers: Number(hit.repeatFarmers || 0),
+      employeeId: owners[0]?.id || "",
+      employeeName: owners.map((owner) => owner.name).join(", "),
     };
+    for (const owner of owners) {
+      let bucket = employees.get(owner.id);
+      if (!bucket) {
+        bucket = {
+          id: owner.id,
+          name: owner.name,
+          clicks: 0,
+          totalLeads: 0,
+          newFarmers: 0,
+          repeatFarmers: 0,
+          links: [],
+        };
+        employees.set(owner.id, bucket);
+      }
+      bucket.clicks += row.clicks;
+      bucket.totalLeads += row.totalLeads;
+      bucket.newFarmers += row.newFarmers;
+      bucket.repeatFarmers += row.repeatFarmers;
+      bucket.links.push({ id: row.id, name: row.name, slug: row.slug });
+    }
+    return row;
   });
   const clicks = rows.reduce((sum, row) => sum + row.clicks, 0);
+  const employeeRows = [...employees.values()].sort((a, b) => b.newFarmers - a.newFarmers || b.clicks - a.clicks || a.name.localeCompare(b.name));
   return res.status(200).json(
     generateResponse("success", "Public link live summary", {
+      date: today,
       newFarmers: Number(stats.data?.newFarmers || 0),
       totalLeads: Number(stats.data?.totalLeads || 0),
       repeatFarmers: Number(stats.data?.repeatFarmers || 0),
       clicks,
       links: rows,
+      employees: employeeRows,
     })
   );
 });
@@ -184,12 +229,27 @@ export const getPublicLinkConfigBySlug = catchAsync(async (req, res, next) => {
   const { slug } = req.params;
   const normalizedSlug = normalizeSlug(slug);
 
+  const today = getIstTodayYmd();
   const link = await PublicFarmerLink.findOneAndUpdate(
     {
       slug: normalizedSlug,
       isActive: true
     },
-    { $inc: { clickCount: 1 } },
+    [
+      {
+        $set: {
+          clickCount: { $add: [{ $ifNull: ["$clickCount", 0] }, 1] },
+          clickCountDate: today,
+          clickCountToday: {
+            $cond: [
+              { $eq: ["$clickCountDate", today] },
+              { $add: [{ $ifNull: ["$clickCountToday", 0] }, 1] },
+              1
+            ]
+          }
+        }
+      }
+    ],
     { new: true }
   ).lean();
 
@@ -253,6 +313,10 @@ export const getFarmerLeadsForLink = catchAsync(async (req, res, next) => {
   if (req.query.district) leadQuery.districtName = req.query.district;
   if (req.query.taluka) leadQuery.talukaName = req.query.taluka;
   if (req.query.village) leadQuery.villageName = req.query.village;
+  if (String(req.query.today || "") === "1") {
+    const { start, end } = istDayBoundsFromYmd(getIstTodayYmd());
+    leadQuery.createdAt = { $gte: start, $lte: end };
+  }
   if (q) {
     const regex = { $regex: escapeRegex(q), $options: "i" };
     leadQuery.$or = [
