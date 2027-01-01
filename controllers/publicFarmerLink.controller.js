@@ -8,7 +8,8 @@ import { expandLocationRulesVillages } from "../services/publicLinkLocation.serv
 import { saveDailyTargets, upsertFromPublicLink } from "../services/fieldLead.service.js";
 import { fetchLeadFarmerStats } from "../services/leadFarmerStats.service.js";
 import { resolvePublicLinkEmployees } from "../services/publicLinkEmployee.service.js";
-import { getIstTodayYmd, istDayBoundsFromYmd } from "../utility/istOrderDateStats.js";
+import { getIstTodayYmd } from "../utility/istOrderDateStats.js";
+import { leadCreatedAtFilter, liveSummaryPeriodRange, normalizeLiveSummaryPeriod } from "../services/publicLinkLivePeriod.service.js";
 
 const normalizeSlug = (value) => {
   if (!value) return "";
@@ -86,23 +87,13 @@ export const getPublicFarmerLinks = catchAsync(async (req, res) => {
 const clicksTodayOf = (link, today) =>
   link?.clickCountDate === today ? Number(link.clickCountToday || 0) : 0;
 
-/** GET /public-links/live-summary — Ram Live: today's new farmers, clicks, and employee totals */
-export const getPublicLinkLiveSummary = catchAsync(async (req, res) => {
-  const today = getIstTodayYmd();
-  const [links, stats, users] = await Promise.all([
-    PublicFarmerLink.find().select("name slug isActive clickCount clickCountToday clickCountDate assignedUserIds").sort({ createdAt: -1 }).lean(),
-    fetchLeadFarmerStats({ startDate: today, endDate: today }),
-    User.find({ jobTitle: { $in: ["SALES", "PRIMARY", "SECONDARY"] } }).select("name jobTitle role").lean(),
-  ]);
-  const usersById = new Map(users.map((user) => [String(user._id), user]));
-  const assignedIds = [...new Set(links.flatMap((link) => (link.assignedUserIds || []).map(String)))].filter(
-    (id) => !usersById.has(id)
-  );
-  if (assignedIds.length) {
-    const extra = await User.find({ _id: { $in: assignedIds } }).select("name jobTitle role").lean();
-    for (const user of extra) usersById.set(String(user._id), user);
-  }
+const clicksForPeriod = (link, period, today) => {
+  if (period === "all") return Number(link.clickCount || 0);
+  if (period === "today") return clicksTodayOf(link, today);
+  return 0;
+};
 
+function buildLiveSummaryPayload({ links, stats, users, usersById, period, range, today }) {
   const byLink = new Map((stats.data?.byLink || []).map((row) => [String(row.publicLinkId), row]));
   const employees = new Map();
   const rows = links.map((link) => {
@@ -113,7 +104,7 @@ export const getPublicLinkLiveSummary = catchAsync(async (req, res) => {
       name: link.name,
       slug: link.slug,
       isActive: link.isActive !== false,
-      clicks: clicksTodayOf(link, today),
+      clicks: clicksForPeriod(link, period, today),
       totalLeads: Number(hit.totalLeads || 0),
       newFarmers: Number(hit.newFarmers || 0),
       repeatFarmers: Number(hit.repeatFarmers || 0),
@@ -143,18 +134,61 @@ export const getPublicLinkLiveSummary = catchAsync(async (req, res) => {
     return row;
   });
   const clicks = rows.reduce((sum, row) => sum + row.clicks, 0);
-  const employeeRows = [...employees.values()].sort((a, b) => b.newFarmers - a.newFarmers || b.clicks - a.clicks || a.name.localeCompare(b.name));
-  return res.status(200).json(
-    generateResponse("success", "Public link live summary", {
-      date: today,
-      newFarmers: Number(stats.data?.newFarmers || 0),
-      totalLeads: Number(stats.data?.totalLeads || 0),
-      repeatFarmers: Number(stats.data?.repeatFarmers || 0),
-      clicks,
-      links: rows,
-      employees: employeeRows,
-    })
+  const employeeRows = [...employees.values()].sort(
+    (a, b) => b.newFarmers - a.newFarmers || b.totalLeads - a.totalLeads || b.clicks - a.clicks || a.name.localeCompare(b.name)
   );
+  return {
+    period,
+    startDate: range.startDate,
+    endDate: range.endDate,
+    date: today,
+    newFarmers: Number(stats.data?.newFarmers || 0),
+    totalLeads: Number(stats.data?.totalLeads || 0),
+    repeatFarmers: Number(stats.data?.repeatFarmers || 0),
+    clicks,
+    links: rows,
+    employees: employeeRows,
+  };
+}
+
+/** GET /public-links/live-summary?period=today|yesterday|parva|last5|all */
+export const getPublicLinkLiveSummary = catchAsync(async (req, res, next) => {
+  const period = normalizeLiveSummaryPeriod(req.query.period);
+  const range = liveSummaryPeriodRange(period);
+  const today = getIstTodayYmd();
+  const statsArgs =
+    range.startDate && range.endDate
+      ? { startDate: range.startDate, endDate: range.endDate }
+      : {};
+
+  const [links, stats, allTimeStats, users] = await Promise.all([
+    PublicFarmerLink.find()
+      .select("name slug isActive clickCount clickCountToday clickCountDate assignedUserIds")
+      .sort({ createdAt: -1 })
+      .lean(),
+    fetchLeadFarmerStats(statsArgs),
+    fetchLeadFarmerStats(),
+    User.find({ jobTitle: { $in: ["SALES", "PRIMARY", "SECONDARY"] } }).select("name jobTitle role").lean(),
+  ]);
+  if (stats.error) return next(new AppError(stats.error, stats.statusCode || 400));
+
+  const usersById = new Map(users.map((user) => [String(user._id), user]));
+  const assignedIds = [...new Set(links.flatMap((link) => (link.assignedUserIds || []).map(String)))].filter(
+    (id) => !usersById.has(id)
+  );
+  if (assignedIds.length) {
+    const extra = await User.find({ _id: { $in: assignedIds } }).select("name jobTitle role").lean();
+    for (const user of extra) usersById.set(String(user._id), user);
+  }
+
+  const payload = buildLiveSummaryPayload({ links, stats, users, usersById, period, range, today });
+  payload.allTime = {
+    newFarmers: Number(allTimeStats.data?.newFarmers || 0),
+    totalLeads: Number(allTimeStats.data?.totalLeads || 0),
+    repeatFarmers: Number(allTimeStats.data?.repeatFarmers || 0),
+    clicks: links.reduce((sum, link) => sum + Number(link.clickCount || 0), 0),
+  };
+  return res.status(200).json(generateResponse("success", "Public link live summary", payload));
 });
 
 export const getLeadFarmerStats = catchAsync(async (req, res, next) => {
@@ -313,9 +347,19 @@ export const getFarmerLeadsForLink = catchAsync(async (req, res, next) => {
   if (req.query.district) leadQuery.districtName = req.query.district;
   if (req.query.taluka) leadQuery.talukaName = req.query.taluka;
   if (req.query.village) leadQuery.villageName = req.query.village;
-  if (String(req.query.today || "") === "1") {
-    const { start, end } = istDayBoundsFromYmd(getIstTodayYmd());
-    leadQuery.createdAt = { $gte: start, $lte: end };
+  if (req.query.startDate && req.query.endDate) {
+    const filter = leadCreatedAtFilter({
+      startDate: String(req.query.startDate).slice(0, 10),
+      endDate: String(req.query.endDate).slice(0, 10),
+    });
+    if (filter?.error) return next(new AppError(filter.error, 400));
+    if (filter?.createdAt) leadQuery.createdAt = filter.createdAt;
+  } else if (String(req.query.today || "") === "1") {
+    const filter = leadCreatedAtFilter({
+      startDate: getIstTodayYmd(),
+      endDate: getIstTodayYmd(),
+    });
+    if (filter?.createdAt) leadQuery.createdAt = filter.createdAt;
   }
   if (q) {
     const regex = { $regex: escapeRegex(q), $options: "i" };
