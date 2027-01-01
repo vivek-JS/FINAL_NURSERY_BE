@@ -76,6 +76,10 @@ const publicFarmerLinkSchema = new Schema(
     createdBy: {
       type: Schema.Types.ObjectId,
       ref: "User"
+    },
+    clickCount: {
+      type: Number,
+      default: 0
     }
   },
   {

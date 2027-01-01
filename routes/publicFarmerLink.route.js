@@ -10,7 +10,8 @@ import {
   getFarmerLeadsForLink,
   getAllFarmerLeads,
   getLeadFilterOptions,
-  getLeadFarmerStats
+  getLeadFarmerStats,
+  getPublicLinkLiveSummary
 } from "../controllers/publicFarmerLink.controller.js";
 import { importContactsForLink } from "../controllers/publicFarmerLinkImport.controller.js";
 
@@ -58,6 +59,13 @@ router.get(
   authenticateToken,
   requireOfficeAdmin,
   getLeadFarmerStats
+);
+
+router.get(
+  "/live-summary",
+  authenticateToken,
+  requireOfficeAdmin,
+  getPublicLinkLiveSummary
 );
 
 router.get(

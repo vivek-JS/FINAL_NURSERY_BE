@@ -40,6 +40,10 @@ const bankStatementEntrySchema = new Schema(
     statementClearRemark: { type: String, trim: true, default: "" },
     statementClearedAt: { type: Date },
     statementClearedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    /** Accountant parked this leftover line in suspense until a receipt is entered. */
+    statementSuspenseRemark: { type: String, trim: true, default: "" },
+    statementSuspensedAt: { type: Date },
+    statementSuspensedBy: { type: Schema.Types.ObjectId, ref: "User" },
     rawResponse: { type: Schema.Types.Mixed },
     fetchedAt: { type: Date, default: Date.now },
   },

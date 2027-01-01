@@ -28,10 +28,12 @@ import {
   getStatement,
   getStatementAccounts,
   getOpenStatement,
+  getTodayCreditSummary,
   postFetchTodayStatement,
   postAutoVerifyStatement,
   postVerifyStatementLine,
   postClearStatementLine,
+  postSuspenseStatementLine,
   postClaimStatementLine,
   postImportStatement,
   getCryptoHealth,
@@ -93,11 +95,13 @@ router.get("/payments/verified", requirePaymentAccess, getVerifiedPayments);
 router.get("/statement", requirePaymentAccess, getStatement);
 router.get("/statement/accounts", requirePaymentAccess, getStatementAccounts);
 router.get("/statement/open", requirePaymentAccess, getOpenStatement);
+router.get("/statement/today", requirePaymentAccess, getTodayCreditSummary);
 router.post("/statement/fetch-today", requirePaymentAccess, postFetchTodayStatement);
 router.post("/statement/auto-verify", requirePaymentAccess, postAutoVerifyStatement);
 router.post("/statement/import", requirePaymentAccess, postImportStatement);
 router.post("/statement/:id/verify", requirePaymentAccess, postVerifyStatementLine);
 router.post("/statement/:id/clear", requirePaymentAccess, postClearStatementLine);
+router.post("/statement/:id/suspense", requirePaymentAccess, postSuspenseStatementLine);
 router.post("/statement/:id/claim", requirePaymentAccess, postClaimStatementLine);
 
 router.post("/reconcile", requirePaymentAccess, idempotencyMiddleware, postReconcileEnhanced);

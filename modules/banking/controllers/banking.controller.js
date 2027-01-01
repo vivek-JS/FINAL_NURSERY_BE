@@ -26,6 +26,8 @@ import {
   clearStatementLine,
   claimStatementLineForReceipt,
   autoVerifyOpenStatementFromLatest,
+  markStatementLineSuspense,
+  todayCreditSummary,
 } from "../services/bankStatement.service.js";
 import { checkPaymentAgainstBank } from "../services/paymentBankCheck.service.js";
 import {
@@ -285,8 +287,15 @@ export const getOpenStatement = catchAsync(async (req, res) => {
     view: page.view,
     leftoverCredits: page.leftoverCredits,
     leftoverAll: page.leftoverAll,
+    suspenseCount: page.suspenseCount,
     lastSyncAt: page.lastSyncAt,
   });
+});
+
+/** GET /api/banking/statement/today — today's credits vs ERP-cleared amount */
+export const getTodayCreditSummary = catchAsync(async (req, res) => {
+  const data = await todayCreditSummary();
+  return res.status(200).json({ success: true, data });
 });
 
 /** POST /api/banking/statement/fetch-today — pull yesterday and today, then match */
@@ -337,6 +346,21 @@ export const postClearStatementLine = catchAsync(async (req, res) => {
     success: true,
     data: result.entry,
     alreadyVerified: result.alreadyVerified,
+  });
+});
+
+/** POST /api/banking/statement/:id/suspense { remark } */
+export const postSuspenseStatementLine = catchAsync(async (req, res) => {
+  const result = await markStatementLineSuspense(req.params.id, {
+    remark: req.body?.remark,
+    userId: req.user?._id,
+  });
+  if (!result.ok) return res.status(400).json({ success: false, message: result.error });
+  return res.status(200).json({
+    success: true,
+    data: result.entry,
+    suspenseId: result.suspenseId,
+    alreadyOpen: result.alreadyOpen,
   });
 });
 

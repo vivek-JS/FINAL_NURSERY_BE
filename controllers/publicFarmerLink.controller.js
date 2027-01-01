@@ -80,6 +80,38 @@ export const getPublicFarmerLinks = catchAsync(async (req, res) => {
   );
 });
 
+/** GET /public-links/live-summary — Ram Live: new farmers and clicks per public link */
+export const getPublicLinkLiveSummary = catchAsync(async (req, res) => {
+  const [links, stats] = await Promise.all([
+    PublicFarmerLink.find().select("name slug isActive clickCount").sort({ createdAt: -1 }).lean(),
+    fetchLeadFarmerStats(),
+  ]);
+  const byLink = new Map((stats.data?.byLink || []).map((row) => [String(row.publicLinkId), row]));
+  const rows = links.map((link) => {
+    const hit = byLink.get(String(link._id)) || {};
+    return {
+      id: String(link._id),
+      name: link.name,
+      slug: link.slug,
+      isActive: link.isActive !== false,
+      clicks: Number(link.clickCount || 0),
+      totalLeads: Number(hit.totalLeads || 0),
+      newFarmers: Number(hit.newFarmers || 0),
+      repeatFarmers: Number(hit.repeatFarmers || 0),
+    };
+  });
+  const clicks = rows.reduce((sum, row) => sum + row.clicks, 0);
+  return res.status(200).json(
+    generateResponse("success", "Public link live summary", {
+      newFarmers: Number(stats.data?.newFarmers || 0),
+      totalLeads: Number(stats.data?.totalLeads || 0),
+      repeatFarmers: Number(stats.data?.repeatFarmers || 0),
+      clicks,
+      links: rows,
+    })
+  );
+});
+
 export const getLeadFarmerStats = catchAsync(async (req, res, next) => {
   const result = await fetchLeadFarmerStats({
     startDate: req.query.startDate,
@@ -152,10 +184,14 @@ export const getPublicLinkConfigBySlug = catchAsync(async (req, res, next) => {
   const { slug } = req.params;
   const normalizedSlug = normalizeSlug(slug);
 
-  const link = await PublicFarmerLink.findOne({
-    slug: normalizedSlug,
-    isActive: true
-  }).lean();
+  const link = await PublicFarmerLink.findOneAndUpdate(
+    {
+      slug: normalizedSlug,
+      isActive: true
+    },
+    { $inc: { clickCount: 1 } },
+    { new: true }
+  ).lean();
 
   if (!link) {
     return next(new AppError("Public farmer link not found or inactive", 404));

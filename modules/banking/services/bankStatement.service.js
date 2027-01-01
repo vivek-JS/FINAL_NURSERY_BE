@@ -7,6 +7,8 @@ import { statementLookupKeys } from "./statementClaim.service.js";
 import { parseStatementCsv } from "../utils/statementCsv.js";
 import { normalizeAmount, normalizeUtr } from "../../../services/iciciBankService.js";
 import { runEnhancedReconciliation } from "./reconciliationEngine.service.js";
+import { routeToSuspense, closeOpenSuspenseFor } from "./suspense.service.js";
+import SuspenseEntry from "../models/suspenseEntry.model.js";
 
 const log = () => getBankingLogger();
 
@@ -22,6 +24,7 @@ function isVerifiedLine(row) {
 function presentOpenLine(row) {
   const amount = Number(row.amount) || 0;
   const verified = isVerifiedLine(row);
+  const suspense = !verified && row?.reconciliationStatus === "SUSPENSE";
   return {
     ...row,
     _id: String(row._id),
@@ -29,8 +32,22 @@ function presentOpenLine(row) {
     isCredit: amount > 0,
     verified,
     leftover: !verified,
-    clearRemark: row.statementClearRemark || "",
+    suspense,
+    clearRemark: row.statementClearRemark || row.statementSuspenseRemark || "",
   };
+}
+
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
+function istTodayRange(now = new Date()) {
+  const ymd = new Date(now.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+  const start = new Date(`${ymd}T00:00:00+05:30`);
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  return { ymd, start, end };
+}
+
+function isClearedByErp(row) {
+  return row?.reconciliationStatus === "MATCHED" || Boolean(row?.matchedPaymentId);
 }
 
 /** Refuse implausibly large pastes rather than letting one request exhaust memory. */
@@ -131,7 +148,7 @@ export async function listOpenStatementEntries({
   limit = OPEN_PAGE_SIZE,
   skip = 0,
 } = {}) {
-  const wanted = String(view) === "all" ? "all" : "credits";
+  const wanted = String(view) === "all" ? "all" : String(view) === "suspense" ? "suspense" : "credits";
   const onlyOpen = unverifiedOnly !== false && String(unverifiedOnly) !== "false" && String(unverifiedOnly) !== "0";
   const pageSize = Math.min(Math.max(Number(limit) || OPEN_PAGE_SIZE, 1), 200);
   const offset = Math.max(Number(skip) || 0, 0);
@@ -142,15 +159,17 @@ export async function listOpenStatementEntries({
     reconciliationStatus: { $ne: "MATCHED" },
   };
   const filter = {
-    ...(onlyOpen ? leftover : since),
+    ...(wanted === "suspense" || onlyOpen ? leftover : since),
     ...(wanted === "credits" ? { amount: { $gt: 0 } } : {}),
+    ...(wanted === "suspense" ? { reconciliationStatus: "SUSPENSE" } : {}),
   };
 
-  const [items, total, leftoverCredits, leftoverAll, last] = await Promise.all([
+  const [items, total, leftoverCredits, leftoverAll, suspenseCount, last] = await Promise.all([
     BankStatementEntry.find(filter).sort({ txnDate: -1, _id: -1 }).skip(offset).limit(pageSize).lean().exec(),
     BankStatementEntry.countDocuments(filter),
     BankStatementEntry.countDocuments({ ...leftover, amount: { $gt: 0 } }),
     BankStatementEntry.countDocuments(leftover),
+    BankStatementEntry.countDocuments({ ...leftover, reconciliationStatus: "SUSPENSE" }),
     BankStatementEntry.findOne(since).sort({ fetchedAt: -1, updatedAt: -1 }).select("fetchedAt updatedAt").lean(),
   ]);
 
@@ -163,7 +182,37 @@ export async function listOpenStatementEntries({
     view: wanted,
     leftoverCredits,
     leftoverAll,
+    suspenseCount,
     lastSyncAt: last?.fetchedAt || last?.updatedAt || null,
+  };
+}
+
+/** Today's credit lines: amount credited, and how much ERP already cleared. */
+export async function todayCreditSummary() {
+  const { ymd, start, end } = istTodayRange();
+  const from = start > STATEMENT_LIVE_FROM_DATE ? start : STATEMENT_LIVE_FROM_DATE;
+  const rows = await BankStatementEntry.find({
+    txnDate: { $gte: from, $lt: end },
+    amount: { $gt: 0 },
+  })
+    .sort({ txnDate: -1, _id: -1 })
+    .lean();
+
+  const items = rows.map(presentOpenLine);
+  const creditedAmount = items.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+  const cleared = items.filter(isClearedByErp);
+  const clearedAmount = cleared.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+
+  return {
+    date: ymd,
+    creditedAmount,
+    creditedCount: items.length,
+    clearedAmount,
+    clearedCount: cleared.length,
+    leftoverAmount: creditedAmount - clearedAmount,
+    leftoverCount: items.length - cleared.length,
+    items,
+    cleared,
   };
 }
 
@@ -191,9 +240,72 @@ export async function clearStatementLine(entryId, { remark, userId } = {}) {
   entry.statementClearedAt = now;
   entry.statementClearedBy = userId || null;
   await entry.save();
+  await closeOpenSuspenseFor({
+    bankTransactionId: entry._id,
+    note: `Cleared with remark: ${note}`,
+  });
 
   log().info("Statement line cleared", { entryId: String(entry._id), amount: entry.amount });
   return { ok: true, entry: presentOpenLine(entry.toObject()), alreadyVerified: false };
+}
+
+/**
+ * Park a leftover statement line in suspense. One open suspense row is kept
+ * per bank line. A later receipt takes the line out of suspense.
+ */
+export async function markStatementLineSuspense(entryId, { remark, userId } = {}) {
+  const note = String(remark || "").trim();
+  if (!note) return { ok: false, error: "Remark is required to mark suspense" };
+
+  const entry = await BankStatementEntry.findById(entryId);
+  if (!entry) return { ok: false, error: "Statement line not found" };
+  if (entry.txnDate < STATEMENT_LIVE_FROM_DATE) {
+    return { ok: false, error: "Only statement lines from 1 Jan 2027 can be marked here" };
+  }
+  if (isVerifiedLine(entry)) {
+    return { ok: false, error: "This entry is already verified" };
+  }
+
+  const routed = await routeToSuspense({
+    bankEntry: entry,
+    reason: "MANUAL_REVIEW",
+  });
+
+  let suspense = routed.entry;
+  if (routed.decided) {
+    suspense = await SuspenseEntry.create({
+      bankTransactionId: entry._id,
+      source: "bank_only",
+      reason: "MANUAL_REVIEW",
+      status: "OPEN",
+      utr: entry.utr || entry.referenceNumber || "",
+      amount: entry.amount,
+      accountNumber: entry.accountNumber || "",
+      txnDate: entry.txnDate,
+      narration: entry.narration || "",
+      assignedTo: userId || null,
+      resolutionNotes: note,
+    });
+  } else if (suspense?._id) {
+    suspense.resolutionNotes = note;
+    suspense.assignedTo = userId || suspense.assignedTo;
+    await suspense.save();
+  }
+
+  const now = new Date();
+  entry.reconciliationStatus = "SUSPENSE";
+  entry.statementSuspenseRemark = note;
+  entry.statementSuspensedAt = now;
+  entry.statementSuspensedBy = userId || null;
+  await entry.save();
+
+  log().info("Statement line marked suspense", { entryId: String(entry._id), amount: entry.amount });
+  return {
+    ok: true,
+    entry: presentOpenLine(entry.toObject()),
+    suspenseId: suspense?._id ? String(suspense._id) : null,
+    alreadyOpen: !routed.created && !routed.decided,
+  };
 }
 
 /**
@@ -224,6 +336,11 @@ export async function claimStatementLineForReceipt(entryId, { paymentId, utr, am
   entry.reconciliationStatus = "MATCHED";
   if (paymentId) entry.matchedPaymentId = String(paymentId);
   await entry.save();
+  await closeOpenSuspenseFor({
+    bankTransactionId: entry._id,
+    paymentId: paymentId ? String(paymentId) : undefined,
+    note: "Receipt entered for this bank line",
+  });
 
   log().info("Statement line claimed by receipt", {
     entryId: String(entry._id),
@@ -356,6 +473,11 @@ export async function autoVerifyOpenStatementFromLatest({ userId } = {}) {
     line.statementClearedAt = now;
     line.statementClearedBy = userId || null;
     await line.save();
+    await closeOpenSuspenseFor({
+      bankTransactionId: line._id,
+      paymentId,
+      note: "Auto verified · UTR and amount match",
+    });
     usedPaymentIds.add(paymentId);
     verified += 1;
   }
@@ -401,6 +523,11 @@ export async function matchBulkPaymentToStatement(bulk) {
   line.reconciliationStatus = "MATCHED";
   line.matchedPaymentId = String(bulk._id);
   await line.save();
+  await closeOpenSuspenseFor({
+    bankTransactionId: line._id,
+    paymentId: String(bulk._id),
+    note: "Bulk receipt matched this bank line",
+  });
   return { matched: true, statementLineId: String(line._id) };
 }
 
